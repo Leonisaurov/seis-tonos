@@ -59,13 +59,13 @@ if (!failures) {
     if (missing.length) fail(`audio referenciado y ausente: ${missing.join(", ")}`);
     if (new Set(srcs).size !== 24) fail(`se esperaban 24 pistas distintas, hay ${new Set(srcs).size}`);
 
-    // Cada WAV tiene que ser PCM de 16 bits a 16 kHz y sonar.
+    // Cada WAV tiene que ser PCM de 16 bits a 22,05 kHz y sonar.
     for (const name of wavs) {
       const buf = fs.readFileSync(path.join(audioDir, name));
       const riff = buf.toString("latin1", 0, 4);
       const rate = buf.readUInt32LE(24);
       const bits = buf.readUInt16LE(34);
-      if (riff !== "RIFF" || rate !== 16000 || bits !== 16) {
+      if (riff !== "RIFF" || rate !== 22050 || bits !== 16) {
         fail(`${name}: cabecera inesperada (${riff}, ${rate} Hz, ${bits} bits)`);
         continue;
       }

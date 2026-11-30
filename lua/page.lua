@@ -29,8 +29,10 @@ local function pitchColor(level)
   return "var(--p" .. tostring(level) .. ")"
 end
 
--- Las cinco alturas de referencia, en hercios (las mismas del audio).
-local HZ = { 104, 131, 160, 194, 228 }
+-- Las cinco alturas de referencia, en hercios (las mismas del audio). Son la
+-- escala pentatónica de la menor; por eso cualquier combinación suena bien.
+local HZ = { 110, 131, 165, 196, 220 }
+local NOTE = { "la2", "do3", "mi3", "sol3", "la3" }
 
 -- ---------- cabeza ----------
 
@@ -527,6 +529,16 @@ h1.hero-title em {
 
 /* --- el guqin --- */
 
+.guqin-title {
+  margin: 34px 0 0;
+  font-family: var(--display);
+  font-size: clamp(19px, 2.2vw, 24px);
+  font-weight: 600;
+  letter-spacing: -.01em;
+}
+.guqin-title + .guqin {
+  margin-top: 12px;
+}
 .guqin {
   margin-top: 14px;
   border: 1px solid var(--rule);
@@ -895,7 +907,7 @@ function page.tones()
   </div>
   <div class="tone-audio">
     <audio controls preload="none" src="/audio/tone-%d.wav" aria-label="Escuchar el tono %d, %s"></audio>
-    <span class="audio-note">1,6 s</span>
+    <span class="audio-note">2,2 s</span>
   </div>
 </article>
 ]],
@@ -964,11 +976,11 @@ function page.listen()
     end
     holds[#holds + 1] = string.format([[
 <div class="hold" style="color:%s">
-  <div class="hold-top"><b>%d</b><span>%d Hz</span></div>
+  <div class="hold-top"><b>%d</b><span>%s · %d Hz</span></div>
   <div class="hold-rung">%s</div>
   <audio controls loop preload="none" src="/audio/hold-%d.wav" aria-label="Altura %d, en bucle"></audio>
 </div>
-]], pitchColor(level), level, HZ[level], table.concat(rungs, ""), level, level)
+]], pitchColor(level), level, NOTE[level], HZ[level], table.concat(rungs, ""), level, level)
   end
 
   local strings = map(data.tones, function(t)
@@ -985,13 +997,13 @@ function page.listen()
     '<section class="wrap listen" id="escucha">',
     '<div class="listen-head">',
     '<h2>Escuchar hasta que se pegue</h2>',
-    '<p>El oído aprende comparando. Aquí tienes una pieza que se repite sola, las cinco alturas para cantar encima y los seis contornos con un guqin.</p>',
+    '<p>El oído aprende comparando. Aquí tienes una melodía que se repite sola, las cinco alturas de la escala para cantar encima y los seis contornos tocados con un guqin.</p>',
     '</div>',
 
     '<div class="piece">',
     '<div class="piece-text">',
-    '<h3>Los seis, seguidos y en bucle</h3>',
-    '<p>Catorce segundos con los seis contornos, del 1 al 6, cada uno dejando sonar su cola sobre el siguiente. Déjala de fondo mientras lees: al repetirse, el orden se queda.</p>',
+    '<h3>Una melodía con los seis, en bucle</h3>',
+    '<p>Once segundos de guqin con los seis contornos, del 1 al 6, cada uno dejando sonar su cola sobre el siguiente y un bordón de la2 debajo. Déjala de fondo mientras lees: al repetirse, el orden se queda.</p>',
     '</div>',
     '<audio controls loop preload="none" src="/audio/pieza.wav" aria-label="Los seis tonos seguidos, en bucle"></audio>',
     '</div>',
@@ -999,12 +1011,13 @@ function page.listen()
     '<div class="holds">',
     table.concat(holds, "\n"),
     '</div>',
-    '<p class="listen-note">Cada altura se repite sin fin y sin costura: puedes mantenerla sonando y probar a cantar por encima. La 3 y la 5 son las que más cuesta separar de oído.</p>',
+    '<p class="listen-note">Las cinco alturas son la escala pentatónica de la menor (la2, do3, mi3, sol3, la3). Cada una se repite sin fin y sin costura: puedes dejarla sonando y cantar por encima. La 3 y la 5 son las que más cuesta separar de oído.</p>',
 
+    '<h3 class="guqin-title">Guqin, cuerda a cuerda</h3>',
     '<div class="guqin">',
     table.concat(strings, "\n"),
     '</div>',
-    '<p class="listen-note">El guqin toca los mismos contornos con cuerda pulsada. La altura es la misma que en los tonos de arriba; solo cambia el timbre. Cada nota se deja caer hasta el silencio, sin cortarse.</p>',
+    '<p class="listen-note">El guqin, la cítara clásica de siete cuerdas, toca los mismos contornos con cuerda pulsada: el sonido nace del roce de la uña y se apaga solo, sin que nada lo corte. La altura es la misma que en los tonos de arriba; solo cambia el timbre.</p>',
 
     '</section>',
   }, "\n")
