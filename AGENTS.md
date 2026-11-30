@@ -28,3 +28,11 @@ Página de los seis tonos del cantonés, escrita entera en Lua. Un intérprete e
   (desbordes, recortes, contraste AA) en cuatro anchos. Necesita un navegador
   arrancado a mano en el puerto 9222; no usa Playwright.
 - Repositorio: https://github.com/Leonisaurov/seis-tonos (rama `main`).
+- Web publicada: https://leonisaurov.github.io/seis-tonos/ (rama `gh-pages`).
+  Se genera con `node scripts/build-site.mjs`, que renderiza la página con Lua
+  y copia los WAV a `site/`. Las rutas de audio son relativas (`audio/x.wav`)
+  porque Pages sirve el sitio bajo `/seis-tonos/`.
+- El audio está a 22 050 Hz, 16 bits. Las cinco alturas son la pentatónica de
+  la menor (110, 131, 165, 196, 220 Hz) para que todo suene afinado.
+- Las cuerdas son Karplus-Strong (`stringVoice` en `lua/audio.lua`), no senos
+  sumados: así el ataque es de cuerda y la nota se apaga sola.
