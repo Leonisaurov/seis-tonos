@@ -29,6 +29,9 @@ local function pitchColor(level)
   return "var(--p" .. tostring(level) .. ")"
 end
 
+-- Las cinco alturas de referencia, en hercios (las mismas del audio).
+local HZ = { 104, 131, 160, 194, 228 }
+
 -- ---------- cabeza ----------
 
 function page.head()
@@ -54,7 +57,7 @@ function page.styles()
   --surface: #fafbf6;
   --ink: #12160f;
   --ink-2: #4a5142;
-  --muted: #7c8472;
+  --muted: #616a56;
   --rule: #d5dbce;
   --rule-strong: #b6bfaa;
   --p1: #2f4d63;
@@ -74,7 +77,7 @@ function page.styles()
     --surface: #151a17;
     --ink: #edf0e7;
     --ink-2: #b7bfae;
-    --muted: #8a9382;
+    --muted: #9aa392;
     --rule: #29312b;
     --rule-strong: #3b453d;
     --p1: #7fa8c2;
@@ -198,7 +201,7 @@ h1.hero-title {
   font-family: var(--display);
   font-weight: 500;
   font-size: clamp(36px, 6.4vw, 70px);
-  line-height: .98;
+  line-height: 1.04;
   letter-spacing: -.032em;
   max-width: 19ch;
   margin: 0 0 22px;
@@ -415,6 +418,172 @@ h1.hero-title em {
   color: var(--muted);
 }
 
+/* ---------- audio grande ---------- */
+
+.listen {
+  margin-top: clamp(34px, 6vw, 60px);
+}
+
+.listen-head {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 22px;
+}
+.listen-head h2 {
+  font-family: var(--display);
+  font-weight: 500;
+  font-size: clamp(26px, 3.8vw, 38px);
+  letter-spacing: -.025em;
+  line-height: 1.05;
+}
+.listen-head p {
+  margin: 0;
+  color: var(--ink-2);
+  max-width: 54ch;
+}
+
+/* --- la pieza larga --- */
+
+.piece {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  align-items: center;
+  gap: 18px 26px;
+  padding: 22px clamp(16px, 3vw, 26px);
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+.piece-text h3 {
+  font-family: var(--display);
+  font-size: 21px;
+  font-weight: 500;
+  letter-spacing: -.012em;
+}
+.piece-text p {
+  margin: 5px 0 0;
+  font-size: 15px;
+  color: var(--ink-2);
+  max-width: 46ch;
+}
+.piece audio {
+  display: block;
+  width: 300px;
+  max-width: 100%;
+  height: 36px;
+}
+
+/* --- la escalera de alturas --- */
+
+.holds {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 1px;
+  margin-top: 14px;
+  background: var(--rule);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.hold {
+  background: var(--surface);
+  padding: 16px 16px 14px;
+  display: grid;
+  gap: 9px;
+}
+.hold-top {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.hold-top b {
+  font-family: var(--display);
+  font-size: 19px;
+  font-weight: 500;
+  letter-spacing: -.02em;
+}
+.hold-top span {
+  font-size: 12.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.hold-rung {
+  display: flex;
+  gap: 3px;
+  height: 4px;
+}
+.hold-rung i {
+  flex: 1;
+  border-radius: 2px;
+  background: var(--rule);
+}
+.hold-rung i.on { background: currentColor; }
+.hold audio {
+  display: block;
+  width: 100%;
+  height: 30px;
+}
+
+/* --- el guqin --- */
+
+.guqin {
+  margin-top: 14px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface);
+}
+.guqin-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 11px 16px;
+  border-top: 1px solid var(--rule);
+}
+.guqin-row:first-child { border-top: 0; }
+.guqin-row .g-num {
+  font-family: var(--display);
+  font-size: 17px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  min-width: 1.4rem;
+}
+.guqin-row .g-txt {
+  font-size: 14px;
+  color: var(--ink-2);
+  min-width: 0;
+}
+.guqin-row .g-txt b {
+  font-weight: 500;
+  color: var(--ink);
+}
+.guqin-row audio {
+  display: block;
+  width: 150px;
+  height: 30px;
+}
+
+.listen-note {
+  margin: 14px 0 0;
+  font-size: 13.5px;
+  color: var(--muted);
+  max-width: 62ch;
+}
+
+@media (max-width: 720px) {
+  .piece { grid-template-columns: minmax(0, 1fr); }
+  .piece audio { width: 100%; }
+  .guqin-row {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas: "num txt" "audio audio";
+  }
+  .guqin-row .g-num { grid-area: num; }
+  .guqin-row .g-txt { grid-area: txt; }
+  .guqin-row audio { grid-area: audio; width: 100%; margin-top: 4px; }
+}
+
 /* ---------- familias ---------- */
 
 .families {
@@ -590,6 +759,12 @@ details p {
   color: var(--ink-2);
   font-size: 15px;
 }
+.word audio {
+  display: block;
+  width: 100%;
+  height: 30px;
+  margin-top: 10px;
+}
 
 /* ---------- pie ---------- */
 
@@ -667,6 +842,7 @@ function page.masthead()
     '</a>',
     '<nav class="nav" aria-label="Secciones">',
     '<a href="#contornos">contornos</a>',
+    '<a href="#escucha">escucha</a>',
     '<a href="#tonos">los tonos</a>',
     '<a href="#practica">práctica</a>',
     '<a href="#palabras">palabras</a>',
@@ -719,7 +895,7 @@ function page.tones()
   </div>
   <div class="tone-audio">
     <audio controls preload="none" src="/audio/tone-%d.wav" aria-label="Escuchar el tono %d, %s"></audio>
-    <span class="audio-note">0,8 s</span>
+    <span class="audio-note">1,6 s</span>
   </div>
 </article>
 ]],
@@ -775,6 +951,65 @@ function page.families()
   }, "\n")
 end
 
+--[[
+  El bloque de escucha: una pieza que se repite, la escalera de alturas para
+  afinar el oído y las seis melodías tocadas con guqin.
+]]
+function page.listen()
+  local holds = {}
+  for level = 1, 5 do
+    local rungs = {}
+    for r = 1, 5 do
+      rungs[#rungs + 1] = string.format('<i%s></i>', r == level and ' class="on"' or "")
+    end
+    holds[#holds + 1] = string.format([[
+<div class="hold" style="color:%s">
+  <div class="hold-top"><b>%d</b><span>%d Hz</span></div>
+  <div class="hold-rung">%s</div>
+  <audio controls loop preload="none" src="/audio/hold-%d.wav" aria-label="Altura %d, en bucle"></audio>
+</div>
+]], pitchColor(level), level, HZ[level], table.concat(rungs, ""), level, level)
+  end
+
+  local strings = map(data.tones, function(t)
+    return string.format([[
+<div class="guqin-row">
+  <span class="g-num" style="color:%s">%d</span>
+  <span class="g-txt"><b>%s</b> · %s</span>
+  <audio controls preload="none" src="/audio/guqin-%d.wav" aria-label="Tono %d con guqin"></audio>
+</div>
+]], pitchColor(t.start), t.tone, esc(t.jyut), esc(t.name), t.tone, t.tone)
+  end)
+
+  return table.concat({
+    '<section class="wrap listen" id="escucha">',
+    '<div class="listen-head">',
+    '<h2>Escuchar hasta que se pegue</h2>',
+    '<p>El oído aprende comparando. Aquí tienes una pieza que se repite sola, las cinco alturas para cantar encima y los seis contornos con un guqin.</p>',
+    '</div>',
+
+    '<div class="piece">',
+    '<div class="piece-text">',
+    '<h3>Los seis, seguidos y en bucle</h3>',
+    '<p>Catorce segundos con los seis contornos, del 1 al 6, cada uno dejando sonar su cola sobre el siguiente. Déjala de fondo mientras lees: al repetirse, el orden se queda.</p>',
+    '</div>',
+    '<audio controls loop preload="none" src="/audio/pieza.wav" aria-label="Los seis tonos seguidos, en bucle"></audio>',
+    '</div>',
+
+    '<div class="holds">',
+    table.concat(holds, "\n"),
+    '</div>',
+    '<p class="listen-note">Cada altura se repite sin fin y sin costura: puedes mantenerla sonando y probar a cantar por encima. La 3 y la 5 son las que más cuesta separar de oído.</p>',
+
+    '<div class="guqin">',
+    table.concat(strings, "\n"),
+    '</div>',
+    '<p class="listen-note">El guqin toca los mismos contornos con cuerda pulsada. La altura es la misma que en los tonos de arriba; solo cambia el timbre. Cada nota se deja caer hasta el silencio, sin cortarse.</p>',
+
+    '</section>',
+  }, "\n")
+end
+
 function page.practice()
   local body = map(data.questions, function(item, i)
     local opts = map(item.options, function(opt, j)
@@ -818,8 +1053,9 @@ function page.words()
   <b>%s</b>
   <span class="bar" style="background:%s"></span>
   <em>%s</em>
+  <audio controls preload="none" src="/audio/word-%d.wav" aria-label="Escuchar %s"></audio>
 </div>
-]], esc(w.jyut), pitchColor(start), esc(w.meaning))
+]], esc(w.jyut), pitchColor(start), esc(w.meaning), w.tone, esc(w.jyut))
   end)
   return table.concat({
     '<section class="wrap section" id="palabras">',
@@ -859,6 +1095,7 @@ function page.render()
     page.masthead(),
     page.hero(),
     page.chartPanel(),
+    page.listen(),
     page.tones(),
     page.families(),
     page.practice(),

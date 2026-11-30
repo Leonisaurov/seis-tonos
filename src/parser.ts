@@ -1,296 +1,446 @@
-import { tokenize, LuaError } from "./lexer.ts";
-import type { Token } from "./lexer.ts";
+/**
+ * Analizador sintáctico de Lua 5.4.
+ *
+ * Cubre la gramática completa: goto/etiquetas, atributos de variables
+ * (<const>, <close>), literales largos, operadores bit a bit, llamadas de
+ * método, funciones anónimas y varargs.
+ */
+
+import { LuaError, type Token, tokenize } from "./lexer.ts";
+
+export type UnOp = "not" | "-" | "#" | "~";
+export type BinOp =
+  | "+" | "-" | "*" | "/" | "//" | "%" | "^" | ".."
+  | "==" | "~=" | "<" | "<=" | ">" | ">="
+  | "and" | "or" | "&" | "|" | "~" | "<<" | ">>";
+
+export interface ExprTableField {
+  key: Expr | null;
+  value: Expr;
+}
+
+export interface ExprFunc {
+  k: "func";
+  params: string[];
+  vararg: boolean;
+  body: Stat[];
+}
 
 export type Expr =
-  | { k: "number"; v: number }
-  | { k: "string"; v: string }
-  | { k: "bool"; v: boolean }
   | { k: "nil" }
+  | { k: "true" }
+  | { k: "false" }
+  | { k: "number"; v: number | bigint }
+  | { k: "string"; v: string }
   | { k: "vararg" }
   | { k: "var"; name: string }
   | { k: "index"; obj: Expr; key: Expr }
   | { k: "call"; fn: Expr; args: Expr[] }
   | { k: "method"; obj: Expr; name: string; args: Expr[] }
-  | { k: "bin"; op: string; l: Expr; r: Expr }
-  | { k: "un"; op: string; e: Expr }
+  | { k: "un"; op: UnOp; e: Expr }
+  | { k: "bin"; op: BinOp; l: Expr; r: Expr }
   | { k: "and"; l: Expr; r: Expr }
   | { k: "or"; l: Expr; r: Expr }
-  | {
-      k: "table";
-      items: { key: Expr | null; value: Expr }[];
-    }
-  | { k: "func"; params: string[]; vararg: boolean; body: Stat[]; line: number };
+  | { k: "table"; items: ExprTableField[] }
+  | { k: "paren"; e: Expr }
+  | ExprFunc;
 
 export type Stat =
-  | { k: "local"; names: string[]; exprs: Expr[] }
-  | { k: "assign"; targets: Expr[]; exprs: Expr[] }
-  | { k: "callstat"; e: Expr }
+  | { k: "local"; names: string[]; attribs: string[]; exprs: Expr[]; line: number }
+  | { k: "assign"; targets: Expr[]; exprs: Expr[]; line: number }
+  | { k: "call"; e: Expr; line: number }
   | { k: "do"; body: Stat[] }
   | { k: "while"; cond: Expr; body: Stat[] }
   | { k: "repeat"; body: Stat[]; cond: Expr }
-  | { k: "if"; clauses: { cond: Expr; body: Stat[] }[]; orelse: Stat[] | null }
-  | { k: "numfor"; name: string; from: Expr; to: Expr; step: Expr | null; body: Stat[] }
-  | { k: "genfor"; names: string[]; exprs: Expr[]; body: Stat[] }
-  | { k: "funcstat"; target: Expr; method: string | null; fn: Expr }
-  | { k: "return"; exprs: Expr[] }
-  | { k: "break" };
+  | { k: "if"; branches: { cond: Expr; body: Stat[] }[]; orelse: Stat[] | null }
+  | { k: "fornum"; name: string; from: Expr; to: Expr; step: Expr | null; body: Stat[]; line: number }
+  | { k: "forin"; names: string[]; exprs: Expr[]; body: Stat[]; line: number }
+  | { k: "funcdecl"; target: Expr; func: ExprFunc; isMethod: boolean; line: number }
+  | { k: "return"; exprs: Expr[]; line: number }
+  | { k: "break"; line: number }
+  | { k: "goto"; label: string; line: number }
+  | { k: "label"; name: string; line: number }
 
 const BINPREC: Record<string, [number, number]> = {
-  or: [1, 1], and: [2, 2],
+  "or": [1, 1],
+  "and": [2, 2],
   "<": [3, 3], ">": [3, 3], "<=": [3, 3], ">=": [3, 3], "~=": [3, 3], "==": [3, 3],
-  "..": [5, 4],
-  "+": [6, 6], "-": [6, 6],
-  "*": [7, 7], "/": [7, 7], "//": [7, 7], "%": [7, 7],
-  "^": [10, 9],
+  "|": [4, 4],
+  "~": [5, 5],
+  "&": [6, 6],
+  "<<": [7, 7], ">>": [7, 7],
+  "..": [9, 8], // asociativa a la derecha
+  "+": [10, 10], "-": [10, 10],
+  "*": [11, 11], "/": [11, 11], "//": [11, 11], "%": [11, 11],
+  "^": [14, 13], // asociativa a la derecha
 };
-const UNARY_PREC = 8;
+
+const UNARY_PREC = 12;
 
 export class Parser {
-  private toks: Token[];
-  private p = 0;
-  line = 1;
+  private tokens: Token[];
+  private pos = 0;
 
   constructor(src: string) {
-    this.toks = tokenize(src);
+    this.tokens = tokenize(src);
   }
 
-  private get tok(): Token { return this.toks[this.p++]; }
-  private peek(n = 0): Token { return this.toks[Math.min(this.p + n, this.toks.length - 1)]; }
-  private is(v: string): boolean {
-    const t = this.peek();
-    return (t.kind === "op" || t.kind === "keyword") && t.value === v;
+  private peek(offset = 0): Token {
+    return this.tokens[Math.min(this.pos + offset, this.tokens.length - 1)];
   }
-  private accept(v: string): boolean {
-    if (this.is(v)) { this.p++; return true; }
+
+  private next(): Token {
+    return this.tokens[this.pos++];
+  }
+
+  private check(text: string): boolean {
+    const t = this.peek();
+    return (t.kind === "op" || t.kind === "keyword") && t.text === text;
+  }
+
+  private accept(text: string): boolean {
+    if (this.check(text)) {
+      this.pos++;
+      return true;
+    }
     return false;
   }
-  private expect(v: string): Token {
-    if (!this.is(v)) {
-      const t = this.peek();
-      throw new LuaError(`expected '${v}' near '${t.value}'`, t.line);
-    }
-    return this.tok;
-  }
-  private name(): string {
+
+  private expect(text: string): Token {
     const t = this.peek();
-    if (t.kind !== "name") throw new LuaError(`expected name near '${t.value}'`, t.line);
-    this.p++;
-    return t.value;
-  }
-
-  parseChunk(): Stat[] {
-    const body = this.block();
-    if (this.peek().kind !== "eof") {
-      throw new LuaError(`unexpected '${this.peek().value}'`, this.peek().line);
+    if ((t.kind === "op" || t.kind === "keyword") && t.text === text) {
+      this.pos++;
+      return t;
     }
-    return body;
+    throw new LuaError(
+      `'${text}' expected near '${t.text === "<eof>" ? "<eof>" : t.text}'`,
+      t.line,
+    );
   }
 
-  private block(): Stat[] {
-    const body: Stat[] = [];
-    while (true) {
-      const t = this.peek();
-      if (t.kind === "eof") break;
-      if (t.kind === "keyword" && ["end", "else", "elseif", "until"].includes(t.value)) break;
-      const s = this.statement();
-      body.push(s);
-      if (s.k === "return") break;
-    }
-    return body;
-  }
-
-  private statement(): Stat {
+  private expectName(): Token {
     const t = this.peek();
+    if (t.kind !== "name") {
+      throw new LuaError(`<name> expected near '${t.text}'`, t.line);
+    }
+    this.pos++;
+    return t;
+  }
 
+  private isBlockEnd(): boolean {
+    const t = this.peek();
+    if (t.kind === "eof") return true;
     if (t.kind === "keyword") {
-      switch (t.value) {
-        case "break": this.p++; return { k: "break" };
+      return t.text === "end" || t.text === "else" || t.text === "elseif" || t.text === "until";
+    }
+    return false;
+  }
+
+  /** Parsea un chunk completo y devuelve sus sentencias. */
+  parseChunk(): Stat[] {
+    const body = this.parseBlock();
+    if (this.peek().kind !== "eof") {
+      const t = this.peek();
+      throw new LuaError(`'<eof>' expected near '${t.text}'`, t.line);
+    }
+    return body;
+  }
+
+  private parseBlock(): Stat[] {
+    const stats: Stat[] = [];
+    for (;;) {
+      if (this.isBlockEnd()) return stats;
+      if (this.check("return")) {
+        stats.push(this.parseReturn());
+        return stats;
+      }
+      const stat = this.parseStatement();
+      if (stat) stats.push(stat);
+    }
+  }
+
+  private parseReturn(): Stat {
+    const line = this.expect("return").line;
+    const exprs: Expr[] = [];
+    if (!this.isBlockEnd() && !this.check(";")) {
+      exprs.push(...this.parseExprList());
+    }
+    this.accept(";");
+    return { k: "return", exprs, line };
+  }
+
+  private parseStatement(): Stat | null {
+    const t = this.peek();
+    if (t.kind === "op" && t.text === ";") {
+      this.pos++;
+      return null;
+    }
+    if (t.kind === "op" && t.text === "::") {
+      this.pos++;
+      const name = this.expectName().text;
+      this.expect("::");
+      return { k: "label", name, line: t.line };
+    }
+    if (t.kind === "keyword") {
+      switch (t.text) {
+        case "break":
+          this.pos++;
+          return { k: "break", line: t.line };
+        case "goto": {
+          this.pos++;
+          const name = this.expectName().text;
+          return { k: "goto", label: name, line: t.line };
+        }
         case "do": {
-          this.p++;
-          const body = this.block();
+          this.pos++;
+          const body = this.parseBlock();
           this.expect("end");
           return { k: "do", body };
         }
         case "while": {
-          this.p++;
-          const cond = this.expr();
+          this.pos++;
+          const cond = this.parseExpr();
           this.expect("do");
-          const body = this.block();
+          const body = this.parseBlock();
           this.expect("end");
           return { k: "while", cond, body };
         }
         case "repeat": {
-          this.p++;
-          const body = this.block();
+          this.pos++;
+          const body = this.parseBlock();
           this.expect("until");
-          const cond = this.expr();
+          const cond = this.parseExpr();
           return { k: "repeat", body, cond };
         }
         case "if": {
-          this.p++;
-          const clauses = [];
-          let orelse: Stat[] | null = null;
-          const cond = this.expr();
+          this.pos++;
+          const branches: { cond: Expr; body: Stat[] }[] = [];
+          let cond = this.parseExpr();
           this.expect("then");
-          clauses.push({ cond, body: this.block() });
-          while (this.is("elseif")) {
-            this.p++;
-            const c = this.expr();
-            this.expect("then");
-            clauses.push({ cond: c, body: this.block() });
+          branches.push({ cond, body: this.parseBlock() });
+          let orelse: Stat[] | null = null;
+          for (;;) {
+            if (this.accept("elseif")) {
+              cond = this.parseExpr();
+              this.expect("then");
+              branches.push({ cond, body: this.parseBlock() });
+              continue;
+            }
+            if (this.accept("else")) {
+              orelse = this.parseBlock();
+            }
+            break;
           }
-          if (this.accept("else")) orelse = this.block();
           this.expect("end");
-          return { k: "if", clauses, orelse };
+          return { k: "if", branches, orelse };
         }
         case "for": {
-          this.p++;
-          const first = this.name();
+          this.pos++;
+          const first = this.expectName().text;
           if (this.accept("=")) {
-            const from = this.expr();
+            const from = this.parseExpr();
             this.expect(",");
-            const to = this.expr();
-            const step = this.accept(",") ? this.expr() : null;
+            const to = this.parseExpr();
+            const step = this.accept(",") ? this.parseExpr() : null;
             this.expect("do");
-            const body = this.block();
+            const body = this.parseBlock();
             this.expect("end");
-            return { k: "numfor", name: first, from, to, step, body };
+            return { k: "fornum", name: first, from, to, step, body, line: t.line };
           }
           const names = [first];
-          while (this.accept(",")) names.push(this.name());
+          while (this.accept(",")) names.push(this.expectName().text);
           this.expect("in");
-          const exprs = this.exprList();
+          const exprs = this.parseExprList();
           this.expect("do");
-          const body = this.block();
+          const body = this.parseBlock();
           this.expect("end");
-          return { k: "genfor", names, exprs, body };
+          return { k: "forin", names, exprs, body, line: t.line };
         }
         case "function": {
-          this.p++;
-          let target: Expr = { k: "var", name: this.name() };
-          let method: string | null = null;
-          while (this.is(".") || this.is(":")) {
-            if (this.accept(":")) {
-              method = this.name();
-              target = { k: "index", obj: target, key: { k: "string", v: method } };
-              break;
-            }
-            this.p++;
-            const n = this.name();
-            target = { k: "index", obj: target, key: { k: "string", v: n } };
+          this.pos++;
+          // nombre[.nombre]*[:nombre]
+          const nameTok = this.expectName();
+          let target: Expr = { k: "var", name: nameTok.text };
+          let isMethod = false;
+          while (this.accept(".")) {
+            const field = this.expectName();
+            target = { k: "index", obj: target, key: { k: "string", v: field.text } };
           }
-          const fn = this.funcBody(method !== null);
-          return { k: "funcstat", target, method, fn };
+          if (this.accept(":")) {
+            const field = this.expectName();
+            target = { k: "index", obj: target, key: { k: "string", v: field.text } };
+            isMethod = true;
+          }
+          const func = this.parseFunctionBody(isMethod ? "self" : null);
+          return { k: "funcdecl", target, func, isMethod, line: t.line };
         }
         case "local": {
-          this.p++;
+          this.pos++;
           if (this.accept("function")) {
-            const n = this.name();
-            const fn = this.funcBody(false);
-            return { k: "local", names: [n], exprs: [fn] };
+            const name = this.expectName().text;
+            const func = this.parseFunctionBody(null);
+            return {
+              k: "local",
+              names: [name],
+              attribs: [""],
+              exprs: [func],
+              line: t.line,
+            };
           }
-          const names = [this.name()];
-          while (this.accept(",")) names.push(this.name());
-          const exprs = this.accept("=") ? this.exprList() : [];
-          return { k: "local", names, exprs };
-        }
-        case "return": {
-          this.p++;
-          const t2 = this.peek();
-          let exprs: Expr[] = [];
-          if (!(t2.kind === "eof" || (t2.kind === "keyword" && ["end", "else", "elseif", "until"].includes(t2.value)) || (t2.kind === "op" && t2.value === ";"))) {
-            exprs = this.exprList();
-          }
-          this.accept(";");
-          return { k: "return", exprs };
+          const names: string[] = [];
+          const attribs: string[] = [];
+          do {
+            names.push(this.expectName().text);
+            let attrib = "";
+            if (this.accept("<")) {
+              attrib = this.expectName().text;
+              this.expect(">");
+              if (attrib !== "const" && attrib !== "close") {
+                throw new LuaError(`unknown attribute '${attrib}'`, t.line);
+              }
+            }
+            attribs.push(attrib);
+          } while (this.accept(","));
+          const exprs = this.accept("=") ? this.parseExprList() : [];
+          return { k: "local", names, attribs, exprs, line: t.line };
         }
       }
     }
 
-    // expression statement: assignment or call
-    const first = this.suffixedExpr();
-    if (this.is("=") || this.is(",")) {
-      const targets = [first];
-      while (this.accept(",")) targets.push(this.suffixedExpr());
+    // Expresión: llamada o asignación.
+    const line = t.line;
+    const first = this.parseSuffixedExpr();
+    if (this.check("=") || this.check(",")) {
+      const targets: Expr[] = [first];
+      while (this.accept(",")) targets.push(this.parseSuffixedExpr());
       this.expect("=");
-      const exprs = this.exprList();
-      for (const tgt of targets) {
-        if (tgt.k !== "var" && tgt.k !== "index") {
-          throw new LuaError("cannot assign to this expression", this.peek().line);
+      const exprs = this.parseExprList();
+      for (const target of targets) {
+        if (target.k !== "var" && target.k !== "index") {
+          throw new LuaError("syntax error: cannot assign to this expression", line);
         }
       }
-      return { k: "assign", targets, exprs };
+      return { k: "assign", targets, exprs, line };
     }
     if (first.k !== "call" && first.k !== "method") {
-      throw new LuaError("statement is not a call or assignment", this.peek().line);
+      throw new LuaError("syntax error: unexpected expression as statement", line);
     }
-    return { k: "callstat", e: first };
+    return { k: "call", e: first, line };
   }
 
-  private exprList(): Expr[] {
-    const out = [this.expr()];
-    while (this.accept(",")) out.push(this.expr());
-    return out;
+  private parseFunctionBody(selfParam: string | null): ExprFunc {
+    this.expect("(");
+    const params: string[] = [];
+    let vararg = false;
+    if (selfParam) params.push(selfParam);
+    if (!this.check(")")) {
+      do {
+        if (this.check("...")) {
+          this.pos++;
+          vararg = true;
+          break;
+        }
+        params.push(this.expectName().text);
+      } while (this.accept(","));
+    }
+    this.expect(")");
+    const body = this.parseBlock();
+    this.expect("end");
+    return { k: "func", params, vararg, body };
   }
 
-  expr(): Expr { return this.subExpr(0); }
+  private parseExprList(): Expr[] {
+    const exprs = [this.parseExpr()];
+    while (this.accept(",")) exprs.push(this.parseExpr());
+    return exprs;
+  }
 
-  private subExpr(limit: number): Expr {
+  parseExpr(limit = 0): Expr {
     let left: Expr;
     const t = this.peek();
-    if ((t.kind === "op" && t.value === "-") || (t.kind === "keyword" && t.value === "not") || (t.kind === "op" && t.value === "#")) {
-      this.p++;
-      const operand = this.subExpr(UNARY_PREC);
-      left = { k: "un", op: t.value, e: operand };
+    if (
+      (t.kind === "op" && (t.text === "-" || t.text === "#" || t.text === "~")) ||
+      (t.kind === "keyword" && t.text === "not")
+    ) {
+      this.pos++;
+      const operand = this.parseExpr(UNARY_PREC);
+      left = { k: "un", op: t.text as UnOp, e: operand };
     } else {
-      left = this.simpleExpr();
+      left = this.parseSimpleExpr();
     }
 
-    while (true) {
+    for (;;) {
       const opTok = this.peek();
-      const op = (opTok.kind === "op" || opTok.kind === "keyword") ? opTok.value : "";
-      const prec = BINPREC[op];
+      const opText = opTok.text;
+      const isOp = opTok.kind === "op" ||
+        (opTok.kind === "keyword" && (opText === "and" || opText === "or"));
+      if (!isOp) break;
+      const prec = BINPREC[opText];
       if (!prec || prec[0] <= limit) break;
-      this.p++;
-      const right = this.subExpr(prec[1]);
-      if (op === "and") left = { k: "and", l: left, r: right };
-      else if (op === "or") left = { k: "or", l: left, r: right };
-      else left = { k: "bin", op, l: left, r: right };
+      this.pos++;
+      const right = this.parseExpr(prec[1]);
+      if (opText === "and") left = { k: "and", l: left, r: right };
+      else if (opText === "or") left = { k: "or", l: left, r: right };
+      else left = { k: "bin", op: opText as BinOp, l: left, r: right };
     }
     return left;
   }
 
-  private simpleExpr(): Expr {
+  private parseSimpleExpr(): Expr {
     const t = this.peek();
-    if (t.kind === "number") { this.p++; return { k: "number", v: parseNumber(t.value) }; }
-    if (t.kind === "string") { this.p++; return { k: "string", v: t.value }; }
-    if (t.kind === "keyword") {
-      if (t.value === "nil") { this.p++; return { k: "nil" }; }
-      if (t.value === "true") { this.p++; return { k: "bool", v: true }; }
-      if (t.value === "false") { this.p++; return { k: "bool", v: false }; }
-      if (t.value === "function") { this.p++; return this.funcBody(false); }
+    switch (t.kind) {
+      case "number":
+        this.pos++;
+        return { k: "number", v: t.num! };
+      case "string":
+        this.pos++;
+        return { k: "string", v: t.str! };
+      case "keyword":
+        switch (t.text) {
+          case "nil":
+            this.pos++;
+            return { k: "nil" };
+          case "true":
+            this.pos++;
+            return { k: "true" };
+          case "false":
+            this.pos++;
+            return { k: "false" };
+          case "function": {
+            this.pos++;
+            return this.parseFunctionBody(null);
+          }
+        }
+        break;
+      case "op":
+        switch (t.text) {
+          case "...":
+            this.pos++;
+            return { k: "vararg" };
+          case "{":
+            return this.parseTable();
+        }
+        break;
     }
-    if (t.kind === "op" && t.value === "...") { this.p++; return { k: "vararg" }; }
-    if (t.kind === "op" && t.value === "{") return this.table();
-    return this.suffixedExpr();
+    return this.parseSuffixedExpr();
   }
 
-  private table(): Expr {
+  private parseTable(): Expr {
     this.expect("{");
-    const items: { key: Expr | null; value: Expr }[] = [];
-    while (!this.is("}")) {
-      if (this.is("[")) {
-        this.p++;
-        const key = this.expr();
+    const items: ExprTableField[] = [];
+    while (!this.check("}")) {
+      if (this.check("[")) {
+        this.pos++;
+        const key = this.parseExpr();
         this.expect("]");
         this.expect("=");
-        items.push({ key, value: this.expr() });
-      } else if (this.peek().kind === "name" && this.peek(1).kind === "op" && this.peek(1).value === "=") {
-        const key: Expr = { k: "string", v: this.name() };
-        this.expect("=");
-        items.push({ key, value: this.expr() });
+        items.push({ key, value: this.parseExpr() });
+      } else if (this.peek().kind === "name" && this.peek(1).kind === "op" && this.peek(1).text === "=") {
+        const name = this.next().text;
+        this.pos++; // =
+        items.push({ key: { k: "string", v: name }, value: this.parseExpr() });
       } else {
-        items.push({ key: null, value: this.expr() });
+        items.push({ key: null, value: this.parseExpr() });
       }
       if (!this.accept(",") && !this.accept(";")) break;
     }
@@ -298,73 +448,70 @@ export class Parser {
     return { k: "table", items };
   }
 
-  private funcBody(isMethod: boolean): Expr {
-    const line = this.peek().line;
-    this.expect("(");
-    const params = isMethod ? ["self"] : [];
-    let vararg = false;
-    if (!this.is(")")) {
-      while (true) {
-        if (this.is("...")) { this.p++; vararg = true; break; }
-        params.push(this.name());
-        if (!this.accept(",")) break;
-      }
-    }
-    this.expect(")");
-    const body = this.block();
-    this.expect("end");
-    return { k: "func", params, vararg, body, line };
-  }
-
-  private suffixedExpr(): Expr {
-    let e = this.primary();
-    while (true) {
-      if (this.accept(".")) {
-        e = { k: "index", obj: e, key: { k: "string", v: this.name() } };
-      } else if (this.accept("[")) {
-        const key = this.expr();
+  private parseSuffixedExpr(): Expr {
+    let e = this.parsePrimaryExpr();
+    for (;;) {
+      const t = this.peek();
+      if (t.kind === "op" && t.text === ".") {
+        this.pos++;
+        const name = this.expectName().text;
+        e = { k: "index", obj: e, key: { k: "string", v: name } };
+      } else if (t.kind === "op" && t.text === "[") {
+        this.pos++;
+        const key = this.parseExpr();
         this.expect("]");
         e = { k: "index", obj: e, key };
-      } else if (this.accept(":")) {
-        const name = this.name();
-        const args = this.callArgs();
+      } else if (t.kind === "op" && t.text === ":") {
+        this.pos++;
+        const name = this.expectName().text;
+        const args = this.parseCallArgs();
         e = { k: "method", obj: e, name, args };
+      } else if (t.kind === "op" && t.text === "(") {
+        e = { k: "call", fn: e, args: this.parseCallArgs() };
+      } else if (t.kind === "string") {
+        this.pos++;
+        e = { k: "call", fn: e, args: [{ k: "string", v: t.str! }] };
+      } else if (t.kind === "op" && t.text === "{") {
+        e = { k: "call", fn: e, args: [this.parseTable()] };
       } else {
-        const t = this.peek();
-        const startsCall = (t.kind === "op" && (t.value === "(" || t.value === "{")) || t.kind === "string";
-        if (!startsCall) break;
-        e = { k: "call", fn: e, args: this.callArgs() };
+        return e;
       }
     }
-    return e;
   }
 
-  private callArgs(): Expr[] {
+  private parsePrimaryExpr(): Expr {
     const t = this.peek();
-    if (t.kind === "string") { this.p++; return [{ k: "string", v: t.value }]; }
-    if (this.is("{")) return [this.table()];
+    if (t.kind === "name") {
+      this.pos++;
+      return { k: "var", name: t.text };
+    }
+    if (t.kind === "op" && t.text === "(") {
+      this.pos++;
+      const inner = this.parseExpr();
+      this.expect(")");
+      return { k: "paren", e: inner };
+    }
+    throw new LuaError(`unexpected symbol near '${t.text}'`, t.line);
+  }
+
+  private parseCallArgs(): Expr[] {
+    const t = this.peek();
+    if (t.kind === "string") {
+      this.pos++;
+      return [{ k: "string", v: t.str! }];
+    }
+    if (t.kind === "op" && t.text === "{") {
+      return [this.parseTable()];
+    }
     this.expect("(");
-    const args = this.is(")") ? [] : this.exprList();
+    if (this.check(")")) {
+      this.pos++;
+      return [];
+    }
+    const args = this.parseExprList();
     this.expect(")");
     return args;
   }
-
-  private primary(): Expr {
-    const t = this.peek();
-    if (t.kind === "name") { this.p++; return { k: "var", name: t.value }; }
-    if (this.is("(")) {
-      this.p++;
-      const e = this.expr();
-      this.expect(")");
-      return e;
-    }
-    throw new LuaError(`unexpected '${t.value}' in expression`, t.line);
-  }
-}
-
-function parseNumber(raw: string): number {
-  if (/^0[xX]/.test(raw)) return parseInt(raw, 16);
-  return Number(raw);
 }
 
 export function parse(src: string): Stat[] {

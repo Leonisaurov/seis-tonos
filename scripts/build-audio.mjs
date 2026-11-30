@@ -3,14 +3,20 @@ import path from "node:path";
 import { Interpreter } from "../src/interp.ts";
 
 /**
- * Render every tone's WAV once and write it into public/audio.
- * The Worker then serves static files instead of synthesising on each request.
- * Run: node scripts/build-audio.mjs
+ * Genera de una vez todo el audio de la página y lo deja en public/audio.
+ * El Worker solo sirve archivos estáticos: nunca sintetiza por petición.
+ *
+ * Uso: node scripts/build-audio.mjs
  */
 const root = path.resolve(import.meta.dirname, "..");
 const luaDir = path.join(root, "lua");
 const outDir = path.join(root, "public", "audio");
+
 fs.mkdirSync(outDir, { recursive: true });
+// Borra los WAV anteriores para no dejar restos de versiones viejas.
+for (const f of fs.readdirSync(outDir)) {
+  if (f.endsWith(".wav")) fs.unlinkSync(path.join(outDir, f));
+}
 
 const files = {};
 for (const name of fs.readdirSync(luaDir).filter((f) => f.endsWith(".lua"))) {
@@ -18,19 +24,37 @@ for (const name of fs.readdirSync(luaDir).filter((f) => f.endsWith(".lua"))) {
 }
 
 const interp = new Interpreter();
+interp.maxSteps = 500_000_000;
 interp.loader = (name) => files[name] ?? null;
+
 const audio = interp.loadChunk(files["audio.lua"])[0];
 const data = interp.loadChunk(files["data.lua"])[0];
+const tones = interp.index(data, "tones");
 
-const tones = data.tones;
-let written = 0;
+const call = (fn, args) => interp.callValue(fn, args)[0];
+const method = (table, name) => interp.index(table, name);
 
-for (const tone of tones) {
-  const bytes = interp.call(audio.wav, [tone])[0];
-  const name = `tone-${tone.tone}.wav`;
+const jobs = [];
+// Cinco alturas (`hold`), no seis: solo hay cinco niveles de referencia.
+const HOLD_LEVELS = 5;
+for (let i = 1n; i <= 6n; i++) {
+  const tone = interp.index(tones, i);
+  jobs.push([`tone-${i}.wav`, method(audio, "wav"), tone]);
+  jobs.push([`word-${i}.wav`, method(audio, "word"), tone]);
+  jobs.push([`guqin-${i}.wav`, method(audio, "pluck"), tone]);
+  if (i <= BigInt(HOLD_LEVELS)) {
+    jobs.push([`hold-${i}.wav`, method(audio, "sustain"), interp.index(tone, "start")]);
+  }
+}
+jobs.push(["pieza.wav", method(audio, "piece"), tones]);
+
+let total = 0;
+for (const [name, fn, arg] of jobs) {
+  const t0 = Date.now();
+  const bytes = call(fn, [arg]);
   fs.writeFileSync(path.join(outDir, name), Buffer.from(bytes, "binary"));
-  console.log(`  ${name}  ${bytes.length} bytes`);
-  written++;
+  total += bytes.length;
+  console.log(`  ${name.padEnd(13)} ${String(bytes.length).padStart(7)} bytes  ${Date.now() - t0} ms`);
 }
 
-console.log(`wrote ${written} files to public/audio`);
+console.log(`\n${jobs.length} archivos, ${(total / 1024).toFixed(0)} KiB en public/audio`);

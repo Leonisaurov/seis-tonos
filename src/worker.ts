@@ -1,4 +1,5 @@
 import { Interpreter } from "./interp.ts";
+import { fromBytes } from "./lexer.ts";
 import { pageSource } from "./luaSources.ts";
 
 export interface Env {
@@ -26,7 +27,7 @@ export default {
       interp.loader = (name) => (name in pageSource ? pageSource[name] : null);
       const result = interp.loadChunk(pageSource["page.lua"]);
       const page = result[0];
-      const html = interp.stringify(interp.call(page.render, [])[0]);
+      const html = fromBytes(interp.stringify(interp.callValue(interp.index(page, "render"), [])[0]));
 
       return new Response(html, {
         headers: {

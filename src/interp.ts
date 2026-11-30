@@ -1,837 +1,1071 @@
-import { parse } from "./parser.ts";
-import type { Expr, Stat } from "./parser.ts";
-import { LuaError } from "./lexer.ts";
-
 /**
- * A tree-walking interpreter for the Lua subset used by the page.
+ * Intérprete de Lua 5.4.
  *
- * Values: nil -> null, booleans, numbers, strings, tables -> arrays (string
- * keys live on the array object), functions -> objects.
- * A function call returns an array of values so multiple returns work.
+ * Sentencias y expresiones son generadores (`yield*`), de modo que
+ * `coroutine.yield` puede suspender la pila entera y `resume` continuarla.
+ * Así corrutinas, `pcall` y metamétodos se comportan como en el intérprete
+ * oficial.
+ *
+ * Los errores de Lua viajan como `LuaError`, con el valor del error (que puede
+ * ser cualquier valor Lua) en `.value`.
  */
 
-export type LuaValue = null | boolean | number | string | LuaTable | LuaFunction;
-export type LuaTable = any[] & { [key: string]: any };
+import { LuaError, toBytes } from "./lexer.ts";
+import { parse } from "./parser.ts";
+import type { Expr, Stat } from "./parser.ts";
+import {
+  type LuaFunction,
+  type LuaTable,
+  type LuaValue,
+  Scope,
+  LuaTable,
+  LuaThread,
+  intVal,
+  isFunction,
+  isInteger,
+  isTable,
+  isThread,
+  MAX_INT,
+  MIN_INT,
+} from "./luaValues.ts";
+import {
+  ARITH_META,
+  floatArith,
+  intArith,
+  isNum,
+  numCompare,
+  numEq,
+  concatStr,
+} from "./luaOps.ts";
+import { numToStr, strToNum, strToNumLoose } from "./luaNum.ts";
+import { installStdlib } from "./stdlib.ts";
 
-export interface LuaFunction {
-  kind: "lua" | "native";
-  params?: string[];
-  vararg?: boolean;
-  body?: Stat[];
-  closure?: Scope;
-  native?: (args: LuaValue[]) => LuaValue[];
-  name?: string;
+export { LuaError } from "./lexer.ts";
+export { LuaTable, LuaThread, Scope } from "./luaValues.ts";
+export type { LuaValue, LuaFunction, ThreadStatus } from "./luaValues.ts";
+
+export type Gen<T> = Generator<LuaValue[], LuaValue[], T>;
+
+type Signal =
+  | null
+  | { k: "break" }
+  | { k: "goto"; label: string; line: number }
+  | { k: "return"; v: LuaValue[] };
+
+const BREAK: Signal = { k: "break" };
+
+export class LuaExit extends Error {
+  code: number;
+  constructor(code = 0) {
+    super(`exit(${code})`);
+    this.code = code;
+  }
 }
 
-class Scope {
-  vars = new Map<string, LuaValue>();
-  parent: Scope | null;
-  constructor(parent: Scope | null = null) {
-    this.parent = parent;
+interface Frame {
+  name: string;
+  source?: string;
+  line?: number;
+}
+
+export class Interpreter {
+  globals: LuaTable;
+  out: string[] = [];
+  warnings: string[] = [];
+  env: Record<string, string | undefined> = {};
+  maxSteps = 60_000_000;
+  steps = 0;
+  tableSeq = 0;
+  stringMeta: LuaTable | null = null;
+  /** La tabla `string`, consultada al indexar una cadena. */
+  stringMethods: LuaTable | null = null;
+  mainThread: LuaThread;
+  current: LuaThread;
+  frames: Frame[] = [];
+  depth = 0;
+  maxDepth = 220;
+  loader: ((name: string) => string | null) | null = null;
+  packageLoaded: LuaTable | null = null;
+  /** Registro de la librería estándar (metatablas de tipos). */
+  registry: LuaTable;
+  clockStart = Date.now();
+  /** Línea de la sentencia en curso, para los mensajes de error. */
+  currentLine = 0;
+  /** Nombre legible del chunk en curso. */
+  currentSource = "?";
+  /** Ámbito raíz: las globales viven en `globals`, no en el mapa del ámbito. */
+  rootScope: Scope;
+
+  constructor() {
+    this.globals = this.newTable();
+    this.mainThread = new LuaThread(++this.tableSeq, null);
+    this.mainThread.status = "running";
+    this.current = this.mainThread;
+    this.registry = this.newTable();
+    this.stringMeta = this.newTable();
+    this.stringMeta.rawset("__index", this.newTable());
+    this.rootScope = new Scope(null);
+    this.rootScope.fallback = this.globals;
+    installStdlib(this);
   }
 
-  has(name: string): boolean {
-    let s: Scope | null = this;
-    while (s) {
-      if (s.vars.has(name)) return true;
-      s = s.parent;
+  // -------------------------------------------------------------- básicos
+
+  private tick() {
+    if (++this.steps > this.maxSteps) throw new LuaError("script ran too long");
+  }
+
+  newTable(arr: LuaValue[] = []): LuaTable {
+    const t = new LuaTable(++this.tableSeq);
+    t.arr = arr;
+    return t;
+  }
+
+  tableFrom(entries: Record<string, LuaValue>): LuaTable {
+    const t = this.newTable();
+    for (const [k, v] of Object.entries(entries)) t.rawset(k, v);
+    return t;
+  }
+
+  truthy(v: LuaValue): boolean {
+    return !(v === null || v === false);
+  }
+
+  typeName(v: LuaValue): string {
+    if (v === null) return "nil";
+    if (typeof v === "boolean") return "boolean";
+    if (typeof v === "number" || typeof v === "bigint") return "number";
+    if (typeof v === "string") return "string";
+    if (isTable(v)) return "table";
+    if (isThread(v)) return "thread";
+    if (isFunction(v)) return "function";
+    return "userdata";
+  }
+
+  toStr(v: LuaValue): string {
+    if (typeof v === "string") return v;
+    if (isTable(v)) {
+      const mm = this.metaOf(v, "__tostring");
+      if (mm !== null) {
+        const s = this.callValue(mm, [v])[0] ?? null;
+        if (typeof s === "string") return s;
+        if (typeof s === "number" || typeof s === "bigint") return numToStr(s);
+        throw new LuaError("'__tostring' must return a string");
+      }
+      const name = this.metaOf(v, "__name");
+      return `${typeof name === "string" ? name : "table"}: 0x${hexId(v.id)}`;
+    }
+    if (isThread(v)) return `thread: 0x${hexId(v.id)}`;
+    if (isFunction(v)) return `function: 0x${hexId(v.id ?? 0)}`;
+    if (v === null) return "nil";
+    if (typeof v === "boolean") return v ? "true" : "false";
+    return numToStr(v);
+  }
+
+  toNum(v: LuaValue): number {
+    if (typeof v === "number") return v;
+    if (typeof v === "bigint") return Number(v);
+    if (typeof v === "string") {
+      const n = strToNumLoose(v);
+      if (n !== null) return Number(n);
+    }
+    throw new LuaError(`attempt to perform arithmetic on a ${this.typeName(v)} value`);
+  }
+
+  toInteger(v: LuaValue): bigint {
+    if (typeof v === "bigint") return v;
+    if (typeof v === "number" && Number.isInteger(v)) {
+      if (Math.abs(v) < 9223372036854775808) return BigInt(v);
+    }
+    if (typeof v === "string") {
+      const n = strToNumLoose(v);
+      if (n !== null && typeof n === "bigint") return n;
+      if (typeof n === "number" && Number.isInteger(n) && Math.abs(n) < 9223372036854775808) {
+        return BigInt(n);
+      }
+    }
+    throw new LuaError("number has no integer representation");
+  }
+
+  optNumber(v: LuaValue): number | null {
+    if (typeof v === "number") return v;
+    if (typeof v === "bigint") return Number(v);
+    if (typeof v === "string") {
+      const n = strToNum(v);
+      return n === null ? null : Number(n);
+    }
+    return null;
+  }
+
+  // ----------------------------------------------------------- metatablas
+
+  metaOf(v: LuaValue, event: string): LuaValue {
+    let meta: LuaTable | null = null;
+    if (isTable(v)) meta = v.meta;
+    else if (typeof v === "string") meta = this.stringMeta;
+    return meta ? meta.rawget(event) : null;
+  }
+
+  getMetatable(v: LuaValue): LuaTable | null {
+    if (isTable(v)) return v.meta;
+    if (typeof v === "string") return this.stringMeta;
+    return null;
+  }
+
+  // -------------------------------------------------------------- índices
+
+  /** Descripción del origen de un valor, como el `(local 'x')` de Lua. */
+  private originHint(node: Expr | null, sc: Scope | null): string {
+    if (!node || !sc) return "";
+    if (node.k === "var") {
+      return sc.isLocal(node.name)
+        ? ` (local '${node.name}')`
+        : ` (global '${node.name}')`;
+    }
+    if (node.k === "index") {
+      if (node.key.k === "string") return ` (field '${node.key.v}')`;
+      const obj = node.obj;
+      if (obj.k === "var") return ` (field '${obj.name}')`;
+    }
+    return "";
+  }
+
+  index(obj: LuaValue, key: LuaValue, depth = 0, hint = ""): LuaValue {
+    if (isTable(obj)) {
+      const v = obj.rawget(key);
+      if (v !== null) return v;
+      const mm = this.metaOf(obj, "__index");
+      if (mm === null) return null;
+      if (isFunction(mm)) return this.callValue(mm, [obj, key])[0] ?? null;
+      if (depth > 100) throw new LuaError("'__index' chain too long; possible loop");
+      return this.index(mm, key, depth + 1);
+    }
+    if (typeof obj === "string") {
+      const v = this.stringMethods ? this.stringMethods.rawget(key) : null;
+      if (v !== null) return v;
+      throw new LuaError("attempt to index a string value");
+    }
+    const mm = this.metaOf(obj, "__index");
+    if (mm !== null) {
+      if (isFunction(mm)) return this.callValue(mm, [obj, key])[0] ?? null;
+      if (depth > 100) throw new LuaError("'__index' chain too long; possible loop");
+      return this.index(mm, key, depth + 1);
+    }
+    throw new LuaError(`attempt to index a ${this.typeName(obj)} value${hint}`);
+  }
+
+  setIndex(obj: LuaValue, key: LuaValue, value: LuaValue, depth = 0): void {
+    if (isTable(obj)) {
+      const existing = obj.rawget(key);
+      const mm = existing === null ? this.metaOf(obj, "__newindex") : null;
+      if (mm === null) {
+        obj.rawset(key, value);
+        return;
+      }
+      if (isFunction(mm)) {
+        this.callValue(mm, [obj, key, value]);
+        return;
+      }
+      if (depth > 100) throw new LuaError("'__newindex' chain too long; possible loop");
+      this.setIndex(mm, key, value, depth + 1);
+      return;
+    }
+    const mm = this.metaOf(obj, "__newindex");
+    if (mm !== null) {
+      if (isFunction(mm)) {
+        this.callValue(mm, [obj, key, value]);
+        return;
+      }
+      if (depth > 100) throw new LuaError("'__newindex' chain too long; possible loop");
+      this.setIndex(mm, key, value, depth + 1);
+      return;
+    }
+    throw new LuaError(`attempt to index a ${this.typeName(obj)} value`);
+  }
+
+  length(v: LuaValue): bigint {
+    if (typeof v === "string") return BigInt(v.length);
+    if (isTable(v)) {
+      const mm = this.metaOf(v, "__len");
+      if (mm !== null) return this.toInteger(this.callValue(mm, [v])[0] ?? null);
+      return BigInt(v.len());
+    }
+    throw new LuaError(`attempt to get length of a ${this.typeName(v)} value`);
+  }
+
+  // ------------------------------------------------------------ operadores
+
+  eq(a: LuaValue, b: LuaValue): boolean {
+    if (a === b) return true;
+    if (isNum(a) && isNum(b)) return numEq(a, b);
+    if (isTable(a) && isTable(b)) {
+      const mm = this.metaOf(a, "__eq") ?? this.metaOf(b, "__eq");
+      if (mm !== null) return this.truthy(this.callValue(mm, [a, b])[0] ?? null);
     }
     return false;
   }
 
-  get(name: string): LuaValue {
-    let s: Scope | null = this;
-    while (s) {
-      if (s.vars.has(name)) return s.vars.get(name)!;
-      s = s.parent;
+  lt(a: LuaValue, b: LuaValue): boolean {
+    const ord = rawCompare(a, b);
+    if (ord !== null) return ord < 0;
+    const mm = this.metaOf(a, "__lt") ?? this.metaOf(b, "__lt");
+    if (mm !== null) return this.truthy(this.callValue(mm, [a, b])[0] ?? null);
+    throw new LuaError(`attempt to compare ${this.typeName(a)} with ${this.typeName(b)}`);
+  }
+
+  le(a: LuaValue, b: LuaValue): boolean {
+    const ord = rawCompare(a, b);
+    if (ord !== null) return ord <= 0;
+    const mm = this.metaOf(a, "__le") ?? this.metaOf(b, "__le");
+    if (mm !== null) return this.truthy(this.callValue(mm, [a, b])[0] ?? null);
+    const ltmm = this.metaOf(a, "__lt") ?? this.metaOf(b, "__lt");
+    if (ltmm !== null) return !this.truthy(this.callValue(ltmm, [b, a])[0] ?? null);
+    throw new LuaError(`attempt to compare ${this.typeName(a)} with ${this.typeName(b)}`);
+  }
+
+  concat(a: LuaValue, b: LuaValue): LuaValue {
+    const sa = concatStr(a);
+    const sb = concatStr(b);
+    if (sa !== null && sb !== null) return sa + sb;
+    const mm = this.metaOf(a, "__concat") ?? this.metaOf(b, "__concat");
+    if (mm !== null) return this.callValue(mm, [a, b])[0] ?? null;
+    const bad = sa === null ? a : b;
+    throw new LuaError(`attempt to concatenate a ${this.typeName(bad)} value`);
+  }
+
+  /** Prefijo `chunk:línea: ` del punto actual, para `error` y `assert`. */
+  errorPrefix(): string {
+    return `${this.currentSource}:${this.currentLine || 1}: `;
+  }
+
+  /** Añade `nombre:línea:` a un error de runtime, como `luaG_runerror`. */
+  atError(err: unknown): unknown {
+    if (!(err instanceof LuaError)) return err;
+    if (err.atPosition || err.line !== 0) return err;
+    const where = this.currentSource;
+    err.message = `${where}:${this.currentLine || 1}: ${err.message}`;
+    err.line = this.currentLine || 1;
+    err.atPosition = true;
+    return err;
+  }
+
+  arith(op: string, a: LuaValue, b: LuaValue): LuaValue {
+    let x = a;
+    let y = b;
+    if (typeof x === "string") {
+      const n = strToNum(x);
+      if (n === null) return this.arithMeta(op, a, b);
+      x = n;
+    }
+    if (typeof y === "string") {
+      const n = strToNum(y);
+      if (n === null) return this.arithMeta(op, a, b);
+      y = n;
+    }
+    if (typeof x === "bigint" || typeof y === "bigint") {
+      if (typeof x === "bigint" && typeof y === "bigint" && op !== "/" && op !== "^") {
+        try {
+          return intArith(op, toBigInt(x), toBigInt(y));
+        } catch (err) {
+          if (err instanceof RangeError) throw new LuaError(err.message);
+          throw err;
+        }
+      }
+      if (isBitOp(op)) {
+        const xi = this.toInteger(x);
+        const yi = this.toInteger(y);
+        try {
+          return intArith(op, toBigInt(xi), toBigInt(yi));
+        } catch (err) {
+          if (err instanceof RangeError) throw new LuaError(err.message);
+          throw err;
+        }
+      }
+    }
+    if (isBitOp(op)) {
+      const xi = this.toInteger(x);
+      const yi = this.toInteger(y);
+      try {
+        return intArith(op, toBigInt(xi), toBigInt(yi));
+      } catch (err) {
+        if (err instanceof RangeError) throw new LuaError(err.message);
+        throw err;
+      }
+    }
+    const nx = this.optNumber(x);
+    const ny = this.optNumber(y);
+    if (nx === null || ny === null) return this.arithMeta(op, a, b);
+    return floatArith(op, nx, ny);
+  }
+
+  private arithMeta(op: string, a: LuaValue, b: LuaValue): LuaValue {
+    const event = ARITH_META[op];
+    const mm = event ? (this.metaOf(a, event) ?? this.metaOf(b, event)) : null;
+    if (mm !== null) return this.callValue(mm, [a, b])[0] ?? null;
+    const bad = this.optNumber(a) === null && typeof a !== "string" ? a : b;
+    throw new LuaError(`attempt to perform arithmetic on a ${this.typeName(bad)} value`);
+  }
+
+  unary(op: string, v: LuaValue): LuaValue {
+    switch (op) {
+      case "not":
+        return !this.truthy(v);
+      case "#":
+        return this.length(v);
+      case "-": {
+        let x = v;
+        if (typeof x === "string") {
+          const n = strToNum(x);
+          if (n === null) {
+            const mm = this.metaOf(x, "__unm");
+            if (mm !== null) return this.callValue(mm, [x])[0] ?? null;
+            throw new LuaError("attempt to perform arithmetic on a string value");
+          }
+          x = n;
+        }
+        if (typeof x === "bigint") return intVal(-x);
+        if (typeof x === "number") return -x;
+        const mm = this.metaOf(x, "__unm");
+        if (mm !== null) return this.callValue(mm, [x])[0] ?? null;
+        throw new LuaError(`attempt to perform arithmetic on a ${this.typeName(x)} value`);
+      }
+      case "~": {
+        if (typeof v === "string") {
+          const n = strToNum(v);
+          if (n !== null) v = n;
+        }
+        if (typeof v === "bigint") return intVal(~v);
+        const mm = this.metaOf(v, "__bnot");
+        if (mm !== null) return this.callValue(mm, [v])[0] ?? null;
+        throw new LuaError("number has no integer representation");
+      }
+    }
+    throw new LuaError(`unsupported unary operator '${op}'`);
+  }
+
+  // -------------------------------------------------------------- llamadas
+
+  callValue(fn: LuaValue, args: LuaValue[]): LuaValue[] {
+    const g = this.apply(fn, args);
+    const r = g.next();
+    if (!r.done) throw new LuaError("attempt to yield across a C-call boundary");
+    return r.value;
+  }
+
+  *apply(fn: LuaValue, args: LuaValue[], hint = ""): Gen<LuaValue[]> {
+    try {
+      return yield* this.applyInner(fn, args, hint);
+    } catch (err) {
+      if (isFunction(fn) && fn.kind === "native") throw err;
+      throw this.atError(err);
+    }
+  }
+
+  *applyInner(fn: LuaValue, args: LuaValue[], hint = ""): Gen<LuaValue[]> {
+    this.tick();
+    if (!isFunction(fn)) {
+      const mm = this.metaOf(fn, "__call");
+      if (mm !== null) return yield* this.apply(mm, [fn, ...args]);
+      throw new LuaError(`attempt to call a ${this.typeName(fn)} value${hint}`);
+    }
+    if (++this.depth > this.maxDepth) {
+      this.depth--;
+      throw new LuaError("stack overflow");
+    }
+    this.frames.push({ name: fn.name ?? "?", source: fn.source });
+    try {
+      if (fn.kind === "native") return yield* fn.native!(args);
+      const scope = new Scope(fn.closure ?? this.rootScope);
+      const params = fn.params ?? [];
+      for (let i = 0; i < params.length; i++) scope.declare(params[i], args[i] ?? null);
+      if (fn.vararg) scope.varargs = args.slice(params.length);
+      const sig = yield* this.execBlock(fn.body ?? [], scope);
+      if (sig && sig.k === "return") return sig.v;
+      if (sig && sig.k === "goto") {
+        throw new LuaError(`no visible label '${sig.label}' for <goto>`);
+      }
+      return [];
+    } finally {
+      this.depth--;
+      this.frames.pop();
+    }
+  }
+
+  // ------------------------------------------------------------ sentencias
+
+  /**
+   * Llama a `__close` de las locales `<close>` del ámbito, en orden inverso.
+   * `err` es el error en curso (o null si la salida es normal), como en Lua.
+   */
+  *closeScope(sc: Scope, err: LuaValue): Gen<void> {
+    const list = sc.toClose;
+    if (!list.length) return;
+    sc.toClose = [];
+    yield* this.closeScopeOf(sc, list, err);
+  }
+
+  /** Cierra una lista concreta de locales `<close>`. */
+  *closeScopeOf(sc: Scope, list: { name: string; value: LuaValue }[], err: LuaValue): Gen<void> {
+    for (let i = list.length - 1; i >= 0; i--) {
+      const v = list[i].value;
+      if (v === null || v === false) continue;
+      const mm = this.metaOf(v, "__close");
+      if (mm === null) continue;
+      try {
+        yield* this.apply(mm, [v, err]);
+      } catch (closeErr) {
+        if (err === null) throw closeErr;
+      }
+    }
+  }
+
+  *execBlock(stats: Stat[], outer: Scope): Gen<Signal> {
+    const sc = new Scope(outer);
+    let result: Signal = null;
+    try {
+      result = yield* this.runStats(stats, sc);
+    } catch (e) {
+      yield* this.closeScope(sc, this.errorValue(e));
+      throw e;
+    }
+    yield* this.closeScope(sc, null);
+    return result;
+  }
+
+  /** Cuerpo de un bloque sobre un ámbito ya creado. */
+  *runStats(stats: Stat[], sc: Scope): Gen<Signal> {
+    let pc = 0;
+    while (pc < stats.length) {
+      const sig = yield* this.exec(stats[pc], sc);
+      if (sig) {
+        if (sig.k === "goto") {
+          const target = findLabel(stats, sig.label);
+          if (target >= 0) {
+            pc = target;
+            continue;
+          }
+          return sig;
+        }
+        return sig;
+      }
+      pc++;
     }
     return null;
   }
 
-  set(name: string, value: LuaValue) {
-    let s: Scope | null = this;
-    while (s) {
-      if (s.vars.has(name)) {
-        s.vars.set(name, value);
-        return;
+  /** Igual que execBlock, pero reutiliza el ámbito recibido. */
+  *execBlockIn(stats: Stat[], sc: Scope): Gen<Signal> {
+    const mark = sc.toClose.length;
+    let result: Signal = null;
+    try {
+      result = yield* this.runStatsIn(stats, sc);
+    } catch (e) {
+      const closed = sc.toClose.splice(mark);
+      yield* this.closeScopeOf(sc, closed, this.errorValue(e));
+      throw e;
+    }
+    const closed = sc.toClose.splice(mark);
+    yield* this.closeScopeOf(sc, closed, null);
+    return result;
+  }
+
+  *runStatsIn(stats: Stat[], sc: Scope): Gen<Signal> {
+    let pc = 0;
+    while (pc < stats.length) {
+      const sig = yield* this.exec(stats[pc], sc);
+      if (sig) {
+        if (sig.k === "goto") {
+          const target = findLabel(stats, sig.label);
+          if (target >= 0) {
+            pc = target;
+            continue;
+          }
+          return sig;
+        }
+        return sig;
       }
-      s = s.parent;
+      pc++;
     }
-    this.root().vars.set(name, value);
+    return null;
   }
 
-  declare(name: string, value: LuaValue) {
-    this.vars.set(name, value);
-  }
-
-  root(): Scope {
-    let s: Scope = this;
-    while (s.parent) s = s.parent;
-    return s;
-  }
-}
-
-type Signal = null | { k: "break" } | { k: "return"; v: LuaValue[] };
-
-const BREAK: Signal = { k: "break" };
-
-function makeTable(): LuaTable {
-  return [] as LuaTable;
-}
-
-function isTable(v: LuaValue): v is LuaTable {
-  return Array.isArray(v);
-}
-
-export class Interpreter {
-  globals = new Scope();
-  out: string[] = [];
-  maxSteps = 5_000_000;
-  steps = 0;
-
-  constructor() {
-    this.installStdlib();
-  }
-
-  run(src: string): LuaValue[] {
-    return this.loadChunk(src);
-  }
-
-  // ---------- helpers ----------
-
-  private tick() {
-    if (++this.steps > this.maxSteps) throw new LuaError("script ran too long", 0);
-  }
-
-  private truthy(v: LuaValue): boolean {
-    return !(v === null || v === false);
-  }
-
-  private type(v: LuaValue): string {
-    if (v === null) return "nil";
-    if (typeof v === "boolean") return "boolean";
-    if (typeof v === "number") return "number";
-    if (typeof v === "string") return "string";
-    if (isTable(v)) return "table";
-    if (v && (v as any).kind === "native") return "function";
-    if (v && (v as any).kind === "lua") return "function";
-    return "userdata";
-  }
-
-  private toStr(v: LuaValue): string {
-    if (v === null) return "nil";
-    if (typeof v === "string") return v;
-    if (typeof v === "number") {
-      if (Number.isInteger(v)) return String(v);
-      return String(Number(v.toPrecision(14)));
-    }
-    if (typeof v === "boolean") return v ? "true" : "false";
-    return `table: 0x${(this.tableIds.get(v as object) ?? 0).toString(16)}`;
-  }
-
-  private tableIds = new WeakMap<object, number>();
-  private nextId = 1;
-
-  private toNum(v: LuaValue): number {
-    if (typeof v === "number") return v;
-    if (typeof v === "string") {
-      const n = Number(v.trim());
-      if (!Number.isNaN(n) && v.trim() !== "") return n;
-    }
-    throw new Error(`attempt to perform arithmetic on a ${this.type(v)} value`);
-  }
-
-  private call(fn: LuaValue, args: LuaValue[]): LuaValue[] {
+  *exec(s: Stat, sc: Scope): Gen<Signal> {
     this.tick();
-    const f = fn as unknown as LuaFunction | null;
-    if (!f || (f.kind !== "lua" && f.kind !== "native")) {
-      throw new Error(`attempt to call a ${this.type(fn)} value`);
-    }
-    if (f.kind === "native") return f.native!(args);
-    const scope = new Scope(f.closure!);
-    f.params!.forEach((p, i) => scope.declare(p, args[i] ?? null));
-    const extra = args.slice(f.params!.length);
-    scope.declare("...", extra as unknown as LuaValue);
-    const signal = this.execBlock(f.body!, scope);
-    if (signal && signal.k === "return") return signal.v;
-    return [];
-  }
-
-  private index(obj: LuaValue, key: LuaValue): LuaValue {
-    if (obj === null) throw new Error("attempt to index a nil value");
-    if (typeof obj === "string") {
-      if (key === "n") return [...obj].length;
-      const fn = (this.stringLib as any)[key as string];
-      return fn === undefined ? null : fn;
-    }
-    if (isTable(obj)) {
-      if (typeof key === "number") {
-        const v = obj[key - 1];
-        return v === undefined ? null : v;
+    if ("line" in s && s.line) this.currentLine = s.line;
+    switch (s.k) {
+      case "local": {
+        const values = s.exprs.length ? yield* this.evalList(s.exprs, sc) : [];
+        for (let i = 0; i < s.names.length; i++) {
+          const value = values[i] ?? null;
+          if (s.attribs[i] === "close") {
+            // El valor debe ser cerrable: false/nil o con `__close`.
+            if (value !== null && value !== false && this.metaOf(value, "__close") === null) {
+              throw new LuaError(
+                `variable '${s.names[i]}' got a non-closable value`,
+              );
+            }
+            sc.toClose.push({ name: s.names[i], value });
+          }
+          sc.declare(s.names[i], value);
+        }
+        return null;
       }
-      const v = (obj as any)[key as string];
-      return v === undefined ? null : v;
+      case "assign": {
+        const targets: { kind: "var"; name: string } | { kind: "index"; obj: LuaValue; key: LuaValue }[] = [];
+        for (const t of s.targets) {
+          if (t.k === "var") targets.push({ kind: "var", name: t.name });
+          else if (t.k === "index") {
+            const obj = yield* this.eval(t.obj, sc);
+            const key = yield* this.eval(t.key, sc);
+            targets.push({ kind: "index", obj, key });
+          } else throw new LuaError("cannot assign to this expression");
+        }
+        const values = yield* this.evalList(s.exprs, sc);
+        for (let i = 0; i < targets.length; i++) {
+          const target = targets[i];
+          const value = values[i] ?? null;
+          if (target.kind === "var") sc.set(target.name, value);
+          else this.setIndex(target.obj, target.key, value);
+        }
+        return null;
+      }
+      case "call":
+        yield* this.evalMulti(s.e, sc);
+        return null;
+      case "do":
+        return yield* this.execBlock(s.body, sc);
+      case "while": {
+        for (;;) {
+          if (!this.truthy(yield* this.eval(s.cond, sc))) return null;
+          const sig = yield* this.execBlock(s.body, sc);
+          if (sig) {
+            if (sig.k === "break") return null;
+            return sig;
+          }
+        }
+      }
+      case "repeat": {
+        for (;;) {
+          const inner = new Scope(sc);
+          const sig = yield* this.execBlockIn(s.body, inner);
+          if (sig) {
+            if (sig.k === "break") return null;
+            return sig;
+          }
+          if (this.truthy(yield* this.eval(s.cond, inner))) return null;
+        }
+      }
+      case "if": {
+        for (const branch of s.branches) {
+          if (this.truthy(yield* this.eval(branch.cond, sc))) {
+            return yield* this.execBlock(branch.body, sc);
+          }
+        }
+        if (s.orelse) return yield* this.execBlock(s.orelse, sc);
+        return null;
+      }
+      case "fornum": {
+        const fromV = yield* this.eval(s.from, sc);
+        const toV = yield* this.eval(s.to, sc);
+        const stepV = s.step ? yield* this.eval(s.step, sc) : 1n;
+        if (isInteger(fromV) && isInteger(stepV) && (typeof toV === "bigint" || Number.isFinite(toV as number))) {
+          // Como `forprep`: el límite flotante se ajusta al entero más cercano
+          // en la dirección del paso.
+          let i = toBigInt(fromV);
+          const step = toBigInt(stepV);
+          if (step === 0n) throw new LuaError("'for' step is zero");
+          const limitVal = toIntLimit(toV, step);
+          const limit = toBigInt(limitVal);
+          for (;;) {
+            if (step > 0n ? i > limit : i < limit) return null;
+            const sig = yield* this.loopBody(s.body, sc, s.name, intVal(i));
+            if (sig) {
+              if (sig.k === "break") return null;
+              return sig;
+            }
+            const nextI = i + step;
+            // Desbordamiento de 64 bits: el bucle termina.
+            if (nextI > 9223372036854775807n || nextI < -9223372036854775808n) return null;
+            i = nextI;
+          }
+        }
+        const from = this.optNumber(fromV);
+        const to = this.optNumber(toV);
+        const step = this.optNumber(stepV);
+        if (from === null || to === null || step === null) {
+          throw new LuaError("'for' limit must be a number");
+        }
+        if (step === 0) throw new LuaError("'for' step is zero");
+        for (let i = from; step > 0 ? i <= to : i >= to; i += step) {
+          const sig = yield* this.loopBody(s.body, sc, s.name, i);
+          if (sig) {
+            if (sig.k === "break") return null;
+            return sig;
+          }
+        }
+        return null;
+      }
+      case "forin": {
+        const vals = yield* this.evalList(s.exprs, sc);
+        const iter = vals[0] ?? null;
+        const state = vals[1] ?? null;
+        let control = vals[2] ?? null;
+        for (;;) {
+          const rets = yield* this.apply(iter, [state, control]);
+          const first = rets[0] ?? null;
+          if (first === null) return null;
+          control = first;
+          const inner = new Scope(sc);
+          for (let i = 0; i < s.names.length; i++) inner.declare(s.names[i], rets[i] ?? null);
+          const sig = yield* this.execBlockIn(s.body, inner);
+          if (sig) {
+            if (sig.k === "break") return null;
+            return sig;
+          }
+        }
+      }
+      case "funcdecl": {
+        const fn = this.makeClosure(s.func, sc);
+        if (s.target.k === "var") sc.set(s.target.name, fn);
+        else if (s.target.k === "index") {
+          const obj = yield* this.eval(s.target.obj, sc);
+          const key = yield* this.eval(s.target.key, sc);
+          this.setIndex(obj, key, fn as LuaValue);
+        } else throw new LuaError("cannot assign to this expression");
+        return null;
+      }
+      case "return":
+        return { k: "return", v: yield* this.evalList(s.exprs, sc) };
+      case "break":
+        return BREAK;
+      case "goto":
+        return { k: "goto", label: s.label, line: s.line };
+      case "label":
+        return null;
     }
-    if (typeof obj === "object") {
-      const v = (obj as any)[key as string];
-      return v === undefined ? null : v;
-    }
-    throw new Error(`attempt to index a ${this.type(obj)} value`);
   }
 
-  private setIndex(obj: LuaValue, key: LuaValue, value: LuaValue) {
-    if (obj === null) throw new Error("attempt to index a nil value");
-    if (isTable(obj)) {
-      if (!this.tableIds.has(obj)) this.tableIds.set(obj, this.nextId++);
-      if (typeof key === "number") obj[key - 1] = value;
-      else (obj as any)[key as string] = value;
-      return;
-    }
-    throw new Error(`attempt to index a ${this.type(obj)} value`);
+  private *loopBody(body: Stat[], sc: Scope, name: string, value: LuaValue): Gen<Signal> {
+    const inner = new Scope(sc);
+    inner.declare(name, value);
+    return yield* this.execBlockIn(body, inner);
   }
 
-  private length(v: LuaValue): number {
-    if (typeof v === "string") return [...v].length;
-    if (isTable(v)) {
-      let n = 0;
-      while (v[n] !== undefined && v[n] !== null) n++;
-      return n;
-    }
-    throw new Error(`attempt to get length of a ${this.type(v)} value`);
-  }
+  // ------------------------------------------------------------ expresiones
 
-  private compare(op: string, a: LuaValue, b: LuaValue): boolean {
-    if (typeof a === "number" && typeof b === "number") {
-      if (op === "<") return a < b;
-      if (op === "<=") return a <= b;
-      if (op === ">") return a > b;
-      return a >= b;
-    }
-    if (typeof a === "string" && typeof b === "string") {
-      if (op === "<") return a < b;
-      if (op === "<=") return a <= b;
-      if (op === ">") return a > b;
-      return a >= b;
-    }
-    throw new Error(`attempt to compare ${this.type(a)} with ${this.type(b)}`);
-  }
-
-  // ---------- expressions ----------
-
-  evalExpr(e: Expr, sc: Scope): LuaValue {
+  *eval(e: Expr, sc: Scope): Gen<LuaValue> {
     switch (e.k) {
+      case "nil": return null;
+      case "true": return true;
+      case "false": return false;
       case "number": return e.v;
       case "string": return e.v;
-      case "bool": return e.v;
-      case "nil": return null;
-      case "vararg": {
-        const rest = sc.get("...");
-        const list = Array.isArray(rest) ? rest : [];
-        return (list[0] ?? null) as LuaValue;
-      }
       case "var": return sc.get(e.name);
-      case "index": return this.index(this.evalExpr(e.obj, sc), this.evalExpr(e.key, sc));
-      case "call":
-      case "method":
-        return this.evalMulti(e, sc)[0] ?? null;
+      case "vararg": {
+        const rest = sc.getVarargs();
+        return rest.length ? rest[0] : null;
+      }
+      case "index": {
+        const obj = yield* this.eval(e.obj, sc);
+        const key = yield* this.eval(e.key, sc);
+        return this.index(obj, key, 0, this.originHint(e.obj, sc));
+      }
+      case "un":
+        return this.unary(e.op, yield* this.eval(e.e, sc));
       case "and": {
-        const l = this.evalExpr(e.l, sc);
-        return this.truthy(l) ? this.evalExpr(e.r, sc) : l;
+        const l = yield* this.eval(e.l, sc);
+        return this.truthy(l) ? yield* this.eval(e.r, sc) : l;
       }
       case "or": {
-        const l = this.evalExpr(e.l, sc);
-        return this.truthy(l) ? l : this.evalExpr(e.r, sc);
-      }
-      case "un": {
-        if (e.op === "not") return !this.truthy(this.evalExpr(e.e, sc));
-        if (e.op === "-") return -this.toNum(this.evalExpr(e.e, sc));
-        return this.length(this.evalExpr(e.e, sc));
+        const l = yield* this.eval(e.l, sc);
+        return this.truthy(l) ? l : yield* this.eval(e.r, sc);
       }
       case "bin": {
-        const a = this.evalExpr(e.l, sc);
-        if (e.op === "==") return a === this.evalExpr(e.r, sc);
-        if (e.op === "~=") return a !== this.evalExpr(e.r, sc);
-        if (e.op === "..") return this.toStr(a) + this.toStr(this.evalExpr(e.r, sc));
-        if (["<", "<=", ">", ">="].includes(e.op)) {
-          return this.compare(e.op, a, this.evalExpr(e.r, sc));
+        if (e.op === "..") {
+          const a = yield* this.eval(e.l, sc);
+          const b = yield* this.eval(e.r, sc);
+          return this.concat(a, b);
         }
-        const b = this.evalExpr(e.r, sc);
-        const x = this.toNum(a);
-        const y = this.toNum(b);
+        const a = yield* this.eval(e.l, sc);
+        const b = yield* this.eval(e.r, sc);
         switch (e.op) {
-          case "+": return x + y;
-          case "-": return x - y;
-          case "*": return x * y;
-          case "/": return x / y;
-          case "%": return x - Math.floor(x / y) * y;
-          case "//": return Math.floor(x / y);
-          case "^": return Math.pow(x, y);
+          case "==": return this.eq(a, b);
+          case "~=": return !this.eq(a, b);
+          case "<": return this.lt(a, b);
+          case "<=": return this.le(a, b);
+          case ">": return this.lt(b, a);
+          case ">=": return this.le(b, a);
+          default: return this.arith(e.op, a, b);
         }
-        throw new Error(`unsupported operator ${e.op}`);
       }
       case "table": {
-        const t = makeTable();
-        this.tableIds.set(t, this.nextId++);
+        const t = this.newTable();
+        let index = 1;
         const positional = e.items.filter((i) => i.key === null);
-        positional.forEach((item, idx) => {
-          const isLast = idx === positional.length - 1;
-          if (isLast && (item.value.k === "call" || item.value.k === "method" || item.value.k === "vararg")) {
-            t.push(...this.evalMulti(item.value, sc));
+        for (let i = 0; i < positional.length; i++) {
+          const item = positional[i];
+          if (i === positional.length - 1 && isMulti(item.value)) {
+            for (const v of yield* this.evalMulti(item.value, sc)) t.rawset(index++, v);
           } else {
-            t.push(this.evalExpr(item.value, sc));
+            t.rawset(index++, yield* this.eval(item.value, sc));
           }
-        });
+        }
         for (const item of e.items) {
-          if (item.key) {
-            this.setIndex(t, this.evalExpr(item.key, sc), this.evalExpr(item.value, sc));
+          if (item.key !== null) {
+            const key = yield* this.eval(item.key, sc);
+            const value = yield* this.eval(item.value, sc);
+            this.setIndex(t, key, value);
           }
         }
         return t;
       }
-      case "func": {
-        return {
-          kind: "lua",
-          params: e.params,
-          vararg: e.vararg,
-          body: e.body,
-          closure: sc,
-        } as unknown as LuaValue;
+      case "paren":
+        return yield* this.eval(e.e, sc);
+      case "func":
+        return this.makeClosure(e, sc);
+      default: {
+        const vals = yield* this.evalMulti(e, sc);
+        return vals[0] ?? null;
       }
     }
   }
 
-  evalMulti(e: Expr, sc: Scope): LuaValue[] {
+  *evalMulti(e: Expr, sc: Scope): Gen<LuaValue[]> {
     switch (e.k) {
       case "call": {
-        const fn = this.evalExpr(e.fn, sc);
-        return this.call(fn, this.evalArgs(e.args, sc));
+        const fn = yield* this.eval(e.fn, sc);
+        const args = yield* this.evalArgs(e.args, sc);
+        return yield* this.apply(fn, args, this.originHint(e.fn, sc));
       }
       case "method": {
-        const obj = this.evalExpr(e.obj, sc);
-        const fn = this.index(obj, e.name);
-        const args = this.evalArgs(e.args, sc);
-        if (typeof obj === "string") return this.call(fn, [obj, ...args]);
-        if (isTable(obj)) return this.call(fn, [obj, ...args]);
-        return this.call(fn, args);
+        const obj = yield* this.eval(e.obj, sc);
+        const fn = this.index(obj, e.name, 0, this.originHint(e.obj, sc));
+        const args = yield* this.evalArgs(e.args, sc);
+        return yield* this.apply(fn, [obj, ...args]);
       }
-      case "vararg": {
-        const rest = sc.get("...");
-        return Array.isArray(rest) ? rest : [];
-      }
+      case "vararg":
+        return sc.getVarargs();
       default:
-        return [this.evalExpr(e, sc)];
+        return [yield* this.eval(e, sc)];
     }
   }
 
-  private evalArgs(args: Expr[], sc: Scope): LuaValue[] {
+  private *evalArgs(args: Expr[], sc: Scope): Gen<LuaValue[]> {
     const out: LuaValue[] = [];
-    args.forEach((arg, i) => {
-      const isLast = i === args.length - 1;
-      if (isLast && (arg.k === "call" || arg.k === "method" || arg.k === "vararg")) {
-        out.push(...this.evalMulti(arg, sc));
+    for (let i = 0; i < args.length; i++) {
+      if (i === args.length - 1 && isMulti(args[i])) {
+        out.push(...(yield* this.evalMulti(args[i], sc)));
       } else {
-        out.push(this.evalExpr(arg, sc));
+        out.push(yield* this.eval(args[i], sc));
       }
-    });
+    }
     return out;
   }
 
-  // ---------- statements ----------
-
-  execBlock(stats: Stat[], sc: Scope): Signal {
-    const inner = new Scope(sc);
-    for (const stat of stats) {
-      const sig = this.exec(stat, inner);
-      if (sig) return sig;
-    }
-    return null;
-  }
-
-  private exec(s: Stat, sc: Scope): Signal {
-    this.tick();
-    switch (s.k) {
-      case "local": {
-        const values = s.exprs.length ? this.evalMultiList(s.exprs, sc) : [];
-        s.names.forEach((name, i) => sc.declare(name, values[i] ?? null));
-        return null;
-      }
-      case "assign": {
-        const values = this.evalMultiList(s.exprs, sc);
-        const targets = s.targets;
-        targets.forEach((target, i) => {
-          const value = values[i] ?? null;
-          if (target.k === "var") sc.set(target.name, value);
-          else if (target.k === "index") {
-            this.setIndex(
-              this.evalExpr(target.obj, sc),
-              this.evalExpr(target.key, sc),
-              value,
-            );
-          }
-        });
-        return null;
-      }
-      case "callstat":
-        this.evalMulti(s.e, sc);
-        return null;      case "do":
-        return this.execBlock(s.body, sc);
-      case "if": {
-        for (const clause of s.clauses) {
-          if (this.truthy(this.evalExpr(clause.cond, sc))) {
-            return this.execBlock(clause.body, sc);
-          }
-        }
-        if (s.orelse) return this.execBlock(s.orelse, sc);
-        return null;
-      }
-      case "while": {
-        let guard = 0;
-        while (this.truthy(this.evalExpr(s.cond, sc))) {
-          if (++guard > 1_000_000) throw new Error("loop ran too long");
-          const sig = this.execBlock(s.body, sc);
-          if (sig) {
-            if (sig.k === "break") break;
-            return sig;
-          }
-        }
-        return null;
-      }
-      case "repeat": {
-        let guard = 0;
-        while (true) {
-          if (++guard > 1_000_000) throw new Error("loop ran too long");
-          const loopScope = new Scope(sc);
-          const sig = this.execBlock(s.body, loopScope);
-          if (sig) {
-            if (sig.k === "break") break;
-            return sig;
-          }
-          if (this.truthy(this.evalExpr(s.cond, loopScope))) break;
-        }
-        return null;
-      }
-      case "numfor": {
-        const from = this.toNum(this.evalExpr(s.from, sc));
-        const to = this.toNum(this.evalExpr(s.to, sc));
-        const step = s.step ? this.toNum(this.evalExpr(s.step, sc)) : 1;
-        if (step === 0) throw new Error("for step is zero");
-        const loopScope = new Scope(sc);
-        loopScope.declare(s.name, from);
-        for (let i = from; step > 0 ? i <= to : i >= to; i += step) {
-          loopScope.vars.set(s.name, i);
-          const sig = this.execBlock(s.body, loopScope);
-          if (sig) {
-            if (sig.k === "break") break;
-            return sig;
-          }
-        }
-        return null;
-      }
-      case "genfor": {
-        const values = this.evalMultiList(s.exprs, sc);
-        const iter = values[0];
-        const isCallable =
-          typeof iter === "function" ||
-          (iter !== null && typeof iter === "object" && !Array.isArray(iter) && ((iter as any).kind === "native" || (iter as any).kind === "lua"));
-        if (isCallable) {
-          let control: LuaValue = values[2] ?? null;
-          let guard = 0;
-          while (true) {
-            if (++guard > 1_000_000) throw new Error("loop ran too long");
-            const result = this.call(iter, [values[1] ?? null, control]);
-            if (result.length === 0 || result[0] === null) break;
-            control = result[0];
-            const loopScope = new Scope(sc);
-            s.names.forEach((name, i) => loopScope.declare(name, result[i] ?? null));
-            const sig = this.execBlock(s.body, loopScope);
-            if (sig) {
-              if (sig.k === "break") break;
-              return sig;
-            }
-          }
-          return null;
-        }
-        if (isTable(iter)) {
-          const keys = this.orderedKeys(iter);
-          for (const key of keys) {
-            const loopScope = new Scope(sc);
-            s.names.forEach((name, i) => loopScope.declare(name, i === 0 ? key : this.index(iter, key)));
-            const sig = this.execBlock(s.body, loopScope);
-            if (sig) {
-              if (sig.k === "break") break;
-              return sig;
-            }
-          }
-          return null;
-        }
-        throw new Error(`attempt to iterate over a ${this.type(iter)} value`);
-      }
-      case "funcstat": {
-        const fn = this.evalExpr(s.fn, sc);
-        if (s.target.k === "var") sc.set(s.target.name, fn);
-        else if (s.target.k === "index") {
-          this.setIndex(this.evalExpr(s.target.obj, sc), this.evalExpr(s.target.key, sc), fn);
-        }
-        return null;
-      }
-      case "return":
-        return { k: "return", v: s.exprs.length ? this.evalMultiList(s.exprs, sc) : [] };
-      case "break":
-        return BREAK;
-    }
-  }
-
-  private evalMultiList(exprs: Expr[], sc: Scope): LuaValue[] {
+  *evalList(exprs: Expr[], sc: Scope): Gen<LuaValue[]> {
     const out: LuaValue[] = [];
-    exprs.forEach((e, i) => {
-      const isLast = i === exprs.length - 1;
-      if (isLast && (e.k === "call" || e.k === "method" || e.k === "vararg")) {
-        out.push(...this.evalMulti(e, sc));
+    for (let i = 0; i < exprs.length; i++) {
+      if (i === exprs.length - 1 && isMulti(exprs[i])) {
+        out.push(...(yield* this.evalMulti(exprs[i], sc)));
       } else {
-        out.push(this.evalExpr(e, sc));
+        out.push(yield* this.eval(exprs[i], sc));
       }
-    });
+    }
     return out;
   }
 
-  // ---------- library ----------
+  makeClosure(f: Expr & { k: "func" }, sc: Scope): LuaFunction {
+    return {
+      kind: "lua",
+      params: f.params,
+      vararg: f.vararg,
+      body: f.body,
+      closure: sc,
+      id: ++this.tableSeq,
+      name: "?",
+    };
+  }
 
-  private stringLib: Record<string, LuaFunction | undefined> = {};
+  // ------------------------------------------------------------ API de host
 
-  /** Convert plain host data into a Lua table (arrays stay ordered). */
+  setGlobal(name: string, value: LuaValue) {
+    this.globals.rawset(name, value);
+  }
+
+  getGlobal(name: string): LuaValue {
+    return this.globals.rawget(name);
+  }
+
+  expose(name: string, fn: (args: LuaValue[]) => LuaValue[] | Generator<LuaValue[], LuaValue[], LuaValue[]>) {
+    this.setNative(this.globals, name, fn);
+  }
+
+  /** Instala una función nativa como campo de una tabla. */
+  setNative(target: LuaTable, name: string, fn: (args: LuaValue[]) => LuaValue[] | Generator<LuaValue[], LuaValue[], LuaValue[]>) {
+    const native = function* (args: LuaValue[]) {
+      const r = fn(args);
+      if (r && typeof (r as Generator).next === "function") {
+        return yield* (r as Generator<LuaValue[], LuaValue[], LuaValue[]>);
+      }
+      return r as LuaValue[];
+    };
+    const parts = name.split(".");
+    target.rawset(parts[parts.length - 1], {
+      kind: "native",
+      native,
+      name,
+      id: ++this.tableSeq,
+    } as LuaFunction);
+  }
+
+  exposeSync(name: string, fn: (args: LuaValue[]) => LuaValue[]) {
+    this.expose(name, fn);
+  }
+
+  stringify(v: LuaValue): string {
+    return typeof v === "string" ? v : this.toStr(v);
+  }
+
   toLua(value: unknown): LuaValue {
     if (value === null || value === undefined) return null;
-    if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return value;
-    const t = makeTable();
-    this.tableIds.set(t, this.nextId++);
+    if (typeof value === "string") return toBytes(value);
+    if (typeof value === "number" || typeof value === "boolean") return value;
+    if (typeof value === "bigint") return intVal(value);
+    const t = this.newTable();
     if (Array.isArray(value)) {
-      value.forEach((v) => t.push(this.toLua(v)));
+      for (const v of value) t.rawset(t.len() + 1, this.toLua(v));
       return t;
     }
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      (t as any)[k] = this.toLua(v);
+      t.rawset(k, this.toLua(v));
     }
     return t;
   }
 
-  /** Call a global function by name and read its first result as a string. */
+  /** Ejecuta un chunk con nombre y devuelve sus valores de retorno. */
+  loadChunk(source: string, chunkName = "stdin"): LuaValue[] {
+    const fn = this.compile(source, chunkName);
+    const previous = this.currentSource;
+    this.currentSource = chunkName;
+    try {
+      return this.callValue(fn, []);
+    } finally {
+      this.currentSource = previous;
+    }
+  }
+
+  *runChunk(source: string, chunkName = "=(chunk)"): Gen<LuaValue[]> {
+    const fn = this.compile(source, chunkName);
+    return yield* this.apply(fn, []);
+  }
+
+  /** Compila sin ejecutar; lanza `LuaError` con el nombre del chunk. */
+  compile(source: string, chunkName = "=(load)"): LuaFunction {
+    let ast: Stat[];
+    try {
+      ast = parse(source);
+    } catch (err) {
+      if (err instanceof LuaError) {
+        const line = err.line || 0;
+        throw new LuaError(`${chunkName}:${line}: ${err.message}`, line);
+      }
+      throw err;
+    }
+    return {
+      kind: "lua",
+      params: [],
+      vararg: true,
+      body: ast,
+      closure: this.rootScope,
+      name: chunkName,
+      source: chunkName,
+      id: ++this.tableSeq,
+    };
+  }
+
   callGlobal(name: string, args: LuaValue[] = []): string {
-    const fn = this.globals.get(name);
-    if (fn === null) throw new Error(`the Lua page never defined ${name}`);
-    const result = this.call(fn, args);
+    const fn = this.globals.rawget(name);
+    if (fn === null) throw new LuaError(`the Lua program never defined ${name}`);
+    const result = this.callValue(fn, args);
     return result.length ? this.toStr(result[0]) : "";
   }
 
   hasGlobal(name: string): boolean {
-    return this.globals.get(name) !== null;
+    return this.globals.rawget(name) !== null;
   }
 
-  /** Register a host function the Lua page can call. */
-  expose(name: string, fn: (args: LuaValue[]) => LuaValue[]) {
-    this.globals.set(name, this.native(name, fn) as unknown as LuaValue);
-  }
-
-  stringify(v: LuaValue): string {
-    return this.toStr(v);
-  }
-
-  loader: ((name: string) => string | null) | null = null;
-
-  loadChunk(source: string): LuaValue[] {
-    const ast = parse(source);
-    const scope = new Scope(this.globals);
-    const signal = this.execBlock(ast, scope);
-    if (signal && signal.k === "return") return signal.v;
-    return [];
-  }
-
-  orderedKeys(t: LuaTable): LuaValue[] {
-    const numeric: string[] = [];
-    const other: string[] = [];
-    for (const key in t) {
-      if (/^\d+$/.test(key)) numeric.push(key);
-      else other.push(key);
+  protectedCall(fn: LuaValue, args: LuaValue[]): { ok: boolean; values: LuaValue[] } {
+    try {
+      return { ok: true, values: this.callValue(fn, args) };
+    } catch (err) {
+      return { ok: false, values: [this.errorValue(err)] };
     }
-    numeric.sort((a, b) => Number(a) - Number(b));
-    other.sort();
-    return [...numeric.map(Number), ...other];
   }
 
-  private native(name: string, fn: (args: LuaValue[]) => LuaValue[]): LuaFunction {
-    return { kind: "native", native: fn, name };
+  errorValue(err: unknown): LuaValue {
+    if (err instanceof LuaError) {
+      if (err.value !== undefined && err.value !== null) return err.value as LuaValue;
+      return err.message;
+    }
+    if (err instanceof RangeError) return "stack overflow";
+    if (err instanceof Error) return err.message;
+    return String(err);
   }
 
-  private installStdlib() {
-    const g = this.globals.vars;
-    const reg = (name: string, fn: (args: LuaValue[]) => LuaValue[]) => {
-      g.set(name, this.native(name, fn) as unknown as LuaValue);
-    };
-
-    reg("print", (args) => {
-      this.out.push(args.map((a) => this.toStr(a)).join("\t"));
-      return [];
-    });
-    reg("type", (args) => [this.type(args[0] ?? null)]);
-    reg("tostring", (args) => [this.toStr(args[0] ?? null)]);
-    reg("tonumber", (args) => {
-      const v = args[0] ?? null;
-      if (typeof v === "number") return [v];
-      if (typeof v !== "string") return [null];
-      const base = args[1] === undefined || args[1] === null ? 10 : this.toNum(args[1]);
-      const s = v.trim();
-      if (base === 16) {
-        const n = parseInt(s.replace(/^[-+]?0x/i, ""), 16);
-        return [Number.isNaN(n) ? null : n];
-      }
-      if (!/^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(s)) return [null];
-      return [Number(s)];
-    });
-    reg("error", (args) => {
-      throw new Error(this.toStr(args[0] ?? null));
-    });
-    reg("assert", (args) => {
-      if (!this.truthy(args[0] ?? null)) {
-        throw new Error(this.toStr(args[1] ?? "assertion failed!"));
-      }
-      return args;
-    });
-    reg("select", (args) => {
-      if (args[0] === "#") return [args.length - 1];
-      const n = this.toNum(args[0]);
-      return args.slice(n);
-    });
-    reg("next", (args) => {
-      const t = args[0] as LuaTable;
-      const keys = this.orderedKeys(t);
-      if (args[1] === undefined || args[1] === null) {
-        if (!keys.length) return [null];
-        return [keys[0], this.index(t, keys[0])];
-      }
-      const at = keys.findIndex((k) => k === args[1]);
-      if (at < 0 || at === keys.length - 1) return [null];
-      return [keys[at + 1], this.index(t, keys[at + 1])];
-    });
-    reg("pairs", (args) => {
-      const t = args[0] as LuaTable;
-      const keys = this.orderedKeys(t);
-      let at = 0;
-      const fn = this.native("next", () => {
-        if (at >= keys.length) return [null];
-        const key = keys[at++];
-        return [key, this.index(t, key)];
-      });
-      return [fn as unknown as LuaValue, t, null];
-    });
-    reg("ipairs", (args) => {
-      const t = args[0] as LuaTable;
-      let i = 1;
-      const fn = this.native("ipairs_iter", () => {
-        const v = this.index(t, i);
-        if (v === null) return [null];
-        return [i++, v];
-      });
-      return [fn as unknown as LuaValue, t, 0];
-    });
-    reg("rawget", (args) => [this.index(args[0] as LuaValue, args[1] as LuaValue)]);
-    reg("rawset", (args) => {
-      this.setIndex(args[0] as LuaValue, args[1] as LuaValue, args[2] as LuaValue);
-      return [args[0] as LuaValue];
-    });
-    reg("rawlen", (args) => [this.length(args[0] as LuaValue)]);
-    reg("setmetatable", (args) => [args[0] as LuaValue]);
-    reg("getmetatable", () => [null]);
-
-    const table = makeTable();
-    const set = (obj: LuaTable, key: string, fn: (args: LuaValue[]) => LuaValue[]) => {
-      (obj as any)[key] = this.native(key, fn);
-    };
-    set(table, "insert", (args) => {
-      const t = args[0] as LuaTable;
-      if (args.length === 2) t.push(args[1]);
-      else t.splice(this.toNum(args[1]) - 1, 0, args[2]);
-      return [];
-    });
-    set(table, "remove", (args) => {
-      const t = args[0] as LuaTable;
-      const at = args[1] === undefined || args[1] === null ? t.length : this.toNum(args[1]);
-      return t.splice(at - 1, 1);
-    });
-    set(table, "concat", (args) => {
-      const t = args[0] as LuaTable;
-      const sep = args[1] === undefined || args[1] === null ? "" : this.toStr(args[1]);
-      const from = args[2] === undefined ? 1 : this.toNum(args[2]);
-      const to = args[3] === undefined || args[3] === null ? this.length(t) : this.toNum(args[3]);
-      const parts: string[] = [];
-      for (let i = from; i <= to; i++) parts.push(this.toStr(this.index(t, i)));
-      return [parts.join(sep)];
-    });
-    set(table, "sort", (args) => {
-      const t = args[0] as LuaTable;
-      const cmp = args[1];
-      const len = this.length(t);
-      const list = t.slice(0, len);
-      list.sort((a, b) => {
-        if (cmp) return this.truthy(this.call(cmp, [a, b])[0]) ? -1 : 1;
-        return this.compare("<", a, b) ? -1 : 1;
-      });
-      for (let i = 0; i < len; i++) t[i] = list[i];
-      return [];
-    });
-    set(table, "unpack", (args) => {
-      const t = args[0] as LuaTable;
-      const from = args[1] === undefined ? 1 : this.toNum(args[1]);
-      const to = args[2] === undefined ? this.length(t) : this.toNum(args[2]);
-      const out: LuaValue[] = [];
-      for (let i = from; i <= to; i++) out.push(this.index(t, i));
-      return out;
-    });
-    set(table, "pack", (args) => {
-      const t = makeTable();
-      args.forEach((v) => t.push(v));
-      (t as any).n = args.length;
-      return [t];
-    });
-    g.set("table", table as unknown as LuaValue);
-
-    const str = this.stringLib;
-    str.upper = this.native("upper", (args) => [this.toStr(args[0]).toUpperCase()]);
-    str.lower = this.native("lower", (args) => [this.toStr(args[0]).toLowerCase()]);
-    str.len = this.native("len", (args) => [this.length(args[0] as LuaValue)]);
-    str.reverse = this.native("reverse", (args) => [[...this.toStr(args[0])].reverse().join("")]);
-    str.rep = this.native("rep", (args) => [this.toStr(args[0]).repeat(Math.max(0, Math.floor(this.toNum(args[1]))))]);
-    str.sub = this.native("sub", (args) => {
-      const chars = [...this.toStr(args[0])];
-      const len = chars.length;
-      let from = Math.floor(this.toNum(args[1] ?? 1));
-      let to = args[2] === undefined || args[2] === null ? len : Math.floor(this.toNum(args[2]));
-      if (from < 0) from = Math.max(1, len + from + 1);
-      if (to < 0) to = len + to + 1;
-      if (from < 1) from = 1;
-      if (to > len) to = len;
-      if (from > to) return [""];
-      return [chars.slice(from - 1, to).join("")];
-    });
-    str.byte = this.native("byte", (args) => {
-      const chars = [...this.toStr(args[0])];
-      const at = args[1] === undefined ? 1 : Math.floor(this.toNum(args[1]));
-      const ch = chars[at - 1];
-      return ch === undefined ? [null] : [ch.codePointAt(0)!];
-    });
-    str.char = this.native("char", (args) => [String.fromCodePoint(...args.map((a) => Math.floor(this.toNum(a))))]);
-    str.format = this.native("format", (args) => [this.format(this.toStr(args[0]), args.slice(1))]);
-    str.find = this.native("find", (args) => {
-      const s = this.toStr(args[0]);
-      const needle = this.toStr(args[1]);
-      const from = args[2] === undefined ? 0 : Math.floor(this.toNum(args[2])) - 1;
-      const at = s.indexOf(needle, from);
-      return at < 0 ? [null] : [at + 1, at + needle.length];
-    });
-    str.gsub = this.native("gsub", (args) => {
-      const s = this.toStr(args[0]);
-      const pattern = this.toStr(args[1]);
-      const repl = args[2];
-      let count = 0;
-      const out = s.replace(pattern === "%s" || pattern === "%s+" ? /\s+/g : new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g"), (m) => {
-        count++;
-        if (typeof repl === "string") return this.toStr(repl).replace(/%0/g, m);
-        const r = this.call(repl, [m])[0] ?? null;
-        return r === null ? m : this.toStr(r);
-      });
-      return [out, count];
-    });
-    str.split = this.native("split", (args) => {
-      const s = this.toStr(args[0]);
-      const sep = args[1] === undefined ? " " : this.toStr(args[1]);
-      const t = makeTable();
-      if (sep === "") {
-        for (const ch of s) t.push(ch);
-        return [t];
-      }
-      s.split(sep).forEach((part) => t.push(part));
-      return [t];
-    });
-    g.set("string", { ...str } as unknown as LuaValue);
-
-    const mathT = makeTable();
-    const mathReg = (name: string, fn: (n: number) => number) => {
-      (mathT as any)[name] = this.native(name, (args) => [fn(this.toNum(args[0] ?? 0))]);
-    };
-    mathReg("abs", Math.abs);
-    mathReg("floor", Math.floor);
-    mathReg("ceil", Math.ceil);
-    mathReg("sqrt", Math.sqrt);
-    mathReg("sin", Math.sin);
-    mathReg("cos", Math.cos);
-    mathReg("tan", Math.tan);
-    (mathT as any).max = this.native("max", (args) => [Math.max(...args.map((a) => this.toNum(a)))]);
-    (mathT as any).min = this.native("min", (args) => [Math.min(...args.map((a) => this.toNum(a)))]);
-    (mathT as any).pow = this.native("pow", (args) => [Math.pow(this.toNum(args[0]), this.toNum(args[1]))]);
-    (mathT as any).random = this.native("random", (args) => {
-      if (args.length === 0) return [Math.random()];
-      const lo = Math.floor(this.toNum(args[0]));
-      const hi = args.length > 1 ? Math.floor(this.toNum(args[1])) : lo;
-      return [lo + Math.floor(Math.random() * (hi - lo + 1))];
-    });
-    (mathT as any).huge = Infinity;
-    (mathT as any).pi = Math.PI;
-    g.set("math", mathT as unknown as LuaValue);
-
-    const os = makeTable();
-    (os as any).time = this.native("time", () => [Math.floor(Date.now() / 1000)]);
-    (os as any).clock = this.native("clock", () => [Date.now() / 1000]);
-    (os as any).date = this.native("date", (args) => {
-      const fmt = args[0] === undefined ? "%Y-%m-%d" : this.toStr(args[0]);
-      const d = args[1] === undefined ? new Date() : new Date(this.toNum(args[1]) * 1000);
-      const pad = (n: number) => String(n).padStart(2, "0");
-      const parts: Record<string, string> = {
-        Y: String(d.getUTCFullYear()), m: pad(d.getUTCMonth() + 1), d: pad(d.getUTCDate()),
-        H: pad(d.getUTCHours()), M: pad(d.getUTCMinutes()), S: pad(d.getUTCSeconds()),
-      };
-      return [fmt.replace(/%([YmdHMS])/g, (_m, c: string) => parts[c])];
-    });
-    g.set("os", os as unknown as LuaValue);
-
-    g.set("utf8", { len: this.native("len", (a) => [this.length(a[0] as LuaValue)]) } as unknown as LuaValue);
-
-    g.set("dofile", this.native("dofile", (args) => {
-      const name = this.toStr(args[0]);
-      const source = this.loader ? this.loader(name) : null;
-      if (source === null) throw new Error(`cannot open ${name}`);
-      return this.loadChunk(source);
-    }) as unknown as LuaValue);
-  }
-
-  private format(fmt: string, args: LuaValue[]): string {
-    let index = 0;
-    return fmt.replace(/%([-+ 0]*)(\d*)(?:\.(\d+))?([diouxXeEfgGqsc%])/g, (_m, flags, width, prec, conv) => {
-      if (conv === "%") return "%";
-      const value = args[index++];
-      const w = width ? parseInt(width, 10) : 0;
-      let out: string;
-      if (conv === "s") out = this.toStr(value ?? null);
-      else if (conv === "q") out = JSON.stringify(this.toStr(value ?? null));
-      else if (conv === "d" || conv === "i") out = String(Math.trunc(this.toNum(value ?? 0)));
-      else if (conv === "u") out = String(Math.abs(Math.trunc(this.toNum(value ?? 0))));
-      else if (conv === "x") out = Math.trunc(this.toNum(value ?? 0)).toString(16);
-      else if (conv === "X") out = Math.trunc(this.toNum(value ?? 0)).toString(16).toUpperCase();
-      else if (conv === "o") out = Math.trunc(this.toNum(value ?? 0)).toString(8);
-      else if (conv === "f") out = this.toNum(value ?? 0).toFixed(prec === undefined ? 6 : parseInt(prec, 10));
-      else if (conv === "e" || conv === "E") {
-        out = this.toNum(value ?? 0).toExponential(prec === undefined ? 6 : parseInt(prec, 10));
-        if (conv === "E") out = out.toUpperCase();
-      } else out = String(this.toNum(value ?? 0));
-      if (flags.includes("+") && !out.startsWith("-") && /[dieEf]/.test(conv)) out = "+" + out;
-      if (w > out.length) {
-        const zero = flags.includes("0") && /[dixXofe]/.test(conv);
-        out = flags.includes("-") ? out.padEnd(w, " ") : out.padStart(w, zero ? "0" : " ");
-      }
-      return out;
-    });
+  traceback(message: string): string {
+    const lines = [message, "stack traceback:"];
+    for (let i = this.frames.length - 1, n = 0; i >= 0 && n < 12; i--, n++) {
+      lines.push(`\t${this.frames[i].name}`);
+    }
+    return lines.join("\n");
   }
 }
 
-export function runLua(src: string): { values: LuaValue[]; output: string[] } {
-  const interp = new Interpreter();
-  const values = interp.run(src);
-  return { values, output: interp.out };
+// ------------------------------------------------------------------ ayudas
+
+export function hexId(n: number): string {
+  return n.toString(16).padStart(8, "0");
+}
+
+export function isMulti(e: Expr): boolean {
+  return e.k === "call" || e.k === "method" || e.k === "vararg";
+}
+
+function isBitOp(op: string): boolean {
+  return op === "&" || op === "|" || op === "~" || op === "<<" || op === ">>";
+}
+
+export function toBigInt(v: number | bigint): bigint {
+  return typeof v === "bigint" ? v : BigInt(v);
+}
+
+/** Convierte el límite de un `for` entero, como `forlimit` de `lvm.c`. */
+function toIntLimit(v: LuaValue, step: bigint): bigint {
+  if (typeof v === "bigint") return v;
+  if (typeof v === "string") {
+    const n = strToNum(v);
+    if (n === null) throw new LuaError("'for' limit must be a number");
+    v = n;
+  }
+  if (typeof v === "number") {
+    if (v >= 9223372036854775808) return step > 0n ? MAX_INT : -9223372036854775807n;
+    if (v < -9223372036854775808) return step > 0n ? 9223372036854775807n : MIN_INT;
+    const rounded = step < 0n ? Math.ceil(v) : Math.floor(v);
+    return BigInt(rounded);
+  }
+  throw new LuaError("'for' limit must be a number");
+}
+
+function findLabel(stats: Stat[], label: string): number {
+  for (let i = 0; i < stats.length; i++) {
+    const s = stats[i];
+    if (s.k === "label" && s.name === label) return i;
+  }
+  return -1;
+}
+
+function rawCompare(a: LuaValue, b: LuaValue): number | null {
+  if (isNum(a) && isNum(b)) return numCompare(a, b);
+  if (typeof a === "string" && typeof b === "string") return a < b ? -1 : a > b ? 1 : 0;
+  return null;
 }

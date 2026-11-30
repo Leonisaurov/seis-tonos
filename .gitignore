@@ -5,3 +5,5 @@ dist/
 *.log
 seis-tonos.zip
 .freecode*
+artifacts/
+test-results/
