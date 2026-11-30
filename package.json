@@ -1,0 +1,21 @@
+{
+  "name": "seis-tonos",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Los seis tonos del cantonés en una página escrita enteramente en Lua.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "check": "node scripts/check-lua.mjs",
+    "embed": "node scripts/embed-lua.mjs",
+    "audio": "node scripts/build-audio.mjs",
+    "build": "node scripts/build-audio.mjs && node scripts/check-lua.mjs && node scripts/embed-lua.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}
