@@ -906,7 +906,7 @@ function page.tones()
     <p class="tone-note">%s</p>
   </div>
   <div class="tone-audio">
-    <audio controls preload="none" src="/audio/tone-%d.wav" aria-label="Escuchar el tono %d, %s"></audio>
+    <audio controls preload="none" src="audio/tone-%d.wav" aria-label="Escuchar el tono %d, %s"></audio>
     <span class="audio-note">2,2 s</span>
   </div>
 </article>
@@ -978,7 +978,7 @@ function page.listen()
 <div class="hold" style="color:%s">
   <div class="hold-top"><b>%d</b><span>%s · %d Hz</span></div>
   <div class="hold-rung">%s</div>
-  <audio controls loop preload="none" src="/audio/hold-%d.wav" aria-label="Altura %d, en bucle"></audio>
+  <audio controls loop preload="none" src="audio/hold-%d.wav" aria-label="Altura %d, en bucle"></audio>
 </div>
 ]], pitchColor(level), level, NOTE[level], HZ[level], table.concat(rungs, ""), level, level)
   end
@@ -988,7 +988,7 @@ function page.listen()
 <div class="guqin-row">
   <span class="g-num" style="color:%s">%d</span>
   <span class="g-txt"><b>%s</b> · %s</span>
-  <audio controls preload="none" src="/audio/guqin-%d.wav" aria-label="Tono %d con guqin"></audio>
+  <audio controls preload="none" src="audio/guqin-%d.wav" aria-label="Tono %d con guqin"></audio>
 </div>
 ]], pitchColor(t.start), t.tone, esc(t.jyut), esc(t.name), t.tone, t.tone)
   end)
@@ -1005,7 +1005,7 @@ function page.listen()
     '<h3>Una melodía con los seis, en bucle</h3>',
     '<p>Once segundos de guqin con los seis contornos, del 1 al 6, cada uno dejando sonar su cola sobre el siguiente y un bordón de la2 debajo. Déjala de fondo mientras lees: al repetirse, el orden se queda.</p>',
     '</div>',
-    '<audio controls loop preload="none" src="/audio/pieza.wav" aria-label="Los seis tonos seguidos, en bucle"></audio>',
+    '<audio controls loop preload="none" src="audio/pieza.wav" aria-label="Los seis tonos seguidos, en bucle"></audio>',
     '</div>',
 
     '<div class="holds">',
@@ -1066,7 +1066,7 @@ function page.words()
   <b>%s</b>
   <span class="bar" style="background:%s"></span>
   <em>%s</em>
-  <audio controls preload="none" src="/audio/word-%d.wav" aria-label="Escuchar %s"></audio>
+  <audio controls preload="none" src="audio/word-%d.wav" aria-label="Escuchar %s"></audio>
 </div>
 ]], esc(w.jyut), pitchColor(start), esc(w.meaning), w.tone, esc(w.jyut))
   end)

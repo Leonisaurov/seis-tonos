@@ -51,7 +51,7 @@ async function eval_audio(cdp) {
       const names = ["pieza","hold-1","hold-3","guqin-1","guqin-6","word-1","word-6","tone-1","tone-6"];
       const out = [];
       for (const n of names) {
-        const r = await fetch("/audio/" + n + ".wav");
+        const r = await fetch("audio/" + n + ".wav");
         const b = await r.arrayBuffer();
         const h = new DataView(b);
         const riff = String.fromCharCode(h.getUint8(0),h.getUint8(1),h.getUint8(2),h.getUint8(3));

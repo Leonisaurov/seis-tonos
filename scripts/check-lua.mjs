@@ -54,7 +54,7 @@ if (!failures) {
     const wavs = fs.existsSync(audioDir)
       ? fs.readdirSync(audioDir).filter((f) => f.endsWith(".wav"))
       : [];
-    const srcs = [...html.matchAll(/src="\/audio\/([^"]+)\.wav"/g)].map((m) => `${m[1]}.wav`);
+    const srcs = [...html.matchAll(/src="(?:\/|)?audio\/([^"]+)\.wav"/g)].map((m) => `${m[1]}.wav`);
     const missing = [...new Set(srcs)].filter((f) => !wavs.includes(f));
     if (missing.length) fail(`audio referenciado y ausente: ${missing.join(", ")}`);
     if (new Set(srcs).size !== 24) fail(`se esperaban 24 pistas distintas, hay ${new Set(srcs).size}`);
