@@ -56,6 +56,36 @@ if (!conJs && scripts !== 0) {
   process.exit(1);
 }
 
+// El reparto puede quedar perfecto y sonar a silencio: los WAV son lo único de la
+// página que no se ve. Se exige que public/audio esté entero copiado en site/audio
+// (los pierde un `build-audio` a medias o un árbol recién clonado).
+const audioPublico = path.join(raiz, "public", "audio");
+const audioSitio = path.join(site, "audio");
+const listados = fs.existsSync(audioPublico)
+  ? fs.readdirSync(audioPublico).filter((f) => f.endsWith(".wav"))
+  : [];
+const copiados = fs.existsSync(audioSitio)
+  ? fs.readdirSync(audioSitio).filter((f) => f.endsWith(".wav"))
+  : [];
+if (listados.length < 60) {
+  console.error(
+    `public/audio tiene ${listados.length} WAV; se esperaban los 67 del build ` +
+      "(regenera con `node scripts/build-audio.mjs`)",
+  );
+  process.exit(1);
+}
+if (copiados.length !== listados.length) {
+  console.error(
+    `site/audio tiene ${copiados.length} WAV y public/audio ${listados.length}: ` +
+      "el build no los copió todos, la página publicada sonaría a silencio (404)",
+  );
+  process.exit(1);
+}
+if (!fs.existsSync(path.join(site, "og.png"))) {
+  console.error("falta site/og.png: el enlace compartido saldría sin imagen");
+  process.exit(1);
+}
+
 const origen = git("rev-parse", "--short", "HEAD");
 const fecha = new Date().toISOString().slice(0, 10);
 

@@ -501,23 +501,41 @@ recortado es idéntica, y que los dos **se ejecutan igual** en un `vm`.
 Están aquí para que consten. **No se arreglan y no se vuelven a mencionar** al
 usuario: quien los lea los trata como aceptados, salvo que él pida lo contrario.
 
-- **El reparto pesa 9,2 MB y el audio no tiene presupuesto.** `check-lua` topa el
-  bundle (1 archivo, 200 KB) pero nada topa `public/audio/`: 67 WAV y 8,9 MB, que
-  es lo único grande de la página. Se sabe y se deja.
 - **`store` no está probado en un navegador real.** Los doce casos de
   `test-dom.mjs` lo cubren con un `localStorage` de juguete; `check-client.mjs`
   nunca recarga la página, así que la persistencia del punto entre sesiones sóla
   vista en DOM falso.
-- **`publish-pages.mjs` no exige el audio.** Comprueba `site/index.html` y que
-  haya una sola `<script>`, pero si `public/audio/` está vacío publica una página
-  que se ve perfecta y suena a silencio (67 peticiones 404).
-- **Falta `og:image`.** `site/index.html` no tiene ninguna: el enlace compartido
-  sale sin imagen. Hay `scripts/shoot.mjs` y Chromium por CDP, pero la captura no
-  se ha hecho.
 - **Nunca se ha probado en un móvil de verdad.** Todo el trabajo táctil es
   emulación (`Emulation.setDeviceMetricsOverride` + `Input.dispatchTouchEvent`):
   cubre el gesto, no Safari iOS con su autoplay, ni el `touch-action` de Chrome
   Android bajo el dedo, ni la inercia al desplazar la partitura horizontal.
+
+## Cerrado: presupuesto de audio y `og:image`
+
+Estos tres ya **no** son problemas conocidos, son comportamiento del build:
+
+- **`check-lua.mjs` topa el reparto.** Tras el audio válido, exige
+  `public/audio ≤ 90 WAV` y `≤ 12 MiB` (hoy: 67, 8,7 MiB) y lo imprime. Antes sólo
+  topaba el bundle, así que se podían multiplicar WAV sin que nada se quejara.
+- **`publish-pages.mjs` exige el audio y la imagen.** Comprueba que
+  `site/audio` tenga **los mismos** WAV que `public/audio` (no un número: la
+  diferencia, que es lo que significa «el build no los copió todos») y que exista
+  `site/og.png`. Una lista vacía ya no publica una página que se ve perfecta y
+  suena a silencio.
+- **Hay `og:image`.** `public/og.png` (1200×630, 38,8 KiB, PNG) la produce
+  `scripts/build-og.mjs`, que **no captura a ciegas**: mide la sección
+  `#contornos` y su `svg` en el navegador, exige que el gráfico quepa en el recorte
+  con 24 px de aire arriba y abajo, que el fondo de la captura coincida con el
+  medido (la página sigue `prefers-color-scheme`, se fuerza claro con
+  `Emulation.setEmulatedMedia`), y verifica el archivo escrito leyendo el IHDR, no
+  lo que devolvió el navegador. Si un cambio de estilo rompe el encuadre, el script
+  se niega. Necesita Chromium por CDP y el sitio servido:
+  `CDP_PORT=9231 node scripts/build-og.mjs http://127.0.0.1:8123/`.
+  El `<head>` de `lua/page.lua` lleva el bloque `og:` + `twitter:card`, y
+  `check-lua.mjs` lo comprueba en **las dos** páginas: URL absoluta (el prefijo lo
+  decide el alojamiento, quien comparte no lo sabe), `og:image:width/height` y
+  `alt`, `twitter:card = summary_large_image`, y que el archivo exista con sus
+  1200×630. `build-site.mjs` copia `og.png` a `site/`.
 
 ## Delegar: cada agente, en su propio worktree
 

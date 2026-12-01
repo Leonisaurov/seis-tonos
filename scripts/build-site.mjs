@@ -45,6 +45,12 @@ for (const f of fs.readdirSync(path.join(root, "public", "audio"))) {
   }
 }
 
+// `og:image` apunta a /seis-tonos/og.png (páginas servidas bajo ese prefijo).
+for (const f of ["og.png", "favicon.svg"]) {
+  const p = path.join(root, "public", f);
+  if (fs.existsSync(p)) fs.copyFileSync(p, path.join(out, f));
+}
+
 if (withJs) {
   const copy = (from, dest) => {
     fs.mkdirSync(dest, { recursive: true });

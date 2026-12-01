@@ -45,6 +45,16 @@ function page.head()
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Seis tonos del cantonés — una página escrita en Lua</title>
 <meta name="description" content="Los seis tonos del cantonés: sus contornos, su audio y una práctica breve. La página entera la genera Lua, sin JavaScript.">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="es_ES">
+<meta property="og:site_name" content="Seis tonos del cantonés">
+<meta property="og:title" content="Seis tonos del cantonés — una página escrita en Lua">
+<meta property="og:description" content="Sus contornos, su audio y una práctica breve. La página entera la genera Lua.">
+<meta property="og:image" content="https://leonisaurov.github.io/seis-tonos/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Gráfico con los seis contornos de tono del cantonés: seis líneas que suben, bajan o se mantienen, cada una con su número y su forma.">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#eef0ea">
 <link rel="preconnect" href="https://fonts.googleapis.com">

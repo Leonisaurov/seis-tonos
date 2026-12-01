@@ -147,6 +147,60 @@ if (!failures) {
   }
   if (!failures) console.log(`  ✓ ${wavs.length} WAV válidos, todos referenciados`);
 
+  // ----------------------------------------------- presupuesto del reparto
+  // El audio es lo único grande de la página y no lo toca el tope del bundle: si
+  // alguien añade WAV sin quitar otros, esto es lo que avisa (67 y ~8,9 MB hoy).
+  const totalWav = wavs.reduce((n, f) => n + fs.statSync(path.join(audioDir, f)).size, 0);
+  if (wavs.length > 90) fail(`${wavs.length} WAV en public/audio (tope 90)`);
+  if (totalWav > 12 * 1024 * 1024) {
+    fail(`${(totalWav / 1048576).toFixed(1)} MiB de audio (tope 12 MiB)`);
+  }
+  if (!failures) {
+    console.log(
+      `  ✓ audio: ${wavs.length} WAV, ${(totalWav / 1048576).toFixed(1)} MiB ` +
+        `(topes 90 archivos y 12 MiB)`,
+    );
+  }
+
+  // ------------------------------------------------------------- og:image
+  // Sin ella el enlace compartido sale sin imagen. Se comprueba el archivo real
+  // (dimensiones leídas del IHDR) y que las dos páginas lo referencien.
+  for (const [etiqueta, html] of [
+    ["estática", staticHtml],
+    ["con Lua traducido", liveHtml],
+  ]) {
+    const m = html.match(/<meta property="og:image" content="([^"]+)">/);
+    if (!m) {
+      fail(`${etiqueta}: falta og:image, compartir el enlace sale sin imagen`);
+      continue;
+    }
+    if (!/^https:\/\//.test(m[1])) {
+      fail(
+        `${etiqueta}: og:image no es absoluta (${m[1]}): quien comparte el enlace no ` +
+          "sabe bajo qué prefijo vive la página, y el prefijo lo decide el alojamiento",
+      );
+    }
+    const archivo = path.join(root, "public", m[1].split("/").pop());
+    if (!fs.existsSync(archivo)) {
+      fail(`${etiqueta}: og:image apunta a ${m[1]} y no existe ${archivo}`);
+      continue;
+    }
+    const buf = fs.readFileSync(archivo);
+    if (buf.readUInt32BE(0) !== 0x89504e47) fail(`${etiqueta}: ${archivo} no es PNG`);
+    const w = buf.readUInt32BE(16);
+    const h = buf.readUInt32BE(20);
+    if (w !== 1200 || h !== 630) {
+      fail(`${etiqueta}: og:image es ${w}×${h}, se pide 1200×630 (1.91:1 de las tarjetas)`);
+    }
+    if (buf.length > 1024 * 1024) {
+      fail(`${etiqueta}: og:image pesa ${(buf.length / 1024).toFixed(0)} KiB (tope 1 MiB)`);
+    }
+    if (!/<meta name="twitter:card" content="summary_large_image">/.test(html)) {
+      fail(`${etiqueta}: twitter:card no es summary_large_image: la imagen saldría pequeña`);
+    }
+  }
+  if (!failures) console.log("  ✓ og:image 1200×630, absoluta, referenciada en las dos páginas");
+
   // ------------------------------------------- la página con JS generado
 
   const runtime = files["runtime.lua"];
