@@ -92,15 +92,26 @@ end
 function partitura.render()
   local out = { '<div class="partitura">' }
 
-  for _, piece in ipairs(partitura.pieces) do
+  -- El selector: un radio por pieza, como las respuestas de la práctica.
+  -- Elegir pieza es entrar en modo práctica: solo se ve la elegida.
+  out[#out + 1] = '<div class="ptabs" role="radiogroup" aria-label="Elegir pieza para practicar">'
+  for i, piece in ipairs(partitura.pieces) do
+    out[#out + 1] = string.format(
+      '<label class="ptab"><input type="radio" name="pieza" value="%d"%s>' ..
+      '<span>%s</span></label>',
+      i, i == 1 and ' checked' or "", esc(piece.name))
+  end
+  out[#out + 1] = '</div>'
+
+  for i, piece in ipairs(partitura.pieces) do
     local chips = {}
     for k, note in ipairs(piece.notes) do
       local s = note.s
       local p = note.p or 4
       local info = qin.strings[s]
       local marks = {}
-      for i = 1, qin.spots do
-        marks[#marks + 1] = string.format('<i%s></i>', i == p and ' class="on"' or "")
+      for j = 1, qin.spots do
+        marks[#marks + 1] = string.format('<i%s></i>', j == p and ' class="on"' or "")
       end
       chips[#chips + 1] = string.format(
         '<a class="sn n%d o%d" style="--c:%s" href="audio/qin-%d-%d.wav" target="qin-%d-%d" aria-label="Nota %s, cuerda %d, punto %d de %d">' ..
@@ -153,7 +164,52 @@ function partitura.css()
 
 .partitura { margin-top: 16px; display: grid; gap: 10px; }
 
+/* El selector de piezas: igual que las respuestas de la práctica. Elegir
+   pieza es entrar en modo práctica: solo se ve la elegida. */
+.ptabs { display: flex; gap: 8px; flex-wrap: wrap; }
+.ptab {
+  position: relative;
+  cursor: pointer;
+  border: 1px solid var(--rule-strong);
+  background: var(--surface);
+  border-radius: 6px;
+  padding: 8px 16px;
+  font-size: 15px;
+  font-family: var(--display);
+  font-weight: 500;
+  letter-spacing: -.01em;
+  transition: background 130ms ease, border-color 130ms ease, color 130ms ease;
+}
+.ptab:hover { border-color: var(--ink-2); }
+.ptab input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+.ptab:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.ptab:has(input:checked) {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--paper);
+}
+
+/* Tocar no es leer: nada de selección de texto en el instrumento ni en las
+   fichas, que arrastrar el dedo o el ratón no subraye el párrafo de al lado. */
+.qin, .qin-keys, .qin-hit, .qin-dot,
+.score, .sn, .fin, .ptab {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 .piece-block {
+  display: none;
   background: var(--surface);
   border: 1px solid var(--rule);
   border-radius: 10px;
@@ -163,6 +219,7 @@ function partitura.css()
      notas y el desplazamiento horizontal no llega nunca. */
   min-width: 0;
 }
+/* La pieza elegida se ve: una regla por pieza la genera Lua. */
 .piece-head { display: flex; align-items: baseline; gap: 6px 14px; flex-wrap: wrap; }
 .piece-head h4 {
   font-family: var(--display);
@@ -240,15 +297,24 @@ function partitura.css()
 }
 
 /* La siguiente late para decirte por dónde vas. Va después del apagado, así
-   que gana: la nota que sigue nunca se ve apagada. */
+   que gana: la nota que sigue nunca se ve apagada. Y dentro de la ficha,
+   la marca del punto a pulsar parpadea: ese es el movimiento que toca. */
 .sn:focus + .sn {
   opacity: 1;
   animation: snNext 1.3s ease-in-out infinite;
+}
+.sn:focus + .sn .sn-pts i.on {
+  animation: snMark 1.3s ease-in-out infinite;
 }
 @keyframes snNext {
   0%, 100% { border-color: var(--rule-strong); box-shadow: 0 0 0 0 transparent; }
   50% { border-color: var(--c); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 40%, transparent); }
 }
+@keyframes snMark {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.9); opacity: .55; }
+}
+.sn-pts i.on { transition: none; }
 
 /* El punto final: se enciende al completar la pieza. */
 .fin {
@@ -267,10 +333,6 @@ function partitura.css()
   box-shadow: 0 0 0 5px color-mix(in srgb, var(--p5) 35%, transparent);
 }
 
-/* Mientras no hay nada sonando, la primera nota de cada pieza invita. */
-body:not(:has(:focus)) .score .o1 {
-  animation: snNext 2.2s ease-in-out infinite;
-}
 
 /* El guqin ilumina la cuerda que suena. */
 .qin:has(.qin-hit.qs1:is(:hover, :focus)) .qstr.qs1,
@@ -330,12 +392,17 @@ body:not(:has(:focus)) .score .o1 {
     local pid = esc(piece.id)
     for s, occs in pairs(byNote) do
       local sel = {}
+      local mark = {}
       for _, k in ipairs(occs) do
         sel[#sel + 1] = string.format(
           "body:has(.qs%d:focus) .piece-%s .o%d + .sn", s, pid, k)
+        mark[#mark + 1] = string.format(
+          "body:has(.qs%d:focus) .piece-%s .o%d + .sn .sn-pts i.on", s, pid, k)
       end
       css[#css + 1] = table.concat(sel, ",") ..
         " { opacity:1; animation:snNext 1.3s ease-in-out infinite; }"
+      css[#css + 1] = table.concat(mark, ",") ..
+        " { animation:snMark 1.3s ease-in-out infinite; }"
     end
   end
 
@@ -360,6 +427,31 @@ body:not(:has(:focus)) .score .o1 {
           k, nxt.s, p2))
       end
     end
+  end
+
+  -- El selector: la pieza elegida se ve, su primera nota invita y en el
+  -- instrumento late el punto de esa primera nota. Un radio por pieza, el
+  -- primero marcado de fábrica.
+  for i, piece in ipairs(partitura.pieces) do
+    local pid = esc(piece.id)
+    -- El espacio inicial importa: estas reglas se concatenan detrás de
+    -- body:not(...) y sin él .partitura quedaría pegada como clase de body.
+    local radio = string.format(
+      " .partitura:has(input[value='%d']:checked) .piece-%s", i, pid)
+    css[#css + 1] = radio .. " { display: block; }"
+    -- Solo el foco de notas silencia la invitación: si lo silenciara
+    -- cualquier foco, elegir pieza dejaría el radio con foco y la primera
+    -- nota no saludaría nunca.
+    css[#css + 1] = string.format(
+      "body:not(:has(.sn:focus)):not(:has(.qin-hit:focus))%s .score .o1" ..
+      " { animation:snNext 2.2s ease-in-out infinite; }", radio)
+    local first = piece.notes[1]
+    -- La guía del instrumento cuelga del body: el guqin no está dentro de
+    -- .partitura, y un ancestro equivocado no pega nunca.
+    css[#css + 1] = cssHint(string.format(
+      "body:not(:has(.sn:focus)):not(:has(.qin-hit:focus)):" ..
+      "has(input[value='%d']:checked) .qin-hit.qs%d.qp%d .qin-dot",
+      i, first.s, first.p or 4))
   end
 
   return table.concat(css, "\n")

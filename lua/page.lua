@@ -1127,7 +1127,7 @@ function page.listen()
     '<p class="guqin-lede">Siete cuerdas y siete puntos en cada una. Pulsa cualquier punto y la cuerda suena ahí mismo: cerca del puente sale más brillante y corta, hacia el centro más redonda y larga. Puedes dejar varias sonando; volver a pulsar la misma la reinicia.</p>',
 
     partitura.render(),
-    '<p class="listen-note">Tres piezas para cuerdas al aire. Pulsa sus notas aquí arriba o tócalas en las cuerdas: la nota que suenas brilla, la siguiente late para decirte por dónde vas y en el instrumento late el punto exacto donde hay que pulsar. Cada nota lleva una rayita que marca en qué punto de la cuerda suena mejor.</p>',
+    '<p class="listen-note">Elige una pieza y tócala en la partitura o en las cuerdas: la nota que suenas brilla, la siguiente late para decirte por dónde vas y en el instrumento late el punto exacto donde hay que pulsar — también parpadea la rayita dentro de la nota que sigue. Cada pieza lleva su marca de en qué punto de la cuerda suena mejor.</p>',
 
     qin.svg("wide"),
     qin.svg("narrow"),
