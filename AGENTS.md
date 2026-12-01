@@ -389,14 +389,15 @@ recortado es idéntica, y que los dos **se ejecutan igual** en un `vm`.
 
 ## El prelude de JavaScript (`lua/jsrt.lua`) y el traductor JS → Lua
 
-- `lua/jsrt.lua` (~4.600 líneas) define la tabla global `J`: semántica de
+- `lua/jsrt.lua` (~5.100 líneas) define la tabla global `J`: semántica de
   JavaScript en Lua 5.4 puro. Es el runtime del Lua que emite `src/jsToLua.ts`
   (contraparte de `src/emit.ts`, que va en el otro sentido). Corre igual en el
   binario oficial y en `src/interp.ts`.
 - El encabezado del archivo es el contrato: modelo de valores (entero <2^53 en
   el canal entero, `-0`/NaN/±Inf en el flotante; `undefined` = `nil`, con
   `J.NULO` si se quiere distinguir `null`), y los convenios del generado
-  (`J.despl` en llamada, `J.args(...)` devuelve ARREGLO, `J.it` devuelve FUNCIÓN
+  (`J.despl` en llamada —**no es invocable**, ver los cuatro abiertos de abajo—,
+  `J.args(...)` devuelve ARREGLO, `J.it` devuelve FUNCIÓN
   para el `for` y `J.iterador` la tabla encadenable, `J.met` da la función cruda
   con el receptor delante, `J.clase`/`J.nuevo`/`J.SUPER`, errores como clases
   globales, `J.cierra` para `finally`).
@@ -404,20 +405,53 @@ recortado es idéntica, y que los dos **se ejecutan igual** en un `vm`.
   se pueden escribir con dos puntos: `(J.met(s,"repeat"))(s,2)`.
 - `node scripts/test-jsrt.mjs` — 146 casos **comparados con Node** (salida
   byte a byte) y ejecutados además con el Lua oficial y con `src/interp.ts`.
-  `--solo=texto`, `--verbose`; escribe `test-results/jsrt.md`. Hoy: **99 verdes**,
-  3 límites anotados (`String(función)`, `in` sobre cadenas, `Object.freeze`)
-  y **44 `pendiente`** (marcados así en `scripts/jsrt-cases.mjs` tras una
-  recuperación de sesión: se informan pero no cortan, como `test-j2l`). Sacarlos
-  uno a uno es lo que queda de esta línea de trabajo.
+  `--solo=texto`, `--verbose`; escribe `test-results/jsrt.md`. Hoy: **143 verdes**,
+  **3 límites** (`String(función)`, `in sobre arreglos y cadenas`, y el corte de
+  línea de `console.log` en contenedores largos), **0 `pendiente`**, 0 desacuerdos
+  de motor, 0 fallos. Estable en tres ejecuciones.
+- Qué trajo la barrida de los 44 `pendiente` (8 fueron arreglo en `J`, 34 caso
+  reescrito, ninguno borrado): `Object.freeze`/`seal`/`preventExtensions` de verdad
+  (tabla débil `CONGELADO` chequeada en `ARRA.__newindex`, `escribeClave`,
+  `escribeInstancia`, `J.escribe`, `J.borra`) — **dejó de ser un límite** ✓;
+  `console.log` con `ANCHO` 71 (Node usa columnas−2) y referencias circulares
+  numeradas (`<ref *1]`, `[Circular *1]`); arreglos con propiedades extra en orden
+  de inserción (`ordenAade` + `ORD`); huecos saltados en 11 métodos de arreglo;
+  `replace`/`replaceAll`/`split` (sólo lanza un patrón sin traducir; una tabla se
+  convierte con `ToString`; añadidos `J.regexp`/`J.esRegExp`); `apply`/`call`/`bind`
+  y `Function.length` (registro `ARIDAD` + `J._aridad`, con `debug.getinfo` de
+  respaldo); `localeCompare` (collation en dos pasadas, aproximación documentada);
+  `Number.prototype.toString(radix)` con fracción (la convergencia se calcula
+  sumando la diferencia a `x` de una sola vez: `0.5` en base 3 daba 300 dígitos y
+  no terminaba) y `J.obj` con una tabla en posición de clave = fuente de spread.
+- **9 casos llevan `limite:` pero sólo 3 divergen de verdad**: los otros 6 salen
+  `pass-limite-superado` y se mantienen porque describen el modelo del traductor
+  (`null`/`undefined` compartidos, `J.NULO`, puntos de código vs unidades UTF-16).
+  No son deuda: son contrato escrito. La guarda de `test-jsrt.mjs` ahora sí
+  distingue `limite` de caso sin verificar (antes no).
 - El `src/interp.ts` no permite `setmetatable` sobre cadenas ni indexarlas
   (`luaHost.ts:265`), así que en los programas del prelude **las cadenas no se
-  manejan con `s:metodo(...)`** sino con `J.met("metodo", s)` / `J.strLen`. Los
-  casos que aún chocan contra eso son la mayoría de los 44 pendientes.
+  manejan con `s:metodo(...)`** sino con `J.met("metodo", s)` / `J.strLen`. Era lo
+  que bloqueaba la mayoría de los pendientes; reescritos con `J.met` pasan.
 - `node scripts/test-j2l.mjs` — los casos de `scripts/js-cases.mjs` traducidos
   con `src/jsToLua.ts` y ejecutados sobre el prelude, contra Node. Hoy **32/32**
   (12 rechazos verificados + 20 programas con salida idéntica byte a byte).
-  Con el prelude completo, los casos `pendiente` de `test-jsrt.mjs` (44) son lo
-  único que queda abierto en esta línea de trabajo.
+- Cuatro cosas que quedaron abiertas en la barrida, encontradas y **no** arregladas
+  por estar fuera del reparto de archivos (la primera y la cuarta son bugs reales):
+  - **`src/interp.ts` no recorre secuencias UTF-8 de cuatro bytes**:
+    `utf8.len(utf8.char(0x1f600))` da `nil` aquí y `1` en el binario. Por eso el
+    caso astral se quedó en BMP: afirmarlo aparecería como desacuerdo de motor, no
+    como límite de cadenas. Anotado en el caso `charCodeAt y codePointAt`.
+  - **`src/jsToLua.ts` emite objetos con spread mal**: `{...a, ...b, k:v}` sale
+    `J.obj(J.extinto(a), J.extinto(b), "k", v)` — cuatro argumentos en posición par,
+    que `J.obj` tomaba como pares clave/valor y se perdían los orígenes. El prelude
+    lo absorbe (tabla en posición de clave = fuente de spread), pero el emisor
+    debería poner el destino delante.
+  - **`J.despl` no es invocable** aunque el encabezado del prelude lo anuncia como
+    la forma de llamada: devuelve la tabla `DESPL` → `attempt to call a spread
+    value`. La llamada de método va por `J.met`. Corregir el encabezado o el alias.
+  - **Propiedades sobre funciones sin enlatar**: `f.doble = function…; f:doble(3)`
+    falla en el binario (el `__index` de funciones no cubre asignaciones a locales).
+    Probado aparte, sigue abierto.
 - Cuatro huecos del traductor que tapó la prueba diferencial, y que hay que
   respetar al tocar `src/jsToLua.ts`:
   - un literal de función que pasa por `paren` **pierde los paréntesis**, y

@@ -94,6 +94,41 @@ local LIM_CANAL = 9007199254740992.0       -- 2^53: a partir de aquí, flotante
 local DOS32 = 4294967296.0                 -- 2^32
 local DOS31 = 2147483648                   -- 2^31
 local ORD = "\1ord"                        -- orden de inserción de un objeto
+
+--- Clave débil de objetos congelados (`Object.freeze`). Declarada aquí porque
+--- la necesitan `ARRA.__newindex`, `escribeClave` y las instancias.
+local CONGELADO = setmetatable({}, { __mode = "k" })
+
+local function congelado(o)
+  return type(o) == "table" and CONGELADO[o] == true
+end
+
+--- Mismo criterio, para el Lua generado que quiera preguntarlo.
+function J._congelado(o)
+  return congelado(o)
+end
+
+--- Apunta la clave al orden de inserción del objeto (lo observable de JS).
+--- Definida aquí porque la usan tanto `ARRA.__newindex` como `J.obj`.
+local function ordenAade(o, k)
+  local ord = rawget(o, ORD)
+  if ord == nil then
+    ord = {}
+    rawset(o, ORD, ord)
+  end
+  ord[#ord + 1] = k
+end
+
+local function ordenQuita(o, k)
+  local ord = rawget(o, ORD)
+  if ord == nil then return end
+  for i = 1, #ord do
+    if ord[i] == k then
+      table.remove(ord, i)
+      return
+    end
+  end
+end
 local CLAVE_NIL = "\1nil"                  -- marca de clave en J.restObj
 local PADRON = "\1patrón"                  -- marca de un RegExp sin traducir
 
@@ -1092,6 +1127,12 @@ local MARCA = setmetatable({}, { __mode = "k" })   -- función → clase donde e
 local PILA = {}                                    -- marcos de método (para J.SUPER)
 local JNULO = NULO
 
+-- Aridad de JavaScript de las funciones del prelude. `Function.length` no se
+-- puede deducir de una función Lua: el traductor pone el receptor delante y
+-- `…` no lleva cuenta. Se declara aquí (y `debug.getinfo` cubre lo demás).
+local ARIDAD = setmetatable({}, { __mode = "k" })
+J._aridad = ARIDAD
+
 local function marcoPone(clase, self)
   PILA[#PILA + 1] = { clase = clase, self = self }
   return #PILA
@@ -1159,6 +1200,7 @@ end
 
 --- `__newindex` de un arreglo: mantiene `n` al día y traduce `a.length = k`.
 function ARRA.__newindex(t, k, v)
+  if congelado(t) then return end
   if k == "length" then
     local n = largo(t)
     if v == nil then v = 0 end
@@ -1178,6 +1220,13 @@ function ARRA.__newindex(t, k, v)
     if i + 1 > largo(t) then rawset(t, "n", i + 1) end
     return
   end
+  if v == nil then
+    rawset(t, k, nil)
+    ordenQuita(t, k)
+    return
+  end
+  -- propiedad extra (no índice): va en orden de inserción, como en JavaScript
+  if rawget(t, k) == nil then ordenAade(t, k) end
   rawset(t, k, v)
 end
 
@@ -1469,7 +1518,10 @@ end
 function MET_ARR.forEach(t, fn, este)
   local n = largo(t)
   for i = 0, n - 1 do
-    if este ~= nil then fn(rawget(t, i), i, t, este) else fn(rawget(t, i), i, t) end
+    local v = rawget(t, i)
+    if v ~= nil then                              -- los huecos se saltan, como en JS
+      if este ~= nil then fn(v, i, t, este) else fn(v, i, t) end
+    end
   end
   return nil
 end
@@ -1478,9 +1530,12 @@ function MET_ARR.map(t, fn, este)
   local n = largo(t)
   local r = J.arr()
   for i = 0, n - 1 do
-    local v
-    if este ~= nil then v = fn(rawget(t, i), i, t, este) else v = fn(rawget(t, i), i, t) end
-    if v ~= nil then rawset(r, i, v) end
+    local v = rawget(t, i)
+    if v ~= nil then                              -- el hueco se conserva como hueco
+      local s
+      if este ~= nil then s = fn(v, i, t, este) else s = fn(v, i, t) end
+      if s ~= nil then rawset(r, i, s) end
+    end
   end
   ponLargo(r, n)
   return r
@@ -1491,9 +1546,11 @@ function MET_ARR.filter(t, fn, este)
   local r = J.arr()
   for i = 0, n - 1 do
     local v = rawget(t, i)
-    local ok
-    if este ~= nil then ok = fn(v, i, t, este) else ok = fn(v, i, t) end
-    if J.t(ok) then empuja(r, v) end
+    if v ~= nil then
+      local ok
+      if este ~= nil then ok = fn(v, i, t, este) else ok = fn(v, i, t) end
+      if J.t(ok) then empuja(r, v) end
+    end
   end
   return r
 end
@@ -1501,8 +1558,10 @@ end
 function MET_ARR.some(t, fn, este)
   for i = 0, largo(t) - 1 do
     local v = rawget(t, i)
-    local ok = (este ~= nil) and fn(v, i, t, este) or fn(v, i, t)
-    if J.t(ok) then return true end
+    if v ~= nil then
+      local ok = (este ~= nil) and fn(v, i, t, este) or fn(v, i, t)
+      if J.t(ok) then return true end
+    end
   end
   return false
 end
@@ -1510,8 +1569,10 @@ end
 function MET_ARR.every(t, fn, este)
   for i = 0, largo(t) - 1 do
     local v = rawget(t, i)
-    local ok = (este ~= nil) and fn(v, i, t, este) or fn(v, i, t)
-    if not J.t(ok) then return false end
+    if v ~= nil then
+      local ok = (este ~= nil) and fn(v, i, t, este) or fn(v, i, t)
+      if not J.t(ok) then return false end
+    end
   end
   return true
 end
@@ -1519,8 +1580,10 @@ end
 function MET_ARR.find(t, fn, este)
   for i = 0, largo(t) - 1 do
     local v = rawget(t, i)
-    local ok = (este ~= nil) and fn(v, i, t, este) or fn(v, i, t)
-    if J.t(ok) then return v end
+    if v ~= nil then
+      local ok = (este ~= nil) and fn(v, i, t, este) or fn(v, i, t)
+      if J.t(ok) then return v end
+    end
   end
   return nil
 end
@@ -1528,8 +1591,10 @@ end
 function MET_ARR.findIndex(t, fn, este)
   for i = 0, largo(t) - 1 do
     local v = rawget(t, i)
-    local ok = (este ~= nil) and fn(v, i, t, este) or fn(v, i, t)
-    if J.t(ok) then return i end
+    if v ~= nil then
+      local ok = (este ~= nil) and fn(v, i, t, este) or fn(v, i, t)
+      if J.t(ok) then return i end
+    end
   end
   return -1
 end
@@ -1539,14 +1604,17 @@ function MET_ARR.reduce(t, fn, ini)
   local i = 0
   local acc
   if ini == nil then
-    if n == 0 then return J._lanzaTypeError("Reduce of empty array with no initial value") end
-    acc = rawget(t, 0)
-    i = 1
+    -- sin valor inicial: la primera entrada PRESENTE es el acumulador
+    while i < n and rawget(t, i) == nil do i = i + 1 end
+    if i >= n then return J._lanzaTypeError("Reduce of empty array with no initial value") end
+    acc = rawget(t, i)
+    i = i + 1
   else
     acc = ini
   end
   while i < n do
-    acc = fn(acc, rawget(t, i), i, t)
+    local v = rawget(t, i)
+    if v ~= nil then acc = fn(acc, v, i, t) end
     i = i + 1
   end
   return acc
@@ -1557,14 +1625,16 @@ function MET_ARR.reduceRight(t, fn, ini)
   local i = n - 1
   local acc
   if ini == nil then
-    if n == 0 then return J._lanzaTypeError("Reduce of empty array with no initial value") end
-    acc = rawget(t, n - 1)
-    i = n - 2
+    while i >= 0 and rawget(t, i) == nil do i = i - 1 end
+    if i < 0 then return J._lanzaTypeError("Reduce of empty array with no initial value") end
+    acc = rawget(t, i)
+    i = i - 1
   else
     acc = ini
   end
   while i >= 0 do
-    acc = fn(acc, rawget(t, i), i, t)
+    local v = rawget(t, i)
+    if v ~= nil then acc = fn(acc, v, i, t) end
     i = i - 1
   end
   return acc
@@ -1683,32 +1753,11 @@ end
 -- OBJETOS Y PROPIEDADES
 -- ================================================================================
 
-
---- Apunta la clave al orden de inserción del objeto (lo observable de JS).
-local function ordenAade(o, k)
-  local ord = rawget(o, ORD)
-  if ord == nil then
-    ord = {}
-    rawset(o, ORD, ord)
-  end
-  ord[#ord + 1] = k
-end
-
-local function ordenQuita(o, k)
-  local ord = rawget(o, ORD)
-  if ord == nil then return end
-  for i = 1, #ord do
-    if ord[i] == k then
-      table.remove(ord, i)
-      return
-    end
-  end
-end
-
 local OBJETO_MT
 
 --- Escritura propia en un objeto, con seguimiento de orden.
 local function escribeClave(o, k, v)
+  if congelado(o) then return nil end          -- objeto congelado: se ignora
   if type(o) == "table" then
     if v == nil then
       if rawget(o, k) == nil and getmetatable(o) == nil then
@@ -1786,14 +1835,23 @@ function J.obj(...)
       i = 2
     end
   end
-  while i + 1 <= cnt do
+  while i <= cnt do
     local k = select(i, ...)
-    local v = select(i + 1, ...)
-    if k ~= nil then
-      ordenAade(o, k)
-      rawset(o, k, v)
+    if type(k) == "table" then
+      -- Un origen `{...otro}` en medio del literal: el traductor emite
+      -- `J.obj(J.extinto(a), "k", v, ...)`, así que una tabla en posición de
+      -- clave es una fuente, no una clave (en JavaScript una clave tabla se
+      -- convierte en «[object Object]», nunca llega aquí como tabla).
+      copiaFuente(k)
+      i = i + 1
+    else
+      local v = select(i + 1, ...)
+      if k ~= nil then
+        ordenAade(o, k)
+        rawset(o, k, v)
+      end
+      i = i + 2
     end
-    i = i + 2
   end
   return o
 end
@@ -1851,12 +1909,32 @@ end
 
 -- ------------------------------------------------------------------ propiedades
 
+local FN_CRUDA          -- se rellena justo después de `escribeFunc`
+
 local function propFunc(f, k)
-  local t = REG_F[f]
-  if t == nil then
-    if k == "length" or k == "name" then return nil end
-    return nil
+  if k == "apply" or k == "call" or k == "bind" then
+    return FN_CRUDA[k]
   end
+  local t = REG_F[f]
+  if k == "length" then
+    if t ~= nil then
+      local v = rawget(t, "length")
+      if v ~= nil then return v end
+    end
+    local a = ARIDAD[f]
+    if a ~= nil then return a end
+    local info = type(debug) == "table" and debug.getinfo(f, "u") or nil
+    if info ~= nil and not info.isvararg then return info.nparams end
+    return 0
+  end
+  if k == "name" then
+    if t ~= nil then
+      local v = rawget(t, "name")
+      if v ~= nil then return v end
+    end
+    return ""
+  end
+  if t == nil then return nil end
   return rawget(t, k)
 end
 
@@ -1869,6 +1947,48 @@ local function escribeFunc(f, k, v)
   end
   escribeClave(t, k, v)
 end
+
+--- `Function.prototype.apply / call / bind`. El Lua generado no modela `this`:
+--- el receptor se pasa delante sólo cuando la función es método de clase (lo
+--- dice `MARCA`); en el resto de los casos el primer argumento se ignora, que
+--- es lo que hace JavaScript cuando la función no usa `this`.
+FN_CRUDA = {
+  apply = function(f, este, args)
+    local lista, n = {}, 0
+    if args ~= nil and args ~= NULO then
+      local it = J.iterador(args)
+      n = largo(it)
+      for i = 0, n - 1 do lista[i + 1] = rawget(it, i) end
+    end
+    if MARCA[f] ~= nil then
+      return f(este, table.unpack(lista, 1, n))
+    end
+    return f(table.unpack(lista, 1, n))
+  end,
+  call = function(f, este, ...)
+    if MARCA[f] ~= nil then return f(este, ...) end
+    return f(...)
+  end,
+  bind = function(f, este, ...)
+    local fijos = table.pack(...)
+    local cnt = fijos.n
+    local cab = {}
+    for i = 1, cnt do cab[i] = fijos[i] end
+    local ligada = function(...)
+      local extra = table.pack(...)
+      local m = extra.n
+      local args = {}
+      for i = 1, cnt do args[i] = cab[i] end
+      for i = 1, m do args[cnt + i] = extra[i] end
+      if MARCA[f] ~= nil then return f(este, table.unpack(args, 1, cnt + m)) end
+      return f(table.unpack(args, 1, cnt + m))
+    end
+    local largoBase = J.met(f, "length")
+    escribeFunc(ligada, "length", math.max(0, J.num(largoBase) - cnt))
+    escribeFunc(ligada, "name", "bound " .. J.str(J.met(f, "name")))
+    return ligada
+  end,
+}
 
 function J._propFn(f, k)
   return propFunc(f, k)
@@ -1970,6 +2090,7 @@ function J.escribe(o, i, v)
     -- __index que convierta, así que la clave se guarda también en su forma de
     -- JavaScript. `o[5]` y `o["5"]` son la misma propiedad en JS, y el código
     -- generado usa indistintamente una y otra.
+    if congelado(o) then return v end
     if type(i) == "number" then
       local txt = numAstr(canon(i))
       if v == nil then
@@ -2011,6 +2132,7 @@ end
 function J.borra(o, k)
   if o == nil or o == JNULO then return true end
   if type(o) ~= "table" then return true end
+  if congelado(o) then return false end        -- `delete` no borra en un freeze
   local m = getmetatable(o)
   if m == ARRA then
     if esIndiceNum(k) then
@@ -2096,6 +2218,14 @@ function J.claves(o)
   local m = getmetatable(o)
   if m == ARRA then
     for i = 0, largo(o) - 1 do empuja(r, tostring(i)) end
+    local ord = rawget(o, ORD)
+    if ord ~= nil then
+      for _, k in ipairs(ord) do
+        if type(k) == "string" and k ~= "n" and not esIndiceNum(k) and not esInterno(k)
+          and rawget(o, k) ~= nil then empuja(r, k) end
+      end
+      return r
+    end
     for k in pairs(o) do
       if type(k) == "string" and k ~= "n" and not esInterno(k) then empuja(r, k) end
     end
@@ -2188,6 +2318,7 @@ local function indiceInstancia(inst, k)
 end
 
 local function escribeInstancia(inst, k, v)
+  if congelado(inst) then return end
   if v == nil then
     rawset(inst, k, nil)
     ordenQuita(inst, k)
@@ -2326,10 +2457,27 @@ function J.instanceOf(x, C)
   if C == J.OBJETO then
     return type(x) == "table" or type(x) == "function"
   end
+  -- `Array`, `Function`, `String`, `Number` y `Boolean` no son clases del
+  -- prelude sino tablas de funciones: se reconocen por el tipo del valor.
+  if C == J.Array then
+    return J.esArreglo(x)
+  end
+  if C == J.Function then
+    return type(x) == "function"
+  end
+  if C == J.String then
+    return type(x) == "string"
+  end
+  if C == J.Number then
+    return type(x) == "number"
+  end
+  if C == J.Boolean then
+    return type(x) == "boolean"
+  end
   if type(x) ~= "table" and type(x) ~= "function" then return false end
   local m = getmetatable(x)
-  local guardas = 0
-  while m ~= nil and guardas < 256 do
+  local guardas = 256
+  while m ~= nil and guardas > 0 do
     if m == C then return true end
     local reg = CLASE[m]
     if reg ~= nil then
@@ -2342,10 +2490,17 @@ function J.instanceOf(x, C)
         m = nil
       end
     end
-    guardas = guardas + 1
+    guardas = guardas - 1
   end
+  -- una instancia de arreglo u objeto normal también es `instanceof Array`
+  -- cuando el traductor emite la clase global; se resuelve por metatabla
   return false
 end
+
+--- Sentinela para `f instanceof Function` (las funciones de Lua no tienen
+--- metatabla, así que no hay cadena de prototipos que subir).
+J.Function = setmetatable({}, { __name = "Function" })
+_G.Function = J.Function
 
 --- Campo de instancia: el traductor los emite al principio del constructor.
 function J.campo(inst, nombre, valor)
@@ -3104,13 +3259,36 @@ function MET_STR.substr(s, a, largo_)
   return cpSub(s, i, i + cnt)
 end
 
+--- ¿Patrón regular sin traducir? Sólo ésos lanzan «patrón sin traducir»: una
+--- tabla normal es un separador o un buscador más y se convierte con
+--- `ToString`, como hace JavaScript (`"abc".replace(["b"], "X")` vale `"aXc"`:
+--- un arreglo se une con comas, un objeto da `«[object Object]»`, nil vale
+--- `"undefined"` y una cadena no vacía que no aparece se deja igual).
+local function esPatronCrudo(v)
+  if type(v) ~= "table" or rawget(v, PADRON) == nil then return false end
+  return getmetatable(v) ~= ARRA and not J.esError(v)
+end
+
+--- Marca un patrón regular que el traductor **no** tradujo (JavaScript tiene
+--- regex; Lua no, y `jsToLua.ts` se niega). Sirve para que un patrón que llegue
+--- hasta aquí falle claro en vez de tomarse como texto literal.
+function J.regexp(fuente)
+  local t = J.obj()
+  rawset(t, PADRON, J.str(fuente == nil and "" or fuente))
+  return t
+end
+
+function J.esRegExp(v)
+  return esPatronCrudo(v)
+end
+
 function MET_STR.split(s, sep, limite)
   local r = J.arr()
   if sep == nil or sep == NULO then
     empuja(r, s)
     return r
   end
-  if type(sep) == "table" then
+  if esPatronCrudo(sep) then
     return J._lanzaTypeError("patrón sin traducir: split(RegExp)")
   end
   local p = J.str(sep)
@@ -3158,6 +3336,21 @@ function MET_STR.trimLeft(s) return recortaIzq(s) end
 function MET_STR.trimEnd(s) return recortaDer(s) end
 function MET_STR.trimRight(s) return recortaDer(s) end
 
+--- `localeCompare` **sin locale**: collation aproximada, en dos pasadas. La
+--- primaria compara las cadenas pasada a minúsculas (así "apple" va antes que
+--- "Banana", como en ICU); la secundaria, las crudas por punto de código (así
+--- "A" antes que "a"). Coincide con Node para texto latino de un solo alfabeto;
+--- con acentos y otros alfabetos ICU ordena distinto (los acentos van después
+--- de la letra base, no por punto de código). Devuelve -1, 0 o 1.
+function MET_STR.localeCompare(s, otro)
+  local b = J.str(otro)
+  local okA, a = pcall(minusC, s)
+  local okB, bb = pcall(minusC, b)
+  if okA and okB and a ~= bb then return (a < bb) and -1 or 1 end
+  if s ~= b then return (s < b) and -1 or 1 end
+  return 0
+end
+
 function MET_STR.concat(s, ...)
   local out = { s }
   local cnt = select("#", ...)
@@ -3204,9 +3397,11 @@ function MET_STR.padEnd(s, objetivo, pad)
 end
 
 --- Sustitución con búsqueda de cadena (sin regex). `$&`, `` $` ``, `$'` y `$$`
---- funcionan; `$1` queda literal porque no hay grupos.
+--- funcionan; `$1` queda literal porque no hay grupos. Un patrón que no es
+--- cadena se convierte con `ToString`, como en JavaScript: un arreglo se une
+--- (`["b"]` → `"b"`), un objeto da `«[object Object]»` y nil `"undefined"`.
 local function reemplaza(s, pat, repl, todos)
-  if type(pat) == "table" then
+  if esPatronCrudo(pat) then
     return J._lanzaTypeError("patrón sin traducir: replace(RegExp)")
   end
   if type(repl) ~= "function" then repl = J.str(repl) end
@@ -3292,7 +3487,7 @@ MET_STR["replace"] = function(s, pat, repl)
 end
 
 MET_STR["replaceAll"] = function(s, pat, repl)
-  if type(pat) == "table" then
+  if esPatronCrudo(pat) then
     return J._lanzaTypeError("patrón sin traducir: replaceAll(RegExp)")
   end
   return reemplaza(s, pat, repl, true)
@@ -3364,7 +3559,10 @@ local function numIns(v)
 end
 
 local PROFUNDIDAD = 2
-local ANCHO = 128
+-- Node corta `console.log` a multilínea cuando la forma de una sola línea
+-- pasaría de 71 caracteres (breakLength = columnas de la terminal - 2, con
+-- 80 por defecto cuando la salida no es un TTY).
+local ANCHO = 71
 
 local function insp(v, nivel, vistos)
   if v == nil then return "undefined" end
@@ -3385,7 +3583,18 @@ local function insp(v, nivel, vistos)
     if ms == nil or ms == "" then return J.str(nm) end
     return J.str(nm) .. ": " .. J.str(ms)
   end
-  if vistos[v] then return "[Circular]" end
+  if vistos[v] then
+    -- Node numera los valores circulares (`[Circular *1]`); el número se
+    -- asigna la primera vez que el valor aparece como referencia de vuelta.
+    if vistos.ids == nil then vistos.ids = {} end
+    local id = vistos.ids[v]
+    if id == nil then
+      id = #vistos.ids + 1
+      vistos.ids[v] = id
+      vistos.ids[id] = v
+    end
+    return "[Circular *" .. id .. "]"
+  end
   local m = getmetatable(v)
   if nivel > PROFUNDIDAD then
     if m == ARRA then return "[Array]" end
@@ -3442,6 +3651,11 @@ local function insp(v, nivel, vistos)
     uno = "[" .. " " .. uno .. " " .. "]"
   else
     uno = prefijo .. "{" .. " " .. uno .. " " .. "}"
+  end
+  -- si un descendiente apuntó otra vez a este valor, Node lo marca al
+  -- principio de SU propia impresión: `<ref *1> { … }`
+  if vistos.ids ~= nil and vistos.ids[v] ~= nil then
+    uno = "<ref *" .. vistos.ids[v] .. "> " .. uno
   end
   if #uno <= ANCHO then return uno end
   local sangra = string.rep(" ", (nivel + 1) * 2)
@@ -3902,6 +4116,80 @@ numero.NaN = NAN
 
 J.Number = numero
 
+local DIGITOS36 = "0123456789abcdefghijklmnopqrstuvwxyz"
+
+--- Entero no negativo escrito en otra base.
+local function enteroBase(n, r)
+  if n == 0 then return "0" end
+  local out = {}
+  while n > 0 do
+    local d = n % r
+    out[#out + 1] = DIGITOS36:sub(d + 1, d + 1)
+    n = (n - d) / r
+  end
+  local rev = {}
+  for i = #out, 1, -1 do rev[#rev + 1] = out[i] end
+  return table.concat(rev)
+end
+
+--- Parte fraccionaria MÁS CORTA que, leída en la base, vuelve a dar el mismo
+--- doble (es el paso 16-20 de `Number::toString`, no la truncación de la
+--- expansión exacta: `(2/3).toString(3)` da «0.2», no 0.1211211…). Devuelve los
+--- dígitos y si hubo que redondear hacia arriba (acarreo a la parte entera).
+local function fraccionBase(x, ent, r)
+  local f = x - ent
+  if f == 0 then return "", false end
+  local dig, n = {}, 0
+  local peso = 1.0           -- r^-n
+  local function redondeaArriba(n)
+    local i = n
+    while i >= 1 do
+      dig[i] = dig[i] + 1
+      if dig[i] < r then break end
+      dig[i] = 0
+      i = i - 1
+    end
+    return i == 0
+  end
+  while n < 300 do
+    f = f * r
+    local d = math.floor(f)
+    if d >= r then d = r - 1 end
+    if d < 0 then d = 0 end
+    f = f - d
+    n = n + 1
+    peso = peso / r
+    dig[n] = d
+    -- El valor exacto de los n dígitos es `x - f*peso`; el de redondeo hacia
+    -- arriba es `x + (1-f)*peso`. Se comprueba el round-trip sumando la
+    -- diferencia a `x` (una sola operación: sin el error acumulado de sumar
+    -- los dígitos uno a uno, que es lo que impedía converger con 0.5 en base 3).
+    if f == 0 or x - f * peso == x then
+      local s = {}
+      for i = 1, n do s[i] = DIGITOS36:sub(dig[i] + 1, dig[i] + 1) end
+      return table.concat(s), false
+    end
+    if x + (1 - f) * peso == x then
+      local arriba = redondeaArriba(n)
+      local s = {}
+      for i = 1, n do s[i] = DIGITOS36:sub(dig[i] + 1, dig[i] + 1) end
+      return table.concat(s), arriba
+    end
+  end
+  -- sin convergencia (pasa con fracciones no diádicas en bases raras): se
+  -- devuelve lo que hay, redondeando el último dígito.
+  local i = n
+  while i >= 1 do
+    dig[i] = dig[i] + 1
+    if dig[i] < r then break end
+    dig[i] = 0
+    i = i - 1
+  end
+  local s = {}
+  for j = 1, n do s[j] = DIGITOS36:sub(dig[j] + 1, dig[j] + 1) end
+  return table.concat(s), i == 0
+end
+
 NUMERO.toString = function(v, radix)
   if radix == nil or radix == 10 then return numAstr(J.num(v)) end
   local r = math.floor(enteroInf(radix))
@@ -3911,23 +4199,20 @@ NUMERO.toString = function(v, radix)
   local x = J.num(v)
   if x ~= x then return "NaN" end
   if not finito(x) then return x > 0 and "Infinity" or "-Infinity" end
-  if math.floor(x) ~= x then
-    return J._lanzaTypeError("Number.toString(radix) sin traducir para no enteros")
-  end
   if x == 0 then return "0" end
   local neg = x < 0
-  local n = math.floor(x < 0 and -x or x)
-  local DIG = "0123456789abcdefghijklmnopqrstuvwxyz"
-  local out = {}
-  while n > 0 do
-    local d = n % r
-    out[#out + 1] = DIG:sub(d + 1, d + 1)
-    n = (n - d) / r
+  local a = neg and -x or x
+  local ent = math.floor(a)
+  if ent ~= a then
+    local frac, arriba = fraccionBase(a, ent, r)
+    if frac == nil then
+      return J._lanzaRange("Number.toString(radix): sin forma finita")
+    end
+    local cabecera = enteroBase(ent, r)
+    if arriba then cabecera = enteroBase(ent + 1, r) end
+    return (neg and "-" or "") .. cabecera .. "." .. frac
   end
-  local s = table.concat(out)
-  local rev = {}
-  for i = #s, 1, -1 do rev[#rev + 1] = s:sub(i, i) end
-  return (neg and "-" or "") .. table.concat(rev)
+  return (neg and "-" or "") .. enteroBase(a, r)
 end
 
 -- `(123).toFixed` está más abajo; faltan las dos formas de exponente.
@@ -4267,10 +4552,41 @@ function objet.assign(dest, ...)
   return dest
 end
 
---- LÍMITE: `Object.freeze` no hace nada: no hay forma barata de bloquear
---- escrituras directas en Lua sin envolver el objeto.
+--- Congelación: `Object.freeze` sí bloquea. Las escrituras se ignoran en
+--- silencio, que es lo que hace Node en un script no estricto (en modo
+--- estricto Node lanza `TypeError`; el Lua generado no tiene modo de decirlo,
+--- y el modo sloppy es lo que traduce un `.js` de página normal).
 function objet.freeze(o)
+  if type(o) == "table" then CONGELADO[o] = true end
   return o
+end
+
+function objet.isFrozen(o)
+  if type(o) ~= "table" then return true end
+  return CONGELADO[o] == true
+end
+
+--- `Object.preventExtensions` / `Object.seal`: aquí sí se puede bloquear la
+--- *creación* de claves, pero no es lo que prueba este prelude; se dejan
+--- como `freeze` a efectos de lectura y se anota en el contrato.
+function objet.preventExtensions(o)
+  if type(o) == "table" then CONGELADO[o] = true end
+  return o
+end
+
+function objet.isExtensible(o)
+  if type(o) ~= "table" then return false end
+  return CONGELADO[o] ~= true
+end
+
+function objet.seal(o)
+  if type(o) == "table" then CONGELADO[o] = true end
+  return o
+end
+
+function objet.isSealed(o)
+  if type(o) ~= "table" then return true end
+  return CONGELADO[o] == true
 end
 
 function objet.hasOwn(o, k)
@@ -4743,6 +5059,65 @@ function J.preDec(o, k)
   local v = J.sub(J.prop(o, k), 1)
   J.escribe(o, k, v)
   return v
+end
+
+-- ================================================================================
+-- `Function.length`
+-- ================================================================================
+-- La aridad de JavaScript de las funciones del prelude. En Lua no se puede
+-- deducir (el traductor pone el receptor delante, `debug.getinfo` no ve
+-- parámetros opcionales y las funciones con `…` dan 0), así que va declarada.
+-- Los números son los de Node: `Array.prototype.push.length` etc.
+do
+  local function ponTabla(t, longitudes)
+    for nombre, n in pairs(longitudes) do
+      local f = rawget(t, nombre)
+      if type(f) == "function" then ARIDAD[f] = n end
+    end
+  end
+  ponTabla(MET_ARR, {
+    at = 1, concat = 1, copyWithin = 2, fill = 1, find = 1, findIndex = 1,
+    findLast = 1, findLastIndex = 1, lastIndexOf = 1, pop = 0, push = 1,
+    reverse = 0, shift = 0, unshift = 1, slice = 2, sort = 1, splice = 2,
+    includes = 1, indexOf = 1, join = 1, keys = 0, entries = 0, values = 0,
+    forEach = 1, filter = 1, flat = 0, flatMap = 1, map = 1, every = 1,
+    some = 1, reduce = 1, reduceRight = 1, toString = 0, toLocaleString = 0,
+  })
+  ponTabla(MET_STR, {
+    at = 1, charAt = 1, charCodeAt = 1, codePointAt = 1, concat = 1,
+    endsWith = 1, includes = 1, indexOf = 1, lastIndexOf = 1, localeCompare = 1,
+    match = 1, matchAll = 1, normalize = 0, padEnd = 1, padStart = 1, ["repeat"] = 1,
+    replace = 2, replaceAll = 2, search = 1, slice = 2, split = 2, substr = 2,
+    substring = 2, startsWith = 1, toString = 0, toLowerCase = 0, toUpperCase = 0,
+    toLocaleLowerCase = 0, toLocaleUpperCase = 0, trim = 0, trimStart = 0,
+    trimLeft = 0, trimEnd = 0, trimRight = 0, valueOf = 0,
+  })
+  ponTabla(NUMERO, {
+    toExponential = 1, toFixed = 1, toPrecision = 1, toString = 1, valueOf = 0,
+    toLocaleString = 0,
+  })
+  ponTabla(MET_MAPA, {
+    get = 1, set = 2, has = 1, delete = 1, clear = 0, entries = 0,
+    forEach = 1, keys = 0, values = 0,
+  })
+  ponTabla(MET_SETA, {
+    has = 1, add = 1, delete = 1, clear = 0, entries = 0, forEach = 1,
+    keys = 0, values = 0, union = 1, intersection = 1, difference = 1,
+    symmetricDifference = 1, isSubsetOf = 1, isSupersetOf = 1, isDisjointFrom = 1,
+  })
+  ponTabla(objet, {
+    keys = 1, values = 1, entries = 1, fromEntries = 1, assign = 2, hasOwn = 2,
+    freeze = 1, seal = 1, preventExtensions = 1, isFrozen = 1, isSealed = 1,
+    isExtensible = 1, is = 2,
+  })
+  ponTabla(matriz, { isArray = 1, from = 1, of = 0 })
+  ponTabla(cadena, { fromCharCode = 1, fromCodePoint = 1 })
+  ponTabla(numero, { isFinite = 1, isInteger = 1, isNaN = 1, isSafeInteger = 1,
+    parseFloat = 1, parseInt = 2 })
+  ponTabla(json, { parse = 2, stringify = 3 })
+  ponTabla(mat, { max = 2, min = 2, hypot = 2, pow = 2, atan2 = 2, imul = 2,
+    clz32 = 1, fround = 1, random = 0 })
+  ponTabla(cons, { log = 0, warn = 0, error = 0, info = 0, debug = 0, dir = 1 })
 end
 
 -- El traductor escribe `J.argsRest(...)` para `const ns = [...args]`.

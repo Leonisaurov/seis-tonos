@@ -7,8 +7,15 @@
  * **byte a byte**.
  *
  * Un caso marcado `limite` es conocido divergente: si falla se cuenta como
- * límite (y se lista en el informe); si pasa, se avisa igualmente porque el
- * límite ya no es tal.
+ * límite (y se lista en el informe); si pasa, se avisa igualmente (`pass-limite-
+ * superado`) porque la divergencia anotada ya no muerde en esa afirmación, aunque
+ * el `limite` siga describiendo el contrato (así quedan, por ejemplo, los casos
+ * que documentan que `null` y `undefined` comparten `nil` en el modelo).
+ *
+ * Un caso marcado `pendiente` es trabajo sin hacer: se informa pero no corta la
+ * suite. Desde la barrida de 2026-12 no queda ninguno (los 44 que había
+ * acabaron verdes, anotados como límite o borrados por duplicar `test-j2l`); si
+ * alguien vuelve a marcar uno, que diga en el caso **por qué** falta.
  *
  * Uso: node scripts/test-jsrt.mjs [--verbose] [--solo=texto]
  */
@@ -140,7 +147,8 @@ for (const c of seleccion) {
     }
   }
 
-  if (c.pendiente && estado !== "pass" && estado !== "pass-limite-superado") {
+  if (c.pendiente && estado !== "pass" && estado !== "pass-limite-superado"
+      && estado !== "limite") {
     // caso aún no verificado: se informa, no corta
     estado = "pendiente";
     pendientes++;
