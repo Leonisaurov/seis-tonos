@@ -46,12 +46,24 @@ jobs:
             curl -sf http://127.0.0.1:9231/json/version > /dev/null && break
             sleep 1
           done
-          curl -sf http://127.0.0.1:8123/ > /dev/null
+          for pagina in index.html cantones.html guqin.html; do
+            curl -sf "http://127.0.0.1:8123/$pagina" > /dev/null || {
+              echo "no sirve $pagina"; exit 1; }
+          done
 
-      - name: probar los programas en la página
+      - name: cada pagina con su script y su mapa
+        run: |
+          for pagina in index.html cantones.html guqin.html; do
+            n=$(grep -c "<script" "site/$pagina")
+            [ "$n" = 1 ] || { echo "$pagina tiene $n etiquetas <script>"; exit 1; }
+            grep -q 'aria-current="page"' "site/$pagina" || { echo "$pagina no marca la página actual"; exit 1; }
+            grep -q 'og:image' "site/$pagina" || { echo "$pagina no tiene og:image"; exit 1; }
+          done
+
+      - name: probar los programas en la página del cantonés
         env:
           CDP_PORT: "9231"
-        run: node scripts/check-client.mjs http://127.0.0.1:8123/
+        run: node scripts/check-client.mjs http://127.0.0.1:8123/cantones.html
 
       - uses: actions/upload-artifact@v4
         if: always()
