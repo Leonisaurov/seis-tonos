@@ -50,7 +50,16 @@ const selected = only ? cases.filter((c) => c.name.includes(only)) : cases;
 const results = [];
 let failures = 0;
 
+/**
+ * `skip` marca los casos que sólo corresponden al traductor a JavaScript
+ * (recursión más honda que el techo de pila del walk-AST, `<const>` escrito en
+ * tiempo de ejecución, …). `node scripts/test-js.mjs` sí los ejecuta.
+ */
 for (const c of selected) {
+  if (c.skip) {
+    results.push({ name: c.name, status: "skip", detail: "sólo el traductor a JS", source: c.source });
+    continue;
+  }
   const ours = runOurs(c.source);
   let status = "pass";
   let detail = "";

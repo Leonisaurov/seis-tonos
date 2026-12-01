@@ -3,13 +3,13 @@
  */
 
 import { LuaError } from "./lexer.ts";
-import type { Interpreter } from "./interp.ts";
+import type { LuaHost } from "./luaHost.ts";
 import type { LuaTable, LuaValue } from "./luaValues.ts";
 import { isTable, intVal } from "./luaValues.ts";
 import { strToNum } from "./luaNum.ts";
 import { argError, checkInteger, checkTable, optInteger } from "./luaAux.ts";
 
-export function installTable(I: Interpreter): LuaTable {
+export function installTable(I: LuaHost): LuaTable {
   const t = I.newTable();
   const put = (name: string, fn: (args: LuaValue[]) => LuaValue[]) => I.setNative(t, name, fn);
 
@@ -117,7 +117,7 @@ export function installTable(I: Interpreter): LuaTable {
 }
 
 /** Convierte un entero de Lua a `number` sin sorpresas. */
-export function asIndex(v: LuaValue, I: Interpreter): number {
+export function asIndex(v: LuaValue, I: LuaHost): number {
   const n = I.toInteger(v);
   return Number(n);
 }

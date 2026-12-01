@@ -4,7 +4,8 @@
  */
 
 import { LuaError } from "./lexer.ts";
-import type { Interpreter, LuaValue } from "./interp.ts";
+import type { LuaHost } from "./luaHost.ts";
+import type { LuaValue } from "./luaValues.ts";
 import { isTable, LuaTable, isInteger } from "./luaValues.ts";
 import { strToNum } from "./luaNum.ts";
 
@@ -13,7 +14,7 @@ export function argError(n: number, fn: string, message: string): never {
   throw new LuaError(`bad argument #${n} to '${fn}' (${message})`);
 }
 
-export function typeArgError(n: number, fn: string, expected: string, got: LuaValue, I: Interpreter): never {
+export function typeArgError(n: number, fn: string, expected: string, got: LuaValue, I: LuaHost): never {
   return argError(n, fn, `${expected} expected, got ${I.typeName(got)}`);
 }
 
@@ -22,7 +23,7 @@ export function checkAny(args: LuaValue[], n: number, fn: string): LuaValue {
   return args[n - 1] ?? null;
 }
 
-export function checkString(args: LuaValue[], n: number, fn: string, I: Interpreter): string {
+export function checkString(args: LuaValue[], n: number, fn: string, I: LuaHost): string {
   const v = n <= args.length ? args[n - 1] : null;
   if (typeof v === "string") return v;
   if (typeof v === "number" || typeof v === "bigint") return I.toStr(v);
@@ -30,7 +31,7 @@ export function checkString(args: LuaValue[], n: number, fn: string, I: Interpre
 }
 
 /** Cadena o número: `luaL_checknumber` acepta cadenas numéricas. */
-export function checkNumber(args: LuaValue[], n: number, fn: string, I: Interpreter): number {
+export function checkNumber(args: LuaValue[], n: number, fn: string, I: LuaHost): number {
   const v = n <= args.length ? args[n - 1] : null;
   if (typeof v === "number") return v;
   if (typeof v === "bigint") return Number(v);
@@ -41,7 +42,7 @@ export function checkNumber(args: LuaValue[], n: number, fn: string, I: Interpre
   return typeArgError(n, fn, "number", v, I);
 }
 
-export function checkInteger(args: LuaValue[], n: number, fn: string, I: Interpreter): number | bigint {
+export function checkInteger(args: LuaValue[], n: number, fn: string, I: LuaHost): number | bigint {
   const v = n <= args.length ? args[n - 1] : null;
   if (typeof v === "bigint") return v;
   if (typeof v === "number" && Number.isInteger(v)) return v;
@@ -53,25 +54,25 @@ export function checkInteger(args: LuaValue[], n: number, fn: string, I: Interpr
   return typeArgError(n, fn, "number", v, I);
 }
 
-export function optInteger(args: LuaValue[], n: number, fn: string, I: Interpreter, def: number | bigint): number | bigint {
+export function optInteger(args: LuaValue[], n: number, fn: string, I: LuaHost, def: number | bigint): number | bigint {
   const v = n <= args.length ? args[n - 1] : null;
   if (v === null || v === undefined) return def;
   return checkInteger(args, n, fn, I);
 }
 
-export function checkTable(args: LuaValue[], n: number, fn: string, I: Interpreter): LuaTable {
+export function checkTable(args: LuaValue[], n: number, fn: string, I: LuaHost): LuaTable {
   const v = n <= args.length ? args[n - 1] : null;
   if (isTable(v)) return v;
   return typeArgError(n, fn, "table", v, I);
 }
 
-export function optTable(args: LuaValue[], n: number, fn: string, I: Interpreter): LuaTable | null {
+export function optTable(args: LuaValue[], n: number, fn: string, I: LuaHost): LuaTable | null {
   const v = n <= args.length ? args[n - 1] : null;
   if (v === null || v === undefined) return null;
   return checkTable(args, n, fn, I);
 }
 
-export function checkFunction(args: LuaValue[], n: number, fn: string, I: Interpreter): LuaValue {
+export function checkFunction(args: LuaValue[], n: number, fn: string, I: LuaHost): LuaValue {
   const v = n <= args.length ? args[n - 1] : null;
   if (typeof v === "object" && v !== null && "kind" in (v as object)) return v;
   return typeArgError(n, fn, "function", v, I);
@@ -91,7 +92,7 @@ export function strIndex(pos: number, len: number): number {
   return p - 1;
 }
 
-export function toInt(v: LuaValue, I: Interpreter): number {
+export function toInt(v: LuaValue, I: LuaHost): number {
   const x = I.toInteger(v);
   return Number(x);
 }

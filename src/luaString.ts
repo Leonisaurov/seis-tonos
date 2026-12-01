@@ -6,7 +6,7 @@
  */
 
 import { LuaError } from "./lexer.ts";
-import type { Interpreter } from "./interp.ts";
+import type { LuaHost } from "./luaHost.ts";
 import type { LuaTable, LuaValue } from "./luaValues.ts";
 import { LuaTable as Table, intVal, isFunction, isTable } from "./luaValues.ts";
 import { Pattern, stripAnchor, CAP_POSITION, type Capture } from "./luaPattern.ts";
@@ -23,7 +23,7 @@ import {
   typeArgError,
 } from "./luaAux.ts";
 
-export function installString(I: Interpreter) {
+export function installString(I: LuaHost) {
   const str = I.newTable();
   const put = (name: string, fn: (args: LuaValue[]) => LuaValue[] | Generator<LuaValue[], LuaValue[], LuaValue[]>) => {
     I.setNative(str, name, fn);
@@ -277,7 +277,7 @@ function replacementFor(
   res: { start: number; end: number; captures: Capture[] },
   s: string,
   repl: LuaValue,
-  I: Interpreter,
+  I: LuaHost,
 ): string {
   const whole = s.slice(res.start, res.end);
   if (typeof repl === "string" || typeof repl === "number" || typeof repl === "bigint") {
@@ -329,7 +329,7 @@ function expandReplacement(
 
 const FLAGS = "-+#0 ";
 
-export function formatString(fmt: string, args: LuaValue[], I: Interpreter): string {
+export function formatString(fmt: string, args: LuaValue[], I: LuaHost): string {
   let out = "";
   let arg = 1;
   let i = 0;
@@ -423,12 +423,12 @@ export function formatString(fmt: string, args: LuaValue[], I: Interpreter): str
   return out;
 }
 
-function toBigIntChecked(v: LuaValue, I: Interpreter): bigint {
+function toBigIntChecked(v: LuaValue, I: LuaHost): bigint {
   const n = I.toInteger(v);
   return typeof n === "bigint" ? n : BigInt(n);
 }
 
-function quoteValue(v: LuaValue, I: Interpreter): string {
+function quoteValue(v: LuaValue, I: LuaHost): string {
   if (typeof v === "string") return quoteString(v);
   if (typeof v === "number" || typeof v === "bigint") return quoteNumber(v);
   if (v === null) return "nil";
@@ -605,7 +605,7 @@ function packSizeTest(fmt: string): number {
   return size;
 }
 
-export function packBytes(fmt: string, values: LuaValue[], I: Interpreter, fn: string): [string, boolean] {
+export function packBytes(fmt: string, values: LuaValue[], I: LuaHost, fn: string): [string, boolean] {
   let out = "";
   let argi = 0;
   let i = 0;
@@ -684,7 +684,7 @@ function bytesOf(buf: DataView): string {
   return String.fromCharCode(...bytes);
 }
 
-function unpackBytes(fmt: string, data: string, pos: number, I: Interpreter): LuaValue[] {
+function unpackBytes(fmt: string, data: string, pos: number, I: LuaHost): LuaValue[] {
   const out: LuaValue[] = [];
   let at = pos - 1;
   let i = 0;

@@ -238,6 +238,8 @@ export class Scope {
   fallback: LuaTable | null = null;
   /** Locales `<close>` declaradas aquí, para cerrarlas al salir del bloque. */
   toClose: { name: string; value: LuaValue }[] = [];
+  /** Nombres `<const>` declarados aquí: asignarles es el error de Lua. */
+  consts = new Set<string>();
 
   constructor(parent: Scope | null = null) {
     this.parent = parent;
@@ -293,6 +295,17 @@ export class Scope {
     }
     if (this.fallback) this.fallback.rawset(name, value);
     else this.root().vars.set(name, value);
+  }
+
+  /** ¿El nombre es una `<const>` visible desde aquí? */
+  isConst(name: string): boolean {
+    let s: Scope | null = this;
+    while (s) {
+      if (s.consts.has(name)) return true;
+      if (s.vars.has(name)) return false;
+      s = s.parent;
+    }
+    return false;
   }
 
   declare(name: string, value: LuaValue) {

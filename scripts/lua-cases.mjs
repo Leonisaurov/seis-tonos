@@ -171,6 +171,29 @@ línea 2]], [==[con ]] dentro]==])`),
 
   // ------------------------------------------------------------ el propio sitio
   t("sitio: render sin script", `local I = nil`, { skip: true }),
+
+  // ------------------------------------------- sólo el traductor a JavaScript
+  /*
+    Estos casos van marcados con `skip`, así que `test-lua.mjs` los ignora: el
+    walk-AST no llega a esas profundidades porque la pila de generadores de JS
+    se agota sobre ~340 niveles. El código traducido usa la pila nativa del
+    motor y sí llega, que es una de las razones para traducer.
+  */
+  t("recursión honda (compilado)", `local function f(k) if k==0 then return 0 end return 1+f(k-1) end print(f(1200))`, { skip: true }),
+  t("bucle de tres millones (compilado)", `local s = 0 for i = 1, 3000000 do s = s + i end print(s)`, { skip: true }),
+  t("<const> se lee (compilado)", `local x <const> = 1 print(x + 1, x * 2)`, { skip: true }),
+  // Escribir un <const> es error de *compilación* en Lua 5.4, así que la
+  // referencia ni llega a correr: se compara con lo que debe decir el código
+  // traducido, que lo comprueba al ejecutar la sentencia.
+  t("<const> no se escribe (compilado)", `local x <const> = 1 print(pcall(function() x = 2 end))`, {
+    skip: true,
+    expectJs: /false\s+\S*:1: attempt to modify a const variable 'x'/,
+  }),
+  t("repeat desugurado (compilado)", `local i = 0 repeat local j = i i = i + 1 until j >= 3 print(i, j)`, { skip: true }),
+  t("cadenas como tabla (compilado)", `local t = {} for i = 1, 200 do t[i] = string.rep("a", 3) end print(#t, #t[200])`, { skip: true }),
+  t("mutuos (compilado)", `local par, impar function par(n) if n == 0 then return true end return impar(n-1) end function impar(n) if n == 0 then return false end return par(n-1) end print(par(501), impar(501))`, { skip: true }),
+  t("tabla con metamétodo __index (compilado)", `local base = {x=1} local t = setmetatable({}, {__index=base}) print(t.x, t.y)`, { skip: true }),
+  t("pila propia de Lua (compilado)", `local t = {} for i = 1, 4000 do t[i] = i end local s = 0 for _, v in ipairs(t) do s = s + v end print(s)`, { skip: true }),
 ];
 
 export default cases;

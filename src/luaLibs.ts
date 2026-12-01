@@ -3,7 +3,7 @@
  */
 
 import { LuaError, toBytes, fromBytes } from "./lexer.ts";
-import type { Interpreter } from "./interp.ts";
+import type { LuaHost } from "./luaHost.ts";
 import type { LuaFunction, LuaTable, LuaValue } from "./luaValues.ts";
 import {
   LuaThread,
@@ -32,7 +32,7 @@ import {
 
 // ------------------------------------------------------------------ math
 
-export function installMath(I: Interpreter): LuaTable {
+export function installMath(I: LuaHost): LuaTable {
   const m = I.newTable();
   const put = (name: string, fn: (args: LuaValue[]) => LuaValue[]) => I.setNative(m, name, fn);
 
@@ -171,7 +171,7 @@ function floatToIntResult(n: number): LuaValue {
 
 // ------------------------------------------------------------------- os
 
-export function installOS(I: Interpreter): LuaTable {
+export function installOS(I: LuaHost): LuaTable {
   const os = I.newTable();
   const put = (name: string, fn: (args: LuaValue[]) => LuaValue[]) => I.setNative(os, name, fn);
 
@@ -258,7 +258,7 @@ export function installOS(I: Interpreter): LuaTable {
 
 // ------------------------------------------------------------------- io
 
-export function installIO(I: Interpreter): LuaTable {
+export function installIO(I: LuaHost): LuaTable {
   const io = I.newTable();
   const write = (args: LuaValue[]): LuaValue[] => {
     for (const a of args) {
@@ -307,7 +307,7 @@ export function installIO(I: Interpreter): LuaTable {
 
 // ----------------------------------------------------------------- utf8
 
-export function installUtf8(I: Interpreter): LuaTable {
+export function installUtf8(I: LuaHost): LuaTable {
   const u = I.newTable();
   const put = (name: string, fn: (args: LuaValue[]) => LuaValue[]) => I.setNative(u, name, fn);
 
@@ -443,7 +443,7 @@ function decodeUtf8(s: string, at: number): [number, number] {
 
 // ------------------------------------------------------------ coroutine
 
-export function installCoroutine(I: Interpreter): LuaTable {
+export function installCoroutine(I: LuaHost): LuaTable {
   const co = I.newTable();
   const put = (name: string, fn: (args: LuaValue[]) => LuaValue[] | Generator<LuaValue[], LuaValue[], LuaValue[]>) => {
     I.setNative(co, name, fn);
@@ -511,7 +511,7 @@ export function installCoroutine(I: Interpreter): LuaTable {
   return co;
 }
 
-function* resumeThread(I: Interpreter, thread: LuaThread, args: LuaValue[]): Generator<LuaValue[], LuaValue[], LuaValue[]> {
+function* resumeThread(I: LuaHost, thread: LuaThread, args: LuaValue[]): Generator<LuaValue[], LuaValue[], LuaValue[]> {
   if (thread.status === "dead") return [false, "cannot resume dead coroutine"];
   if (thread.status === "running" || thread.status === "normal") {
     return [false, "cannot resume non-suspended coroutine"];
@@ -539,7 +539,7 @@ function* resumeThread(I: Interpreter, thread: LuaThread, args: LuaValue[]): Gen
 }
 
 function finishResume(
-  I: Interpreter,
+  I: LuaHost,
   thread: LuaThread,
   result: IteratorResult<LuaValue[], LuaValue[]>,
 ): LuaValue[] {
@@ -554,7 +554,7 @@ function finishResume(
 
 // --------------------------------------------------------------- debug
 
-export function installDebug(I: Interpreter): LuaTable {
+export function installDebug(I: LuaHost): LuaTable {
   const d = I.newTable();
   const put = (name: string, fn: (args: LuaValue[]) => LuaValue[]) => I.setNative(d, name, fn);
 

@@ -3,7 +3,7 @@
  */
 
 import { LuaError, fromBytes, toBytes } from "./lexer.ts";
-import type { Interpreter } from "./interp.ts";
+import type { LuaHost } from "./luaHost.ts";
 import type { LuaFunction, LuaTable, LuaValue } from "./luaValues.ts";
 import {
   Scope,
@@ -32,7 +32,7 @@ import { installTable } from "./luaTable.ts";
 import { installMath, installOS, installIO, installUtf8, installCoroutine, installDebug } from "./luaLibs.ts";
 import { LuaExit } from "./luaExit.ts";
 
-export function installStdlib(I: Interpreter) {
+export function installStdlib(I: LuaHost) {
   installBase(I);
   const string = installString(I);
   const table = installTable(I);
@@ -55,7 +55,7 @@ export function installStdlib(I: Interpreter) {
   I.globals.rawset("package", pkg);
 }
 
-function installBase(I: Interpreter) {
+function installBase(I: LuaHost) {
   const g = I.globals;
   const put = (name: string, fn: (args: LuaValue[]) => LuaValue[] | Generator<LuaValue[], LuaValue[], LuaValue[]>) => {
     I.setNative(g, name, fn);
@@ -368,7 +368,7 @@ function installBase(I: Interpreter) {
   }
 }
 
-function installPackage(I: Interpreter, libs: Record<string, LuaTable>): LuaTable {
+function installPackage(I: LuaHost, libs: Record<string, LuaTable>): LuaTable {
   const pkg = I.newTable();
   pkg.rawset("config", "/\n;\n?\n!\n-\n");
   pkg.rawset("path", "./?.lua;./?/init.lua");
