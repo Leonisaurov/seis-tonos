@@ -319,6 +319,8 @@ export function installDom(H: LuaHost, options: DomOptions = {}) {
       const found = doc.elementFromPoint(x, y);
       return [found instanceof Element ? wrap(found) : null];
     },
+    /** Si la pestaña está oculta: `client/partitura.lua` para de sonar con esto. */
+    hidden: () => [doc.hidden === true],
     selection: () => {
       const text = win.getSelection?.()?.toString() ?? "";
       return [text ? toBytes(text) : null];

@@ -13,11 +13,31 @@
 local cuerda = 1
 local punto = 4
 
+--[[
+  El punto elegido sobrevive a la recarga: es una preferencia de la mano, no un
+  dato de la página. `store` es localStorage; si el navegador lo bloquea, `get`
+  da nil y `set` no hace nada, así que se sigue tocando igual.
+]]
+local function guardar()
+  store.set("qin.cuerda", tostring(cuerda))
+  store.set("qin.punto", tostring(punto))
+end
+
+local function recuperar()
+  local s = tonumber(store.get("qin.cuerda"))
+  if s ~= nil and s >= 1 and s <= 7 then cuerda = math.floor(s) end
+  local p = tonumber(store.get("qin.punto"))
+  if p ~= nil and p >= 1 and p <= 7 then punto = math.floor(p) end
+  local letrero = dom.query(".qin-estado")
+  if letrero ~= nil then letrero.text = tostring(cuerda) .. " · " .. tostring(punto) end
+end
+
 local function pista(s, p)
   return "audio/qin-" .. tostring(s) .. "-" .. tostring(p) .. ".wav"
 end
 
 local function tocar(s, p)
+  guardar()
   sound.play(pista(s, p))
   -- Se ve qué suena: la zona correspondiente del instrumento lo marca.
   local hit = dom.query(".qin-hit.qs" .. tostring(s) .. ".qp" .. tostring(p))
@@ -32,6 +52,7 @@ local function tocar(s, p)
 end
 
 dom.ready(function()
+  recuperar()
   win.on("keydown", function(ev)
     local k = ev.key
     if k == nil or k == "" then return end

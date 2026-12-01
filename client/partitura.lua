@@ -90,3 +90,12 @@ end)
 win.on("keydown", function(ev)
   if ev.key == "Escape" and activo ~= nil then parar() end
 end)
+
+--[[
+  Si la pestaña se va, la pieza se para. Un temporizador seguiría moviendo el
+  foco y sonando WAVs en una página que nadie mira, y en móvil eso gasta batería
+  y despierta el audio cuando el usuario ya está en otra app.
+]]
+win.on("visibilitychange", function()
+  if dom.hidden() and activo ~= nil then parar() end
+end)
