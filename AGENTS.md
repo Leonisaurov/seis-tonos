@@ -257,11 +257,21 @@ hacen nada) y `win`/`ventana`.
   de `yield`/`resume` 877 ms traducido frente a 4 300 ms interpretado.
 - **Divergencia encontrada al integrar (en los dos motores, sin arreglar):** cuando
   un error **escapa del cuerpo de una corrutina**, el binario **no corre ningún
-  `__close`** de los marcos desmontados, y aquí sí. Comprobado contra el binario en
-  los tres casos: `pcall(g)` dentro del cuerpo (sí cierra), error que sale del
-  cuerpo (no cierra), y `coroutine.close` sobre una suspendida (sí cierra). Además
-  `cannot resume dead coroutine` lanzado desde un iterador `for` pierde la posición
-  (`stdin:5: …`). Hay que arreglarlo en `luaHost`/`luaLibs`/`interp` y casearlo.
+  `__close` en ese momento** —los deja pendientes— y aquí sí. Medido contra el
+  binario (`/tmp/cierre-dif.lua`): tras `resume` que muere por error no se imprime
+  nada; una `coroutine.close(co)` posterior sobre ese hilo **ya muerto** sí corre
+  los cierres, del interior al exterior, pasando a cada `__close` el mensaje con el
+  que murió la corrutina como segundo argumento, y devuelve `(false, mensaje)`
+  (aridad 2); la segunda `coroutine.close` devuelve `(true)` (aridad 1): el hilo ya
+  está reiniciado. O sea: el cierre no se pierde, se **aplaza** sobre el hilo. Los
+  tres casos que hay que distinguir: `pcall(g)` dentro del cuerpo (cierra al
+  instante ✓), error que sale del cuerpo (no cierra ahí ✓) y `coroutine.close`
+  (cierra ✓). Además `cannot resume dead coroutine` lanzado desde un iterador `for`
+  pierde la posición (`stdin:5: …`). Arreglar en `luaHost`/`luaLibs`/`interp` y
+  casearlo: en el camino traducido el cierre sale por `gen.throw()`, que sí corre
+  los `finally` del generador; hace falta una marca en el hilo («muriendo con este
+  error») que haga a `closeList`/`closeListG`/`closeScope` **guardar** el pendiente
+  en vez de ejecutarlo, y que `coroutine.close` lo vacíe con ese mensaje.
 - `node scripts/test-dom.mjs` — DOM de juguete (elementos, burbujeo de eventos,
   reloj falso, `Audio`, `localStorage`) e instala el puente de verdad sobre un
   `LuaHost`. Corre los `client/*.lua` traducidos: el barrido de 7 cuerdas y el
