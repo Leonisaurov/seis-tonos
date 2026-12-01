@@ -50,6 +50,10 @@ type Signal =
 const BREAK: Signal = { k: "break" };
 
 export class Interpreter extends LuaHost {
+  /** Índice de la sentencia en curso dentro de su bloque: lo usan las
+   *  `<close>` para saber qué cierra un `goto` hacia atrás. */
+  private pcActual = 0;
+
   // ------------------------------------------------------ ayuda del walk
 
   /** Descripción del origen de un valor, como el `(local 'x')` de Lua. */
@@ -71,13 +75,23 @@ export class Interpreter extends LuaHost {
   *execBlock(stats: Stat[], outer: Scope): Gen<Signal> {
     const sc = new Scope(outer);
     let result: Signal = null;
+    let fallo: unknown = null;
     try {
       result = yield* this.runStats(stats, sc);
     } catch (e) {
-      yield* this.closeScope(sc, this.errorValue(e));
-      throw e;
+      // Como `luaD_closeprotected`: los cierres se corren con el error en
+      // vuelo y, si alguno falla, ese error pasa a ser el que se propaga.
+      // La posicion se fija aqui, al lanzar, como `luaG_runerror`: si se
+      // anadiera despues, los `print` del propio `__close` la habrian movido.
+      fallo = this.atError(e);
+    } finally {
+      // El `finally` es tambien el camino de `gen.return()`, que es como
+      // `coroutine.close` corta una corutina suspendida: las `<close>` que
+      // quedaron abiertas se tienen que cerrar ahi tambien.
+      const nuevo = yield* this.closeScope(sc, fallo === null ? null : this.errorValue(fallo));
+      if (nuevo !== null) throw nuevo;
+      if (fallo !== null) throw fallo;
     }
-    yield* this.closeScope(sc, null);
     return result;
   }
 
@@ -85,11 +99,13 @@ export class Interpreter extends LuaHost {
   *runStats(stats: Stat[], sc: Scope): Gen<Signal> {
     let pc = 0;
     while (pc < stats.length) {
+      this.pcActual = pc;
       const sig = yield* this.exec(stats[pc], sc);
       if (sig) {
         if (sig.k === "goto") {
           const target = findLabel(stats, sig.label);
           if (target >= 0) {
+            yield* this.cerrarSalto(sc, target);
             pc = target;
             continue;
           }
@@ -102,30 +118,52 @@ export class Interpreter extends LuaHost {
     return null;
   }
 
+  /**
+   * Cierre de las `<close>` que deja atras un `goto` hacia delante dentro del
+   * propio bloque. Lua no permite saltar hacia el ambito de una local, asi que
+   * las unicas que hay que cerrar son las declaradas entre el salto y la
+   * etiqueta; `desde` es el indice de sentencia del salto, que `exec` anoto al
+   * declararlas.
+   */
+  *cerrarSalto(sc: Scope, hasta: number): Gen<void> {
+    const desde = sc.toClose.findIndex((x) => (x.pc ?? 0) >= hasta);
+    if (desde < 0) return;
+    const cola = sc.toClose.splice(desde);
+    const nuevo = yield* this.closeScopeOf(sc, cola, null);
+    if (nuevo !== null) throw nuevo;
+  }
+
   /** Igual que execBlock, pero reutiliza el ámbito recibido. */
   *execBlockIn(stats: Stat[], sc: Scope): Gen<Signal> {
     const mark = sc.toClose.length;
     let result: Signal = null;
+    let fallo: unknown = null;
     try {
       result = yield* this.runStatsIn(stats, sc);
     } catch (e) {
+      fallo = this.atError(e);
+    } finally {
+      // Mismo reparto que `execBlock`, con la lista acotada a lo que declaro
+      // este bloque: quien lo reutiliza (el `repeat`, el bucle generic) cierra
+      // lo suyo aparte.
       const closed = sc.toClose.splice(mark);
-      yield* this.closeScopeOf(sc, closed, this.errorValue(e));
-      throw e;
+      const nuevo = yield* this.closeScopeOf(sc, closed, fallo === null ? null : this.errorValue(fallo));
+      if (nuevo !== null) throw nuevo;
+      if (fallo !== null) throw fallo;
     }
-    const closed = sc.toClose.splice(mark);
-    yield* this.closeScopeOf(sc, closed, null);
     return result;
   }
 
   *runStatsIn(stats: Stat[], sc: Scope): Gen<Signal> {
     let pc = 0;
     while (pc < stats.length) {
+      this.pcActual = pc;
       const sig = yield* this.exec(stats[pc], sc);
       if (sig) {
         if (sig.k === "goto") {
           const target = findLabel(stats, sig.label);
           if (target >= 0) {
+            yield* this.cerrarSalto(sc, target);
             pc = target;
             continue;
           }
@@ -153,7 +191,11 @@ export class Interpreter extends LuaHost {
                 `variable '${s.names[i]}' got a non-closable value`,
               );
             }
-            sc.toClose.push({ name: s.names[i], value });
+            sc.toClose.push({ name: s.names[i], value, pc: this.pcActual });
+            // En Lua una `<close>` es de sólo lectura: el compilador rechaza
+            // asignarle (`attempt to assign to const variable`). Aquí se pilla
+            // al ejecutar la sentencia, como con `<const>`.
+            sc.consts.add(s.names[i]);
           }
           if (s.attribs[i] === "const") sc.consts.add(s.names[i]);
           sc.declare(s.names[i], value);

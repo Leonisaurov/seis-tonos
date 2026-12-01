@@ -29,11 +29,12 @@ Pages) o no ejecutando `node scripts/build-client.mjs`.
 - El intérprete es Lua 5.4 completo (trece librerías, `goto`, `<const>`,
   `<close>`, corrutinas que suspenden a través de `pcall`). Los enteros son
   `bigint` y los flotantes `number`; las cadenas son bytes UTF-8.
-- Las pruebas diferenciales son `node scripts/test-lua.mjs` (151 casos contra
-  el Lua 5.4 oficial; `LUA_BIN` si el binario está en otro sitio). Hoy pasan
-  todas, con 10 casos marcados `skip` que sólo ejecuta el traductor.
+- Las pruebas diferenciales son `node scripts/test-lua.mjs` (**194 casos** contra
+  el Lua 5.4 oficial; `LUA_BIN` si el binario está en otro sitio): 181 correctas y
+  13 marcados `skip`, que sólo ejecuta el traductor.
   `node scripts/test-js.mjs` hace lo mismo con el código **traducido a JS**
-  (139 casos idénticos a la referencia) y `node scripts/test-dom.mjs` prueba el
+  (**189/189** idénticos a la referencia, con 5 rechazos esperados) y
+  `node scripts/test-dom.mjs` prueba el
   puente de DOM contra un DOM de juguete, sin navegador, pasándole los
   `client/*.lua` de verdad.
 - `node scripts/build-client.mjs` traduce `client/*.lua` a JS y deja el paquete
@@ -165,9 +166,9 @@ Pages) o no ejecutando `node scripts/build-client.mjs`.
 
 ### Qué se traduce y qué no
 
-Se traduce el lenguaje entero **salvo** `<close>` (el traductor se niega, no
-emite nada aproximado) y salvo `coroutine`, `load`, `loadfile`, `dofile`,
-`require`, `package`, que exigen el analizador o el walk-AST. `repeat ... until`
+Se traduce el lenguaje entero, **incluidos `<close>` y `coroutine`**. Sólo se
+niegan `load`, `loadfile`, `dofile`, `require` y `package`, que exigen el
+analizador o el walk-AST. `repeat ... until`
 se traduce como `do { cuerpo; if c then break } while(true)`, que respeta que los
 locales renuevan cada vuelta. `<const>` se traduce a `const` y escribir en uno da
 el error de Lua (`H.constAssign`).
@@ -220,10 +221,47 @@ hacen nada) y `win`/`ventana`.
 ### Comprobaciones
 
 - `node scripts/test-js.mjs` — los mismos casos de `lua-cases.mjs`, traducidos y
-  ejecutados con `LuaHost`, comparados con el Lua 5.4 oficial: **145/145** con
-  salida idéntica (más 11 rechazos esperados: `coroutine`, `load`, `<close>` y el
-  `goto` que cruza un local). Al comparar se normalizan las direcciones `0x…` de
+  ejecutados con `LuaHost`, comparados con el Lua 5.4 oficial: **189/189** con
+  salida idéntica (más 5 rechazos esperados: 2× `load`, el `goto` que cruza un
+  local, y 2× `yield` que alcanza un metamétodo por función conocida o por
+  parámetro). Al comparar se normalizan las direcciones `0x…` de
   `tostring`.
+
+### `<close>` y corrutinas en el traductor
+
+- **`src/emitYield.ts`** (568 líneas) analiza la **procedencia** de
+  `coroutine.yield`, no los valores: fichas `func` / `nat` / `propaga` (`pcall`,
+  `xpcall`) / `yld` / `data` (no callable) / `incierto` (parámetros, varargs,
+  campos de tabla, receivers de método, resultados de nativa), con punto fijo. Si
+  el callo de una llamada es `yld`, `incierto` o una función ya marcada, ésa es
+  generadora y la llamada se delega. **Se apaga si el chunk no menciona
+  `coroutine`**: los `client/*.lua` salen sin un solo `function*` (los 18
+  `function*` del paquete están en `rt/*`, que es el motor; `app/*` no tiene
+  ninguno).
+- `<close>` sale como `const _$c = []; try { … } catch (_$err) { …
+  H.closeList(_$c, H.errorValue(_$err)) … } finally { … H.closeList(_$c, null) … }`,
+  en orden inverso, con el error en vuelo como segundo argumento y sustituyéndolo
+  si `__close` falla (la cadena de `luaD_closeprotected`). Sale bien por `return`
+  multi-valor, `break`, `goto` hacia atrás (la lista vive dentro del `for(;;)` de
+  la región: se cierra y renace en cada vuelta), `goto` hacia delante y excepción.
+- Funciones marcadas: `H.gfn(name, function* (_$a) …)` frente a `H.fn`; llamadas
+  `yield* H.apply(...)`, métodos `yield* H.methodG(...)`, y el iterador de
+  `for ... in` delegado igual. `pairs`/`ipairs`/`gmatch`/`coroutine.wrap` no marcan.
+- El cuerpo del chunk **no puede ser generador** (el arranque llama a `main` en
+  síncrono); no hace falta: ahí `I.current` es el hilo principal y
+  `coroutine.yield` da el error de Lua en vez de ceder. Una marcada pasada a
+  `table.sort`, `string.gsub`, `dom.on` o `timer.after` se llama en frontera C y el
+  binario también falla (`attempt to yield across a C-call boundary`), así que
+  coincide.
+- Rendimiento: bucle de 3 M sin corrutinas 152 ms traducido (no es generador); 1 M
+  de `yield`/`resume` 877 ms traducido frente a 4 300 ms interpretado.
+- **Divergencia encontrada al integrar (en los dos motores, sin arreglar):** cuando
+  un error **escapa del cuerpo de una corrutina**, el binario **no corre ningún
+  `__close`** de los marcos desmontados, y aquí sí. Comprobado contra el binario en
+  los tres casos: `pcall(g)` dentro del cuerpo (sí cierra), error que sale del
+  cuerpo (no cierra), y `coroutine.close` sobre una suspendida (sí cierra). Además
+  `cannot resume dead coroutine` lanzado desde un iterador `for` pierde la posición
+  (`stdin:5: …`). Hay que arreglarlo en `luaHost`/`luaLibs`/`interp` y casearlo.
 - `node scripts/test-dom.mjs` — DOM de juguete (elementos, burbujeo de eventos,
   reloj falso, `Audio`, `localStorage`) e instala el puente de verdad sobre un
   `LuaHost`. Corre los `client/*.lua` traducidos: el barrido de 7 cuerdas y el

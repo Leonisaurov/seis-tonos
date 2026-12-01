@@ -24,6 +24,16 @@ export class LuaError extends Error {
   level = 1;
   /** Ya lleva `chunk:línea:` delante y no hay que repetirlo. */
   atPosition = false;
+  /**
+   * Nombre del metamétodo... no: nombre *corto* de la función que falló.
+   *
+   * El binario escribe `bad argument #1 to 'coroutine.close'` cuando quien llama
+   * es otra C (`pcall(coroutine.close, ...)`), pero `bad argument #1 to 'close'`
+   * cuando llama código Lua — y en ese segundo caso es cuando el mensaje
+   * recibe además `chunk:línea:`. Así que la regla cabe toda en `atError`: el
+   * que añade la posición es el que destapa el nombre corto.
+   */
+  nombreCorto?: string;
   traceback?: string;
   constructor(message: string, line = 0, value?: unknown) {
     super(message);
@@ -34,6 +44,18 @@ export class LuaError extends Error {
 
 export function luaError(message: string, line = 0): LuaError {
   return new LuaError(message, line);
+}
+
+/**
+ * Error que lanza la propia C de Lua sin posición: `attempt to yield from
+ * outside a coroutine` y `attempt to yield across a C-call boundary` salen así,
+ * pelados, del binario. Con `atPosition` el traductor y `apply` no les añaden
+ * la línea del llamador.
+ */
+export function luaCCallError(message: string): LuaError {
+  const err = new LuaError(message);
+  err.atPosition = true;
+  return err;
 }
 
 const KEYWORDS = new Set([

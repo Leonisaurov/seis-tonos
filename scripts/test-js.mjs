@@ -31,7 +31,9 @@ function runReference(source) {
     const out = execFileSync(LUAC, ["-"], {
       input: source,
       encoding: "utf8",
-      timeout: 20000,
+      // El binario nunca debe pasar de aqui: un bucle infinito en un caso mal
+      // escrito no puede quedarse comiendose la CPU de la maquina.
+      timeout: 5000,
       env: { ...process.env, LUA_INIT: "" },
     });
     return { ok: true, out };
@@ -55,7 +57,7 @@ async function runCompiled(source) {
   const host = new LuaHost();
   host.maxSteps = 8_000_000;
   host.currentSource = "stdin";
-  host.maxMillis = 20_000;
+  host.maxMillis = 5_000;
   const mod = await import(pathToFileURL(file).href);
   try {
     mod.main(host, []);

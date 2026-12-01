@@ -2,7 +2,7 @@
  * Bibliotecas `math`, `os`, `io`, `utf8`, `coroutine` y `debug`.
  */
 
-import { LuaError, toBytes, fromBytes } from "./lexer.ts";
+import { LuaError, toBytes, fromBytes, luaCCallError } from "./lexer.ts";
 import type { LuaHost } from "./luaHost.ts";
 import type { LuaFunction, LuaTable, LuaValue } from "./luaValues.ts";
 import {
@@ -455,28 +455,31 @@ export function installCoroutine(I: LuaHost): LuaTable {
   };
 
   put("create", (args) => {
-    const fn = checkFunction(args, 1, "create", I);
+    const fn = checkFunction(args, 1, "coroutine.create", I);
     const thread = new LuaThread(++I.tableSeq, fn, I.current);
     return [thread];
   });
 
   put("resume", function* (args) {
-    const thread = args[0] ?? null;
-    if (!isThread(thread)) typeArgError(1, "resume", "thread", thread, I);
+    const thread = args[0];
+    if (!isThread(thread)) typeArgError(1, "coroutine.resume", "thread", thread, I);
     return yield* resumeThread(I, thread, args.slice(1));
   });
 
   put("yield", function* (args) {
     if (I.current === I.mainThread) {
-      throw new LuaError("attempt to yield from outside a coroutine");
+      // El binario lanza este sin posicion (lo raisea la propia C de
+      // `coroutine.yield`), asi que se marca como ya compuesto para que ni
+      // `atError` ni `guarded` le anadan la linea del llamador.
+      throw luaCCallError("attempt to yield from outside a coroutine");
     }
     const incoming = yield args;
     return incoming;
   });
 
   put("status", (args) => {
-    const thread = args[0] ?? null;
-    if (!isThread(thread)) typeArgError(1, "status", "thread", thread, I);
+    const thread = args[0];
+    if (!isThread(thread)) typeArgError(1, "coroutine.status", "thread", thread, I);
     if (thread === I.current) return ["running"];
     if (thread.status === "dead") return ["dead"];
     if (thread.status === "suspended") return ["suspended"];
@@ -485,32 +488,68 @@ export function installCoroutine(I: LuaHost): LuaTable {
 
   put("running", () => [I.current, I.current === I.mainThread]);
 
-  put("isyieldable", () => [I.current !== I.mainThread]);
+  // `coroutine.isyieldable([co])`: sin argumento, el hilo en curso; con él, si
+  // ESE hilo podría ceder. Comprobado contra el binario: un hilo muerto, uno
+  // suspendido y uno recién creado son todos cedentes; el principal no.
+  put("isyieldable", (args) => {
+    if (args.length === 0) return [I.current !== I.mainThread];
+    const thread = args[0];
+    if (!isThread(thread)) typeArgError(1, "coroutine.isyieldable", "thread", thread, I);
+    return [thread !== I.mainThread];
+  });
 
   put("wrap", (args) => {
-    const fn = checkFunction(args, 1, "wrap", I);
+    const fn = checkFunction(args, 1, "coroutine.wrap", I);
     const thread = new LuaThread(++I.tableSeq, fn, I.current);
     const wrapped: LuaValue = {
       kind: "native",
       name: "coroutine.wrap",
       native: function* (inner: LuaValue[]) {
         const res = yield* resumeThread(I, thread, inner);
-        if (res[0] === false) throw new LuaError(I.toStr(res[1] ?? null));
+        if (res[0] === false) {
+          // `luaB_auxwrap` propaga el error CON el valor original (una tabla si
+          // el cuerpo hizo `error({t=1})`) y sin tocar la posición que ya
+          // traía: la que añade es la del llamador, y eso lo hace `atError`.
+          const valor = res[1] ?? null;
+          const err = new LuaError(I.toStr(valor));
+          err.value = valor;
+          err.atPosition = true;
+          throw err;
+        }
         return res.slice(1);
       },
     };
     return [wrapped];
   });
 
+  // `coroutine.close` de 5.4: se puede cerrar un hilo muerto o suspendido; con
+  // uno en curso o normal da `cannot close a %s coroutine`. Cerrar un hilo
+  // suspendido corre sus `__close` pendientes (con nil como error en vuelo) y
+  // devuelve `false + mensaje` si alguno falla. Con un cuerpo traducido eso es
+  // `gen.return()`, que entra en los `finally` que dejó abiertos.
   put("close", (args) => {
-    const thread = args[0] ?? null;
-    if (!isThread(thread)) typeArgError(1, "close", "thread", thread, I);
-    if (thread.status === "running") {
-      throw new LuaError("cannot close a running coroutine");
-    }
-    thread.status = "dead";
+    const thread = args[0];
+    if (!isThread(thread)) typeArgError(1, "coroutine.close", "thread", thread, I);
+    if (thread === I.current) throw new LuaError("cannot close a running coroutine");
+    if (thread.status === "running") throw new LuaError("cannot close a normal coroutine");
+    const gen = thread.gen;
     thread.gen = null;
-    return [true];
+    thread.status = "dead";
+    if (gen === null) return [true];
+    const linea = I.currentLine;
+    try {
+      const r = gen.return(null);
+      if (!r.done) {
+        // Un `__close` que cede mientras se cierra: `luaD_callnoyield` lo
+        // prohíbe, y ese es el error que da el binario.
+        return [false, "attempt to yield across a C-call boundary"];
+      }
+      return [true];
+    } catch (err) {
+      return [false, I.errorValue(err)];
+    } finally {
+      I.currentLine = linea;
+    }
   });
 
   return co;
@@ -522,6 +561,10 @@ function* resumeThread(I: LuaHost, thread: LuaThread, args: LuaValue[]): Generat
     return [false, "cannot resume non-suspended coroutine"];
   }
   const previous = I.current;
+  // La línea y el presupuesto de reloj son del hilo que reanuda: el cuerpo de
+  // la corutina mueve `currentLine` a su antojo y al volver hay que
+  // recuperarla, si no los errores del llamador salen con otra línea.
+  const linea = I.currentLine;
   thread.status = "running";
   I.current = thread;
   try {
@@ -540,6 +583,7 @@ function* resumeThread(I: LuaHost, thread: LuaThread, args: LuaValue[]): Generat
     return [false, I.errorValue(err)];
   } finally {
     I.current = previous;
+    I.currentLine = linea;
   }
 }
 

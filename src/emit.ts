@@ -9,9 +9,15 @@
  *
  * Qué se traduce y qué no:
  *
- * - Se traduce el lenguaje entero, `repeat ... until` y `<const>` incluidos,
- *   salvo el atributo `<close>`. El traductor se niega con un mensaje claro
- *   cuando no hay traducción exacta: no emite nada aproximado.
+ * - Se traduce el lenguaje entero, `repeat ... until`, `<const>` y `<close>`
+ *   incluidos. El traductor se niega con un mensaje claro cuando no hay
+ *   traducción exacta: no emite nada aproximado.
+ * - `<close>` sale con `try` + `catch` + `finally` sobre el bloque que declara la
+ *   variable, en orden inverso de declaración y pasando a `__close` el error en
+ *   vuelo (`nil` si la salida fue normal), como `luaD_closeprotected`: si
+ *   `__close` falla, su error sustituye al que había. Salir por `return`,
+ *   `break`, `goto` o excepción cierra lo que corresponda, y `goto` hacia atrás
+ *   cierra la región en cada vuelta porque la lista vive dentro del bucle.
  * - `goto` y `::etiqueta::` salen en las tres formas que tienen traducción
  *   directa a JavaScript: etiqueta al final del bloque (bloque etiquetado y
  *   `break`, que es el `::continue::` de siempre), salto hacia atrás
@@ -25,19 +31,25 @@
  *   `luaHost.ts` (enteros `bigint`, flotantes `number`, cadenas de bytes,
  *   tablas con parte array y hash, metamétodos, `nil` = `null`). No hay dos
  *   implementaciones que puedan separarse.
- * - `coroutine`, `load`, `loadfile`, `dofile`, `require` y `package` no pueden
- *   existir en una página traducida: necesitan el analizador o el walk-AST.
- *   El traductor lo detecta al leer el nombre y falla antes de emitir.
+ * - `coroutine` se traduce: `emitYield.ts` analiza qué funciones pueden llegar a
+ *   `coroutine.yield`; ésas salen como `function*` de JavaScript con cada
+ *   llamada del camino delegada con `yield*`. Lo que cede por un sitio que el
+ *   análisis no puede sostener (una función que puede acabar en un metamétodo)
+ *   se rechaza con nombre y línea.
+ * - `load`, `loadfile`, `dofile`, `require` y `package` no pueden existir en una
+ *   página traducida: necesitan el analizador o el walk-AST. El traductor lo
+ *   detecta al leer el nombre y falla antes de emitir.
  *
  * El archivo generado define `export function main(H, args)`.
  */
 
 import { parse, type Expr, type Stat, type ExprFunc } from "./parser.ts";
 import { LuaError } from "./lexer.ts";
+import { analizarCesiones, CesionRechazo, type Cesiones } from "./emitYield.ts";
 
 /** Nombres que sólo funcionan en el servidor. */
 const NEEDS_SERVER = new Set([
-  "coroutine", "load", "loadfile", "dofile", "require", "package",
+  "load", "loadfile", "dofile", "require", "package",
 ]);
 
 const RESERVED = new Set([
@@ -163,6 +175,17 @@ class Translator {
   private consts = new Set<string>();
 
   private fns: FnCtx[] = [];
+
+  /** Qué funciones tienen que salir generador y qué llamadas delegan. */
+  private ces: Cesiones;
+  /** Si el cuerpo que se está emitiendo es un generador de JavaScript. */
+  private cesora = false;
+  /** Pila de listas `<close>` de los bloques JS en curso. */
+  private cierres: string[] = [];
+
+  constructor(ces: Cesiones) {
+    this.ces = ces;
+  }
 
   /** A qué envoltorio salta cada `goto` concreto. */
   private saltos = new Map<Stat, { js: string; modo: "again" | "end" }>();
@@ -386,41 +409,111 @@ class Translator {
     const plan = this.planDe(lista);
     const comida = (x: Stat) => x.k === "label" && x.name === plan?.nombre;
     if (!plan) {
-      for (const s of lista) this.stat(s);
+      this.conCierres(lista, () => {
+        for (const s of lista) this.stat(s);
+      });
       return;
     }
     if (plan.modo === "end") {
       this.emit(`${plan.js}: {`);
       this.ind++;
-      for (const s of lista) if (!comida(s)) this.stat(s);
+      this.conCierres(lista, () => {
+        for (const s of lista) if (!comida(s)) this.stat(s);
+      });
       this.ind--;
       this.emit("}");
       return;
     }
     if (plan.modo === "skip") {
       // Todo el bloque comparte ámbito; sólo la región atravesada va envuelta.
-      for (const s of lista.slice(0, plan.desde)) this.stat(s);
-      this.emit(`${plan.js}: {`);
-      this.ind++;
-      for (const s of lista.slice(plan.desde, plan.idx)) this.stat(s);
-      this.ind--;
-      this.emit("}");
-      for (const s of lista.slice(plan.idx)) if (!comida(s)) this.stat(s);
+      // El `break` de la envoltura no sale del bloque de Lua (la región no
+      // declara locales), así que el `try` va por fuera de todo.
+      this.conCierres(lista, () => {
+        for (const s of lista.slice(0, plan.desde)) this.stat(s);
+        this.emit(`${plan.js}: {`);
+        this.ind++;
+        for (const s of lista.slice(plan.desde, plan.idx)) this.stat(s);
+        this.ind--;
+        this.emit("}");
+        for (const s of lista.slice(plan.idx)) if (!comida(s)) this.stat(s);
+      });
       return;
     }
     // `again`: lo de antes de la etiqueta vive en el ámbito del bloque; la
-    // región, en uno nuevo que renace en cada vuelta.
-    for (const s of lista.slice(0, plan.idx)) this.stat(s);
-    this.emit(`${plan.js}: for (;;) {`);
+    // región, en uno nuevo que renace en cada vuelta. Cada uno con su lista de
+    // cierre: el salto hacia atrás cierra la región en cada vuelta (la lista
+    // está dentro del bucle) y el bloque cierra lo suyo al salir.
+    this.conCierres(lista.slice(0, plan.idx), () => {
+      for (const s of lista.slice(0, plan.idx)) this.stat(s);
+      this.emit(`${plan.js}: for (;;) {`);
+      this.ind++;
+      this.emit("H.tick();");
+      this.openScope();
+      this.conCierres(lista.slice(plan.idx), () => {
+        for (const s of lista.slice(plan.idx)) if (!comida(s)) this.stat(s);
+      });
+      this.closeScope();
+      // Sin salto, la región se acabó: se sale del bucle sintético.
+      this.emit("break;");
+      this.ind--;
+      this.emit("}");
+    });
+  }
+
+  /** ¿Este grupo de sentencias declara locales `<close>` directas? */
+  private cierraEn(lista: Stat[]): boolean {
+    return lista.some((x) => x.k === "local" && x.attribs.includes("close"));
+  }
+
+  /**
+   * Envoltorio de cierre de un bloque de Lua con locales `<close>`:
+   *
+   *   ```js
+   *   const _$c3 = [];
+   *   try { ...cuerpo... }
+   *   catch (_$err) { _$t[7] = H.closeList(_$c3, _$err); throw _$t[7] === null ? _$err : _$t[7]; }
+   *   finally { _$t[8] = H.closeList(_$c3, null); if (_$t[8] !== null) throw _$t[8]; }
+   *   ```
+   *
+   * El `catch` es el camino del error en vuelo (el valor llega a `__close` como
+   * segundo argumento, y si `__close` falla su error sustituye al anterior);
+   * el `finally` cubre la salida normal y los saltos (`return`, `break`,
+   * `goto`). `closeList` vacía la lista, así que el segundo camino no vuelve a
+   * cerrar nada. Dentro de un generador se llama a `closeListG`, que es la
+   * misma regla dejando subir un `__close` que ceda.
+   */
+  private conCierres(lista: Stat[], escribir: () => void): void {
+    if (!this.cierraEn(lista)) {
+      escribir();
+      return;
+    }
+    const c = this.ident("c");
+    this.emit(`const ${c} = [];`);
+    this.cierres.push(c);
+    this.emit("try {");
     this.ind++;
-    this.emit("H.tick();");
-    this.openScope();
-    for (const s of lista.slice(plan.idx)) if (!comida(s)) this.stat(s);
-    this.closeScope();
-    // Sin salto, la región se acabó: se sale del bucle sintético.
-    this.emit("break;");
+    escribir();
+    this.ind--;
+    const val = this.temp();
+    const err = this.temp();
+    const cierra = this.cesora;
+    this.emit("} catch (_$err) {");
+    this.ind++;
+    // El error se posiciona aqui, en el sitio donde se lanzo, antes de que las
+    // sentencias del propio `__close` muevan la linea en curso: en Lua
+    // `luaG_runerror` pone la posicion al lanzar, y `__close` recibe el mensaje
+    // ya compuesto.
+    this.emit("_$err = H.atError(_$err);");
+    this.emit(`${val} = ${cierra ? `yield* H.closeListG(${c}, H.errorValue(_$err))` : `H.closeList(${c}, H.errorValue(_$err))`};`);
+    this.emit(`throw ${val} === null ? _$err : ${val};`);
+    this.ind--;
+    this.emit("} finally {");
+    this.ind++;
+    this.emit(`${err} = ${cierra ? `yield* H.closeListG(${c}, null)` : `H.closeList(${c}, null)`};`);
+    this.emit(`if (${err} !== null) throw ${err};`);
     this.ind--;
     this.emit("}");
+    this.cierres.pop();
   }
 
   /**
@@ -454,11 +547,19 @@ class Translator {
     switch (s.k) {
       case "local": {
         this.guard(s);
-        if (s.attribs.includes("close")) {
-          throw new EmitError(
-            "<close> no se traduce: el cierre de ámbitos al salir de un bloque vive en el intérprete",
-            s.line,
-          );
+        const cerrables = s.attribs.filter((a) => a === "close").length;
+        if (cerrables) {
+          // La traducción exacta es el `try`/`finally` del bloque, y ése se pone
+          // sobre un grupo de sentencias: las formas raras (dos `<close>`, sin
+          // valor, mezclado con otras variables) se rechazan en vez de
+          // aproximarse. El binario tampoco las acepta como están.
+          if (cerrables !== 1 || s.names.length !== 1 || s.exprs.length !== 1) {
+            throw new EmitError(
+              "<close> se traduce sólo con una variable y un valor (dos `<close>` en la misma " +
+                "lista no los acepta ni Lua: 'multiple to-be-closed variables in local list')",
+              s.line,
+            );
+          }
         }
         if (s.names.length === 1 && s.exprs.length === 1 && s.exprs[0].k === "func") {
           // `local function f() ... end`: la función debe verse a sí misma, así
@@ -472,6 +573,20 @@ class Translator {
         this.emit(`${arr} = ${this.values(s.exprs)};`);
         for (let i = 0; i < s.names.length; i++) {
           const id = this.bindName(s.names[i]);
+          if (s.attribs[i] === "close") {
+            const lista = this.cierres[this.cierres.length - 1];
+            if (lista === undefined) {
+              throw new EmitError("<close> sin bloque de cierre (fallo del traductor)", s.line);
+            }
+            // En 5.4 una `<close>` es de sólo lectura (el compilador la trata
+            // como `<const>`) y el valor tiene que ser cerrable aquí mismo.
+            this.consts.add(id);
+            this.emit(
+              `const ${id} = H.closable(${arr}[0] ?? null, ${jsString(s.names[i])});`,
+            );
+            this.emit(`${lista}.push(${id});`);
+            continue;
+          }
           if (s.attribs[i] === "const") {
             this.consts.add(id);
             this.emit(`const ${id} = ${arr}[${i}] ?? null;`);
@@ -600,7 +715,13 @@ class Translator {
         this.emit("H.tick();");
         const rets = this.temp();
         const first = this.temp();
-        this.emit(`${rets} = H.call(${it}, [${state}, ${ctl}]);`);
+        // El iterador se llama en cada vuelta: si el análisis vio que puede
+        // ceder, la llamada va delegada (`for k, v in coroutine.wrap(f)` y
+        // `pairs` no, porque sus iteradores son nativas del host).
+        const cede = this.cesora && this.ces.ceden.has(s);
+        this.emit(
+          `${rets} = ${cede ? `yield* H.apply(${it}, [${state}, ${ctl}])` : `H.call(${it}, [${state}, ${ctl}])`};`,
+        );
         this.emit(`${first} = ${rets}[0] ?? null;`);
         this.emit(`if (${first} === null) break;`);
         this.emit(`${ctl} = ${first};`);
@@ -780,10 +901,23 @@ class Translator {
   /** Expresión Lua → JS que produce la lista de valores entera. */
   private multi(e: Expr): string {
     switch (e.k) {
-      case "call":
-        return `H.call(${this.expr(e.fn)}, ${this.values(e.args)}, ${jsString(this.hintFor(e.fn))})`;
-      case "method":
-        return `H.method(${this.expr(e.obj)}, ${jsString(e.name)}, ${this.values(e.args)})`;
+      case "call": {
+        const fn = this.expr(e.fn);
+        const args = this.values(e.args);
+        const hint = jsString(this.hintFor(e.fn));
+        if (this.cesora && this.ces.ceden.has(e)) {
+          return `(yield* H.apply(${fn}, ${args}, ${hint}))`;
+        }
+        return `H.call(${fn}, ${args}, ${hint})`;
+      }
+      case "method": {
+        const obj = this.expr(e.obj);
+        const args = this.values(e.args);
+        if (this.cesora && this.ces.ceden.has(e)) {
+          return `(yield* H.methodG(${obj}, ${jsString(e.name)}, ${args}))`;
+        }
+        return `H.method(${obj}, ${jsString(e.name)}, ${args})`;
+      }
       case "vararg":
         return `H.rest(_$a, ${this.fns[this.fns.length - 1].params})`;
       default:
@@ -808,9 +942,14 @@ class Translator {
   private func(f: ExprFunc, name: string): string {
     const savedLines = this.lines;
     const savedInd = this.ind;
+    const cesoraAntes = this.cesora;
     const body: string[] = [];
     this.lines = body;
     this.ind = 0;
+    // Cuerpo generador sólo si el análisis de cesiones lo pide: un generador de
+    // JS es ~10× más lento de arrancar, y lo que no puede llegar a
+    // `coroutine.yield` no necesita serlo.
+    this.cesora = this.ces.generadoras.has(f);
     this.analizar(f.body);
     this.openScope();
     this.fns.push({ params: f.params.length, temps: 0, ident: 0, name });
@@ -824,9 +963,14 @@ class Translator {
     this.closeScope();
     this.lines = savedLines;
     this.ind = savedInd;
+    const cesora = this.cesora;
+    this.cesora = cesoraAntes;
 
-    const text = body.map((l) => "  " + l).join("\n");
-    return `H.fn(${jsString(name)}, (_$a) => {\n${text}\n    return [];` + "})";
+    const texto = body.map((l) => "  " + l).join("\n");
+    const cabecera = cesora
+      ? `H.gfn(${jsString(name)}, function* (_$a) {`
+      : `H.fn(${jsString(name)}, (_$a) => {`;
+    return `${cabecera}\n${texto}\n    return [];` + "})";
   }
 }
 
@@ -840,7 +984,17 @@ export function transpile(source: string, options: EmitOptions = {}): string {
     if (err instanceof LuaError) throw new EmitError(`error de sintaxis: ${err.message}`, err.line);
     throw err;
   }
-  const t = new Translator();
+  // Primero el análisis de `coroutine.yield`: decide qué cuerpos salen
+  // generador. Un chunk que no puede sostener una cesión se rechaza con su
+  // línea, igual que cuando falta una traducción exacta.
+  let ces: Cesiones;
+  try {
+    ces = analizarCesiones(ast);
+  } catch (err) {
+    if (err instanceof CesionRechazo) throw new EmitError(err.message, err.linea);
+    throw err;
+  }
+  const t = new Translator(ces);
   const body = t.program(ast);
   return [
     "/* Traducido de Lua por scripts/build-client.mjs — no editar a mano. */",

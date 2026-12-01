@@ -25,6 +25,8 @@ export interface LuaFunction {
   body?: import("./parser.ts").Stat[];
   closure?: Scope;
   native?: NativeFn;
+  /** Cuerpo traducido a generador de JS: esta función puede ceder. */
+  cesora?: boolean;
   name?: string;
   source?: string;
   line?: number;
@@ -236,8 +238,12 @@ export class Scope {
    * no existe en ningún ámbito se lee y se escribe ahí.
    */
   fallback: LuaTable | null = null;
-  /** Locales `<close>` declaradas aquí, para cerrarlas al salir del bloque. */
-  toClose: { name: string; value: LuaValue }[] = [];
+  /**
+   * Locales `<close>` declaradas aquí, para cerrarlas al salir del bloque.
+   * `pc` es el índice de la sentencia que las declaró: un `goto` hacia atrás
+   * dentro del mismo bloque cierra sólo las que van después de la etiqueta.
+   */
+  toClose: { name: string; value: LuaValue; pc?: number }[] = [];
   /** Nombres `<const>` declarados aquí: asignarles es el error de Lua. */
   consts = new Set<string>();
 

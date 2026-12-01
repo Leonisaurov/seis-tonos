@@ -14,8 +14,20 @@ export function argError(n: number, fn: string, message: string): never {
   throw new LuaError(`bad argument #${n} to '${fn}' (${message})`);
 }
 
-export function typeArgError(n: number, fn: string, expected: string, got: LuaValue, I: LuaHost): never {
-  return argError(n, fn, `${expected} expected, got ${I.typeName(got)}`);
+export function typeArgError(
+  n: number,
+  fn: string,
+  expected: string,
+  got: LuaValue | undefined,
+  I: LuaHost,
+): never {
+  // Sin argumento, `luaL_typename` dice "no value" (no "nil"): es lo que imprime
+  // el binario en `bad argument #1 to 'coroutine.create'`.
+  const tipo = got === undefined ? "no value" : I.typeName(got);
+  const err = new LuaError(`bad argument #${n} to '${fn}' (${expected} expected, got ${tipo})`);
+  const punto = fn.lastIndexOf(".");
+  if (punto >= 0) err.nombreCorto = fn.slice(punto + 1);
+  throw err;
 }
 
 export function checkAny(args: LuaValue[], n: number, fn: string): LuaValue {
@@ -73,7 +85,7 @@ export function optTable(args: LuaValue[], n: number, fn: string, I: LuaHost): L
 }
 
 export function checkFunction(args: LuaValue[], n: number, fn: string, I: LuaHost): LuaValue {
-  const v = n <= args.length ? args[n - 1] : null;
+  const v = n <= args.length ? args[n - 1] : undefined;
   if (typeof v === "object" && v !== null && "kind" in (v as object)) return v;
   return typeArgError(n, fn, "function", v, I);
 }

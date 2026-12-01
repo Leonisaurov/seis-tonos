@@ -35,6 +35,7 @@ src/parser.ts      analizador sintáctico
 src/luaHost.ts     el mundo de valores: tablas, metatablas, operadores, stdlib
 src/interp.ts      intérprete de árbol sobre el host, con dofile y corrutinas
 src/emit.ts        traductor de Lua a JavaScript
+src/emitYield.ts   análisis de alcanzabilidad de `coroutine.yield` para ese traductor
 src/domLib.ts      puente de DOM, temporizadores, audio y localStorage
 src/boot.ts        arranca los programas traducidos en el navegador
 
@@ -59,7 +60,8 @@ Y hay **dos traductores**, no uno. `src/emit.ts` va de Lua a JavaScript (es el
 que produce el paquete de la página); `src/jsToLua.ts` va de JavaScript a Lua, sobre
 el prelude `lua/jsrt.lua`, para que un proyecto escrito en JavaScript pueda pasarse a
 Lua y trabajarse desde ahí. Los dos se niegan ante lo que no saben traducir exacto:
-`emit.ts` rechaza `<close>` y `coroutine`, y el inverso rechaza `async`, `function*`,
+`emit.ts` traduce el lenguaje entero —incluidos `goto`, `<close>` y `coroutine`— y
+sólo rechaza `load`/`require`; el inverso rechaza `async`, `function*`,
 `import`, regex o `this` fuera de método, siempre con la línea y una salida sugerida.
 La prueba del inverso (`npm run test:j2l`) ejecuta cada caso con Node y el Lua
 traducido con el **binario oficial** de Lua 5.4, y compara byte a byte: eso comprueba
@@ -103,8 +105,8 @@ npm run site:js    # con el Lua traducido
 ## Probar
 
 ```bash
-npm run test:lua   # 156 casos diferenciales contra el Lua 5.4 oficial
-npm run test:js    # los mismos casos, traducidos a JavaScript
+npm run test:lua   # 194 casos diferenciales contra el Lua 5.4 oficial
+npm run test:js    # los mismos casos, traducidos a JavaScript (189/189)
 npm run test:dom   # el puente de DOM contra un DOM de juguete, sin navegador
 npm run test:jsrt  # el prelude `J`: los mismos programas, en Node y en Lua
 npm run test:j2l   # 32 casos JS → Lua (rechazos comprobados + salida idéntica)

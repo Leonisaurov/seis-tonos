@@ -12,7 +12,7 @@
  * bytes (ver lexer.ts) y `nil` es `null`.
  */
 
-import { LuaError, toBytes } from "./lexer.ts";
+import { LuaError, toBytes, luaCCallError } from "./lexer.ts";
 import {
   type LuaFunction,
   type LuaTable,
@@ -362,6 +362,10 @@ export class LuaHost {
     if (!(err instanceof LuaError)) return err;
     if (err.atPosition || err.line !== 0) return err;
     const where = this.currentSource;
+    // `luaL_typeerror` saca el nombre de la función del marco de pila: con
+    // código Lua llamando sale sin el prefijo de la biblioteca (y con
+    // posición), con otra C llamando sale con él (y sin posición).
+    if (err.nombreCorto) err.message = err.message.replace(/to '[^']*'/, `to '${err.nombreCorto}'`);
     err.message = `${where}:${this.currentLine || 1}: ${err.message}`;
     err.line = this.currentLine || 1;
     err.atPosition = true;
@@ -467,7 +471,7 @@ export class LuaHost {
   callValue(fn: LuaValue, args: LuaValue[]): LuaValue[] {
     const g = this.apply(fn, args);
     const r = g.next();
-    if (!r.done) throw new LuaError("attempt to yield across a C-call boundary");
+    if (!r.done) throw luaCCallError("attempt to yield across a C-call boundary");
     return r.value;
   }
 
@@ -502,31 +506,121 @@ export class LuaHost {
   }
 
   // ----------------------------------------------------- locales <close>
+  //
+  // Lo que hace `luaF_close` de `lfunc.c` junto al bucle de
+  // `luaD_closeprotected` de `ldo.c`, comprobado contra el binario 5.4.7:
+  //
+  //   · se cierra en ORDEN INVERSO de declaración;
+  //   · `__close` recibe (valor, error-en-vuelo), y el error en vuelo es `nil`
+  //     cuando la salida del bloque fue normal;
+  //   · un `__close` que falla NO tapa nada: pasa a ser el error en vuelo, los
+  //     cierres siguientes lo reciben como segundo argumento, y al salir del
+  //     bloque se propaga el ÚLTIMO error.
+  //
+  // `closeList` (código traducido síncrono), `closeListG` (código traducido en
+  // generador, donde un `__close` puede ceder) y `closeScopeOf` (walk-AST) son
+  // tres caminos sobre la misma regla; la regla vive aquí, no tres veces.
+
+  /** El check de `checkclosemth` al declarar `local x <close> = v`. */
+  closable(v: LuaValue, name: string): LuaValue {
+    if (v === null || v === false) return v;
+    if (this.metaOf(v, "__close") === null) {
+      throw this.atError(new LuaError(`variable '${name}' got a non-closable value`));
+    }
+    return v;
+  }
+
+  /**
+   * Cierra la lista de `<close>` de un bloque traducido, en orden inverso.
+   * `err` es el valor del error en vuelo (`null` si la salida fue normal).
+   * Devuelve la excepción con la que hay que seguir propagando, o `null` para
+   * que siga la que hubiera. Vacía la lista, así que es idempotente: por eso
+   * `coroutine.close` puede llamar a los cierres pendientes de un hilo
+   * suspendido sin cerrar dos veces al terminar el `finally`.
+   */
+  closeList(list: LuaValue[], err: LuaValue | null): unknown {
+    if (!list.length) return null;
+    const cola = list.splice(0, list.length);
+    let actual = err;
+    let propagar: unknown = null;
+    for (let i = cola.length - 1; i >= 0; i--) {
+      const r = this.cierra(cola[i], actual, false);
+      if (r === null) continue;
+      propagar = r.fallo;
+      actual = r.valor;
+    }
+    return propagar;
+  }
+
+  /** La versión cedente: bloques `<close>` dentro de una corutina traducida. */
+  *closeListG(list: LuaValue[], err: LuaValue | null): Gen<unknown> {
+    if (!list.length) return null;
+    const cola = list.splice(0, list.length);
+    let actual = err;
+    let propagar: unknown = null;
+    for (let i = cola.length - 1; i >= 0; i--) {
+      const r = yield* this.cierraG(cola[i], actual);
+      if (r === null) continue;
+      propagar = r.fallo;
+      actual = r.valor;
+    }
+    return propagar;
+  }
+
+  /** Un cierre, o `null` si no hay nada que cerrar / fue bien. */
+  private cierra(v: LuaValue, err: LuaValue | null): { fallo: unknown; valor: LuaValue } | null {
+    if (v === null || v === false) return null;
+    const mm = this.metaOf(v, "__close");
+    if (mm === null) return null;
+    try {
+      this.call(mm, [v, err]);
+      return null;
+    } catch (closeErr) {
+      return { fallo: closeErr, valor: this.errorValue(closeErr) };
+    }
+  }
+
+  private *cierraG(v: LuaValue, err: LuaValue | null): Gen<{ fallo: unknown; valor: LuaValue } | null> {
+    if (v === null || v === false) return null;
+    const mm = this.metaOf(v, "__close");
+    if (mm === null) return null;
+    try {
+      yield* this.apply(mm, [v, err]);
+      return null;
+    } catch (closeErr) {
+      return { fallo: closeErr, valor: this.errorValue(closeErr) };
+    }
+  }
 
   /**
    * Llama a `__close` de las locales `<close>` del ámbito, en orden inverso.
    * `err` es el error en curso (o null si la salida es normal), como en Lua.
+   * Devuelve el error que hay que propagar en lugar del original, o `null`.
    */
-  *closeScope(sc: Scope, err: LuaValue): Gen<void> {
+  *closeScope(sc: Scope, err: LuaValue): Gen<unknown> {
     const list = sc.toClose;
-    if (!list.length) return;
+    if (!list.length) return null;
     sc.toClose = [];
-    yield* this.closeScopeOf(sc, list, err);
+    return yield* this.closeScopeOf(sc, list, err);
   }
 
   /** Cierra una lista concreta de locales `<close>`. */
-  *closeScopeOf(sc: Scope, list: { name: string; value: LuaValue }[], err: LuaValue): Gen<void> {
+  *closeScopeOf(_sc: Scope, list: { name: string; value: LuaValue }[], err: LuaValue): Gen<unknown> {
+    let actual = err;
+    let propagar: unknown = null;
     for (let i = list.length - 1; i >= 0; i--) {
       const v = list[i].value;
       if (v === null || v === false) continue;
       const mm = this.metaOf(v, "__close");
       if (mm === null) continue;
       try {
-        yield* this.apply(mm, [v, err]);
+        yield* this.apply(mm, [v, actual]);
       } catch (closeErr) {
-        if (err === null) throw closeErr;
+        propagar = closeErr;
+        actual = this.errorValue(closeErr);
       }
     }
+    return propagar;
   }
 
   setGlobal(name: string, value: LuaValue) {
@@ -665,10 +759,57 @@ export class LuaHost {
     return f;
   }
 
+  /**
+   * Como `fn`, pero el cuerpo es un generador de JS: la función puede ceder.
+   * Lo decide `emit.ts` con su análisis de alcanzabilidad de `coroutine.yield`;
+   * lo que no llega a ninguna corutina sigue saliendo con `fn`, que es más
+   * rápido (bucle de 3M de vueltas: ~240 ms sin generador).
+   *
+   * No lleva `jscall` a propósito: si algo puramente síncrono la llama y la
+   * función cede, `runSync` da el error de Lua en vez de tragar la suspensión.
+   */
+  gfn(
+    name: string,
+    body: (args: LuaValue[]) => Generator<LuaValue[], LuaValue[], LuaValue[]>,
+    source?: string,
+  ): LuaFunction {
+    const host = this;
+    const guarded = function* (args: LuaValue[]): Gen<LuaValue[]> {
+      try {
+        return yield* body(args);
+      } catch (err) {
+        // La pila de JS es el techo: el desbordamiento se traduce al error de
+        // Lua con su posición, igual que en `fn`.
+        if (err instanceof RangeError) {
+          throw new LuaError(`${host.currentSource}:${host.currentLine || 1}: stack overflow`);
+        }
+        throw host.atError(err);
+      }
+    };
+    return {
+      kind: "native",
+      native: guarded,
+      compiled: true,
+      cesora: true,
+      name,
+      id: ++this.tableSeq,
+      source,
+    } as LuaFunction;
+  }
+
   /** `obj:nombre(args)`: busca el método y pasa `obj` como primer argumento. */
   method(obj: LuaValue, name: string, args: LuaValue[]): LuaValue[] {
     const fn = this.index(obj, toBytes(name), 0, ` (method '${name}')`);
     return this.callAll(fn, [obj, ...args]);
+  }
+
+  /**
+   * La forma cedente de `method`, para cuerpos traducidos a generador: el
+   * método puede ceder y hay que dejarlo subir hasta su scheduler.
+   */
+  *methodG(obj: LuaValue, name: string, args: LuaValue[]): Gen<LuaValue[]> {
+    const fn = this.index(obj, toBytes(name), 0, ` (method '${name}')`);
+    return yield* this.apply(fn, [obj, ...args]);
   }
 
   /** Escribir en un `<const>` es el error de Lua, no un TypeError de JS. */
@@ -700,7 +841,9 @@ export class LuaHost {
   private runSync(fn: LuaValue, args: LuaValue[], hint: string): LuaValue[] {
     const g = this.apply(fn, args, hint);
     const r = g.next();
-    if (!r.done) throw new LuaError("attempt to yield across a compiled call");
+    // Sólo se llega aquí cuando algo que NO es generador controla a uno que sí
+    // cede: para Lua eso es una frontera C, y así se llama el error.
+    if (!r.done) throw luaCCallError("attempt to yield across a C-call boundary");
     return r.value;
   }
 
