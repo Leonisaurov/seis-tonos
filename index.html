@@ -3,24 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Seis tonos del cantonés — una página escrita en Lua</title>
-<meta name="description" content="Los seis tonos del cantonés: sus contornos, su audio y una práctica breve. La página entera la genera Lua, sin JavaScript.">
+<title>Seis tonos — cultura china, empezando por el cantonés y el guqin</title>
+<meta name="description" content="Dos páginas hechas: los seis tonos del cantonés, con sus contornos y su audio, y el guqin tocable con su afinación, sus dos manos y su historia. Todo escrito en Lua, sin servidor.">
 <meta property="og:type" content="website">
 <meta property="og:locale" content="es_ES">
-<meta property="og:site_name" content="Seis tonos del cantonés">
-<meta property="og:title" content="Seis tonos del cantonés — una página escrita en Lua">
-<meta property="og:description" content="Sus contornos, su audio y una práctica breve. La página entera la genera Lua.">
+<meta property="og:site_name" content="Seis tonos — cultura china, empezando por el cantonés">
+<meta property="og:title" content="Seis tonos — cultura china, empezando por el cantonés y el guqin">
+<meta property="og:description" content="Dos páginas hechas: los seis tonos del cantonés, con sus contornos y su audio, y el guqin tocable con su afinación, sus dos manos y su historia. Todo escrito en Lua, sin servidor.">
 <meta property="og:image" content="https://leonisaurov.github.io/seis-tonos/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Gráfico con los seis contornos de tono del cantonés: seis líneas que suben, bajan o se mantienen, cada una con su número y su forma.">
+<meta property="og:url" content="https://leonisaurov.github.io/seis-tonos/index.html">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#eef0ea">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..700&family=Instrument+Sans:wght@400..600&display=swap" rel="stylesheet">
-
 <script src="lua/page.js?v=b684567293" defer></script>
 <style>
 :root {
@@ -881,6 +881,152 @@ footer {
 footer p { margin: 0; }
 footer strong { color: var(--ink-2); font-weight: 500; }
 
+/* ---------- el sitio: prosa, fichas, cronología ---------- */
+
+/* Tres páginas comparten los estilos: el cantonés ya tenía los suyos; esto es lo
+   que necesitan el índice y el guqin, que son sobre todo texto largo. */
+
+.hanzi {
+  font-family: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", "Noto Serif SC",
+    "STSong", "SimSun", serif;
+  font-weight: 400;
+}
+
+.prosa { max-width: 64ch; }
+.prosa p { margin: 0 0 1.1em; }
+.prosa p:last-child { margin-bottom: 0; }
+.prosa h3 {
+  font-family: "Bricolage Grotesque", system-ui, sans-serif;
+  font-size: clamp(19px, 2.2vw, 23px);
+  font-weight: 600;
+  letter-spacing: -0.012em;
+  margin: 2.1em 0 .55em;
+}
+.prosa h3:first-child { margin-top: 0; }
+.prosa strong { font-weight: 600; color: var(--ink); }
+.prosa a { color: var(--p1); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+
+/* Ficha de término: ideograma, lectura, glosa. Una rejilla para que el chino no
+   quede como adorno dentro de un paréntesis. */
+.ficha {
+  display: grid;
+  grid-template-columns: minmax(64px, auto) minmax(0, 1fr);
+  gap: 2px 18px;
+  margin: 0;
+  padding: 4px 0 0;
+}
+.ficha > div {
+  display: contents;
+}
+.ficha dt {
+  font-family: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", "Noto Serif SC", serif;
+  font-size: 26px;
+  line-height: 1.25;
+  color: var(--ink);
+  padding-top: 14px;
+  border-top: 1px solid var(--rule);
+  white-space: nowrap;
+}
+.ficha dd {
+  margin: 0;
+  padding: 14px 0 16px;
+  border-top: 1px solid var(--rule);
+  font-size: 15.5px;
+  color: var(--ink-2);
+}
+.ficha .lec {
+  display: block;
+  font-size: 12.5px;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+/* Las cinco alturas / los tres timbres: una fila por elemento, con su audio. */
+.fila-sonido {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.fila-sonido:last-child { border-bottom: 0; }
+.fila-sonido .num {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  font-size: 13px;
+  min-width: 1.6em;
+}
+.fila-sonido .txt { flex: 1; min-width: 0; }
+
+/* Tarjetas del índice. */
+.tarjetas {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 18px;
+  margin-top: 26px;
+}
+.tarjeta {
+  display: block;
+  border: 1px solid var(--rule-strong);
+  border-radius: 14px;
+  background: var(--surface);
+  padding: 22px 22px 20px;
+  text-decoration: none;
+  color: inherit;
+  box-shadow: var(--shadow);
+  transition: transform .18s ease, border-color .18s ease;
+}
+.tarjeta:hover { transform: translateY(-2px); border-color: var(--ink-2); }
+.tarjeta:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.tarjeta .kicker {
+  font-size: 12px;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.tarjeta h3 {
+  font-family: "Bricolage Grotesque", system-ui, sans-serif;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  margin: 6px 0 8px;
+}
+.tarjeta p { margin: 0; color: var(--ink-2); font-size: 15.5px; }
+
+/* Cronología: una línea por hito, con la fecha tabular a la izquierda. */
+.crono { list-style: none; margin: 0; padding: 0; }
+.crono li {
+  display: grid;
+  grid-template-columns: minmax(96px, auto) minmax(0, 1fr);
+  gap: 20px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--rule);
+  font-size: 15.5px;
+}
+.crono li:last-child { border-bottom: 0; }
+.crono .cuando {
+  font-variant-numeric: tabular-nums;
+  color: var(--p1);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.nota {
+  border-left: 2px solid var(--p4);
+  padding: 2px 0 2px 16px;
+  color: var(--muted);
+  font-size: 15px;
+  max-width: 60ch;
+}
+
+/* El navegador de sitio: marca a la izquierda, tres enlaces a la derecha. */
+.nav-sitio a[aria-current="page"] {
+  color: var(--ink);
+  border-bottom-color: var(--ink);
+}
+
 /* ---------- pantallas pequeñas ---------- */
 
 @media (max-width: 720px) {
@@ -913,6 +1059,7 @@ footer strong { color: var(--ink-2); font-weight: 500; }
   html { scroll-behavior: auto; }
   * { transition: none !important; animation: none !important; }
 }
+
 
 /* ---------- partitura ---------- */
 
@@ -1268,1225 +1415,116 @@ body:not(:has(.sn:focus)):not(:has(.qin-hit:focus)):has(input[value='3']:checked
 </head>
 <body>
 <header class="masthead wrap">
-<a class="brand" href="#inicio" aria-label="Inicio">
+<a class="brand" href="index.html" aria-label="Inicio del sitio">
 <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true" focusable="false"><g stroke-linecap="round" stroke-width="2.4"><line x1="2" y1="22" x2="24" y2="22" stroke="var(--p1)"/><line x1="2" y1="17.5" x2="24" y2="17.5" stroke="var(--p2)"/><line x1="2" y1="13" x2="24" y2="13" stroke="var(--p3)"/><line x1="2" y1="8.5" x2="24" y2="8.5" stroke="var(--p4)"/><line x1="2" y1="4" x2="24" y2="4" stroke="var(--p5)"/></g></svg>
-<span class="name">Seis tonos<small>del cantonés</small></span>
+<span class="name">Seis tonos<small>cultura china</small></span>
 </a>
-<nav class="nav" aria-label="Secciones">
-<a href="#contornos">contornos</a>
-<a href="#escucha">escucha</a>
-<a href="#tonos">los tonos</a>
-<a href="#practica">práctica</a>
-<a href="#palabras">palabras</a>
+<nav class="nav nav-sitio" aria-label="Secciones del sitio">
+<a href="index.html" aria-current="page">Inicio</a><a href="cantones.html">Cantonés</a><a href="guqin.html">Guqin</a>
 </nav>
 </header>
 <section class="wrap hero" id="inicio">
-<p class="eyebrow">Cantonés · jyutping</p>
-<h1 class="hero-title">Seis melodías caben dentro de una sola sílaba.</h1>
-<p class="hero-lede">En cantonés la altura de la voz no es adorno: forma parte de la palabra. Con las mismas letras, <em style="font-style:normal;font-weight:500">si</em>, se dicen seis cosas distintas, y lo único que cambia es la música.</p>
+<p class="eyebrow">Cultura china · empezando por lo que se oye</p>
+<h1 class="hero-title">Una sílaba, seis palabras.<br>Un instrumento, tres mil años.</h1>
+<p class="hero-lede">Este sitio va de dos cosas que se entienden mejor con el oído que con la vista: los tonos del cantonés y el <span class="hanzi">古琴</span>, la cítara de siete cuerdas. Está escrito entero en Lua, no tiene servidor, y se puede copiar y servir en cualquier sitio.</p>
+<p class="hero-lede"><a href="cantones.html">Empezar por los seis tonos →</a></p>
 </section>
-<section class="wrap" id="contornos">
-<div class="panel">
-<div class="panel-head">
-<h2>Cómo se mueve cada voz</h2>
-<p>La línea sube y baja igual que tu voz.</p>
-</div>
-<svg class="chart chart-wide" viewBox="0 0 860 420" role="img" aria-labelledby="chart-title-wide chart-desc-wide">
-<title id="chart-title-wide">Los seis contornos del cantonés</title>
-<desc id="chart-desc-wide">Cinco alturas de la voz, de la 1 grave a la 5 aguda. Los tonos 1, 3 y 6 se mantienen; el 2 y el 5 suben; el 4 baja.</desc>
-<defs>
-<linearGradient id="wide1" gradientUnits="userSpaceOnUse" x1="83.0" y1="52.0" x2="192.0" y2="52.0">
-<stop offset="0" stop-color="var(--p5)"/>
-<stop offset="1" stop-color="var(--p5)"/>
-</linearGradient>
-<linearGradient id="wide2" gradientUnits="userSpaceOnUse" x1="210.0" y1="197.0" x2="319.0" y2="52.0">
-<stop offset="0" stop-color="var(--p3)"/>
-<stop offset="1" stop-color="var(--p5)"/>
-</linearGradient>
-<linearGradient id="wide3" gradientUnits="userSpaceOnUse" x1="337.0" y1="197.0" x2="446.0" y2="197.0">
-<stop offset="0" stop-color="var(--p3)"/>
-<stop offset="1" stop-color="var(--p3)"/>
-</linearGradient>
-<linearGradient id="wide4" gradientUnits="userSpaceOnUse" x1="464.0" y1="269.5" x2="573.0" y2="342.0">
-<stop offset="0" stop-color="var(--p2)"/>
-<stop offset="1" stop-color="var(--p1)"/>
-</linearGradient>
-<linearGradient id="wide5" gradientUnits="userSpaceOnUse" x1="591.0" y1="269.5" x2="700.0" y2="197.0">
-<stop offset="0" stop-color="var(--p2)"/>
-<stop offset="1" stop-color="var(--p3)"/>
-</linearGradient>
-<linearGradient id="wide6" gradientUnits="userSpaceOnUse" x1="718.0" y1="269.5" x2="827.0" y2="269.5">
-<stop offset="0" stop-color="var(--p2)"/>
-<stop offset="1" stop-color="var(--p2)"/>
-</linearGradient>
-</defs>
-<line class="grid" x1="74" y1="342.0" x2="836" y2="342.0"/>
-<text class="tick" x="48" y="347.9" text-anchor="middle" fill="var(--p1)" style="font-size:17px">1</text>
-<line class="grid" x1="74" y1="269.5" x2="836" y2="269.5"/>
-<text class="tick" x="48" y="275.4" text-anchor="middle" fill="var(--p2)" style="font-size:17px">2</text>
-<line class="grid grid-strong" x1="74" y1="197.0" x2="836" y2="197.0"/>
-<text class="tick" x="48" y="202.9" text-anchor="middle" fill="var(--p3)" style="font-size:17px">3</text>
-<line class="grid" x1="74" y1="124.5" x2="836" y2="124.5"/>
-<text class="tick" x="48" y="130.4" text-anchor="middle" fill="var(--p4)" style="font-size:17px">4</text>
-<line class="grid" x1="74" y1="52.0" x2="836" y2="52.0"/>
-<text class="tick" x="48" y="58.0" text-anchor="middle" fill="var(--p5)" style="font-size:17px">5</text>
-<a class="col" href="#tono-1" aria-label="Tono 1: Nivelado agudo. Ver su ficha.">
-<rect class="hit" x="77.0" y="36.0" width="121.0" height="322.0" rx="10"/>
-<line class="guide" x1="137.5" y1="52.0" x2="137.5" y2="342.0"/>
-<path class="trace" d="M 83.0 52.0 L 192.0 52.0" stroke="url(#wide1)"/>
-<circle class="end" cx="192.0" cy="52.0" r="4.5" fill="var(--p5)"/>
-<text class="tnum" x="137.5" y="374.0" text-anchor="middle" style="font-size:23px">1</text>
-<text class="tsyl" x="137.5" y="400.0" text-anchor="middle" style="font-size:15px">si1</text>
-</a>
-<a class="col" href="#tono-2" aria-label="Tono 2: Ascendente agudo. Ver su ficha.">
-<rect class="hit" x="204.0" y="36.0" width="121.0" height="322.0" rx="10"/>
-<line class="guide" x1="264.5" y1="52.0" x2="264.5" y2="342.0"/>
-<path class="trace" d="M 210.0 197.0 C 259.1 197.0 269.9 52.0 319.0 52.0" stroke="url(#wide2)"/>
-<circle class="end" cx="319.0" cy="52.0" r="4.5" fill="var(--p5)"/>
-<text class="tnum" x="264.5" y="374.0" text-anchor="middle" style="font-size:23px">2</text>
-<text class="tsyl" x="264.5" y="400.0" text-anchor="middle" style="font-size:15px">si2</text>
-</a>
-<a class="col" href="#tono-3" aria-label="Tono 3: Nivelado medio. Ver su ficha.">
-<rect class="hit" x="331.0" y="36.0" width="121.0" height="322.0" rx="10"/>
-<line class="guide" x1="391.5" y1="52.0" x2="391.5" y2="342.0"/>
-<path class="trace" d="M 337.0 197.0 L 446.0 197.0" stroke="url(#wide3)"/>
-<circle class="end" cx="446.0" cy="197.0" r="4.5" fill="var(--p3)"/>
-<text class="tnum" x="391.5" y="374.0" text-anchor="middle" style="font-size:23px">3</text>
-<text class="tsyl" x="391.5" y="400.0" text-anchor="middle" style="font-size:15px">si3</text>
-</a>
-<a class="col" href="#tono-4" aria-label="Tono 4: Descendente grave. Ver su ficha.">
-<rect class="hit" x="458.0" y="36.0" width="121.0" height="322.0" rx="10"/>
-<line class="guide" x1="518.5" y1="52.0" x2="518.5" y2="342.0"/>
-<path class="trace" d="M 464.0 269.5 C 513.0 269.5 524.0 342.0 573.0 342.0" stroke="url(#wide4)"/>
-<circle class="end" cx="573.0" cy="342.0" r="4.5" fill="var(--p1)"/>
-<text class="tnum" x="518.5" y="374.0" text-anchor="middle" style="font-size:23px">4</text>
-<text class="tsyl" x="518.5" y="400.0" text-anchor="middle" style="font-size:15px">si4</text>
-</a>
-<a class="col" href="#tono-5" aria-label="Tono 5: Ascendente grave. Ver su ficha.">
-<rect class="hit" x="585.0" y="36.0" width="121.0" height="322.0" rx="10"/>
-<line class="guide" x1="645.5" y1="52.0" x2="645.5" y2="342.0"/>
-<path class="trace" d="M 591.0 269.5 C 640.0 269.5 651.0 197.0 700.0 197.0" stroke="url(#wide5)"/>
-<circle class="end" cx="700.0" cy="197.0" r="4.5" fill="var(--p3)"/>
-<text class="tnum" x="645.5" y="374.0" text-anchor="middle" style="font-size:23px">5</text>
-<text class="tsyl" x="645.5" y="400.0" text-anchor="middle" style="font-size:15px">si5</text>
-</a>
-<a class="col" href="#tono-6" aria-label="Tono 6: Nivelado grave. Ver su ficha.">
-<rect class="hit" x="712.0" y="36.0" width="121.0" height="322.0" rx="10"/>
-<line class="guide" x1="772.5" y1="52.0" x2="772.5" y2="342.0"/>
-<path class="trace" d="M 718.0 269.5 L 827.0 269.5" stroke="url(#wide6)"/>
-<circle class="end" cx="827.0" cy="269.5" r="4.5" fill="var(--p2)"/>
-<text class="tnum" x="772.5" y="374.0" text-anchor="middle" style="font-size:23px">6</text>
-<text class="tsyl" x="772.5" y="400.0" text-anchor="middle" style="font-size:15px">si6</text>
-</a>
-</svg>
-<svg class="chart chart-narrow" viewBox="0 0 420 380" role="img" aria-labelledby="chart-title-narrow chart-desc-narrow">
-<title id="chart-title-narrow">Los seis contornos del cantonés</title>
-<desc id="chart-desc-narrow">Cinco alturas de la voz, de la 1 grave a la 5 aguda. Los tonos 1, 3 y 6 se mantienen; el 2 y el 5 suben; el 4 baja.</desc>
-<defs>
-<linearGradient id="narrow1" gradientUnits="userSpaceOnUse" x1="49.0" y1="26.0" x2="99.3" y2="26.0">
-<stop offset="0" stop-color="var(--p5)"/>
-<stop offset="1" stop-color="var(--p5)"/>
-</linearGradient>
-<linearGradient id="narrow2" gradientUnits="userSpaceOnUse" x1="109.3" y1="166.0" x2="159.7" y2="26.0">
-<stop offset="0" stop-color="var(--p3)"/>
-<stop offset="1" stop-color="var(--p5)"/>
-</linearGradient>
-<linearGradient id="narrow3" gradientUnits="userSpaceOnUse" x1="169.7" y1="166.0" x2="220.0" y2="166.0">
-<stop offset="0" stop-color="var(--p3)"/>
-<stop offset="1" stop-color="var(--p3)"/>
-</linearGradient>
-<linearGradient id="narrow4" gradientUnits="userSpaceOnUse" x1="230.0" y1="236.0" x2="280.3" y2="306.0">
-<stop offset="0" stop-color="var(--p2)"/>
-<stop offset="1" stop-color="var(--p1)"/>
-</linearGradient>
-<linearGradient id="narrow5" gradientUnits="userSpaceOnUse" x1="290.3" y1="236.0" x2="340.7" y2="166.0">
-<stop offset="0" stop-color="var(--p2)"/>
-<stop offset="1" stop-color="var(--p3)"/>
-</linearGradient>
-<linearGradient id="narrow6" gradientUnits="userSpaceOnUse" x1="350.7" y1="236.0" x2="401.0" y2="236.0">
-<stop offset="0" stop-color="var(--p2)"/>
-<stop offset="1" stop-color="var(--p2)"/>
-</linearGradient>
-</defs>
-<line class="grid" x1="44" y1="306.0" x2="406" y2="306.0"/>
-<text class="tick" x="26" y="311.2" text-anchor="middle" fill="var(--p1)" style="font-size:15px">1</text>
-<line class="grid" x1="44" y1="236.0" x2="406" y2="236.0"/>
-<text class="tick" x="26" y="241.2" text-anchor="middle" fill="var(--p2)" style="font-size:15px">2</text>
-<line class="grid grid-strong" x1="44" y1="166.0" x2="406" y2="166.0"/>
-<text class="tick" x="26" y="171.2" text-anchor="middle" fill="var(--p3)" style="font-size:15px">3</text>
-<line class="grid" x1="44" y1="96.0" x2="406" y2="96.0"/>
-<text class="tick" x="26" y="101.2" text-anchor="middle" fill="var(--p4)" style="font-size:15px">4</text>
-<line class="grid" x1="44" y1="26.0" x2="406" y2="26.0"/>
-<text class="tick" x="26" y="31.2" text-anchor="middle" fill="var(--p5)" style="font-size:15px">5</text>
-<a class="col" href="#tono-1" aria-label="Tono 1: Nivelado agudo. Ver su ficha.">
-<rect class="hit" x="47.0" y="10.0" width="54.3" height="312.0" rx="10"/>
-<line class="guide" x1="74.2" y1="26.0" x2="74.2" y2="306.0"/>
-<path class="trace" d="M 49.0 26.0 L 99.3 26.0" stroke="url(#narrow1)"/>
-<circle class="end" cx="99.3" cy="26.0" r="3.5" fill="var(--p5)"/>
-<text class="tnum" x="74.2" y="334.0" text-anchor="middle" style="font-size:19px">1</text>
-<text class="tsyl" x="74.2" y="356.0" text-anchor="middle" style="font-size:13px">si1</text>
-</a>
-<a class="col" href="#tono-2" aria-label="Tono 2: Ascendente agudo. Ver su ficha.">
-<rect class="hit" x="107.3" y="10.0" width="54.3" height="312.0" rx="10"/>
-<line class="guide" x1="134.5" y1="26.0" x2="134.5" y2="306.0"/>
-<path class="trace" d="M 109.3 166.0 C 132.0 166.0 137.0 26.0 159.7 26.0" stroke="url(#narrow2)"/>
-<circle class="end" cx="159.7" cy="26.0" r="3.5" fill="var(--p5)"/>
-<text class="tnum" x="134.5" y="334.0" text-anchor="middle" style="font-size:19px">2</text>
-<text class="tsyl" x="134.5" y="356.0" text-anchor="middle" style="font-size:13px">si2</text>
-</a>
-<a class="col" href="#tono-3" aria-label="Tono 3: Nivelado medio. Ver su ficha.">
-<rect class="hit" x="167.7" y="10.0" width="54.3" height="312.0" rx="10"/>
-<line class="guide" x1="194.8" y1="26.0" x2="194.8" y2="306.0"/>
-<path class="trace" d="M 169.7 166.0 L 220.0 166.0" stroke="url(#narrow3)"/>
-<circle class="end" cx="220.0" cy="166.0" r="3.5" fill="var(--p3)"/>
-<text class="tnum" x="194.8" y="334.0" text-anchor="middle" style="font-size:19px">3</text>
-<text class="tsyl" x="194.8" y="356.0" text-anchor="middle" style="font-size:13px">si3</text>
-</a>
-<a class="col" href="#tono-4" aria-label="Tono 4: Descendente grave. Ver su ficha.">
-<rect class="hit" x="228.0" y="10.0" width="54.3" height="312.0" rx="10"/>
-<line class="guide" x1="255.2" y1="26.0" x2="255.2" y2="306.0"/>
-<path class="trace" d="M 230.0 236.0 C 252.6 236.0 257.7 306.0 280.3 306.0" stroke="url(#narrow4)"/>
-<circle class="end" cx="280.3" cy="306.0" r="3.5" fill="var(--p1)"/>
-<text class="tnum" x="255.2" y="334.0" text-anchor="middle" style="font-size:19px">4</text>
-<text class="tsyl" x="255.2" y="356.0" text-anchor="middle" style="font-size:13px">si4</text>
-</a>
-<a class="col" href="#tono-5" aria-label="Tono 5: Ascendente grave. Ver su ficha.">
-<rect class="hit" x="288.3" y="10.0" width="54.3" height="312.0" rx="10"/>
-<line class="guide" x1="315.5" y1="26.0" x2="315.5" y2="306.0"/>
-<path class="trace" d="M 290.3 236.0 C 313.0 236.0 318.0 166.0 340.7 166.0" stroke="url(#narrow5)"/>
-<circle class="end" cx="340.7" cy="166.0" r="3.5" fill="var(--p3)"/>
-<text class="tnum" x="315.5" y="334.0" text-anchor="middle" style="font-size:19px">5</text>
-<text class="tsyl" x="315.5" y="356.0" text-anchor="middle" style="font-size:13px">si5</text>
-</a>
-<a class="col" href="#tono-6" aria-label="Tono 6: Nivelado grave. Ver su ficha.">
-<rect class="hit" x="348.7" y="10.0" width="54.3" height="312.0" rx="10"/>
-<line class="guide" x1="375.8" y1="26.0" x2="375.8" y2="306.0"/>
-<path class="trace" d="M 350.7 236.0 L 401.0 236.0" stroke="url(#narrow6)"/>
-<circle class="end" cx="401.0" cy="236.0" r="3.5" fill="var(--p2)"/>
-<text class="tnum" x="375.8" y="334.0" text-anchor="middle" style="font-size:19px">6</text>
-<text class="tsyl" x="375.8" y="356.0" text-anchor="middle" style="font-size:13px">si6</text>
-</a>
-</svg>
-<p class="legend">
-<span><i class="l1"></i>grave</span>
-<span><i class="l3"></i>medio</span>
-<span><i class="l5"></i>agudo</span>
-<span>Toca un tono para ir a su ficha.</span>
-</p>
-</div>
-</section>
-<section class="wrap listen" id="escucha">
-<div class="listen-head">
-<h2>Escuchar hasta que se pegue</h2>
-<p>El oído aprende comparando. Aquí tienes una melodía que se repite sola, las cinco alturas de la escala para cantar encima y los seis contornos tocados con un guqin.</p>
-</div>
-<div class="piece">
-<div class="piece-text">
-<h3>Una melodía con los seis, en bucle</h3>
-<p>Once segundos de guqin con los seis contornos, del 1 al 6, cada uno dejando sonar su cola sobre el siguiente y un bordón de la2 debajo. Déjala de fondo mientras lees: al repetirse, el orden se queda.</p>
-</div>
-<audio controls loop preload="none" src="audio/pieza.wav" aria-label="Los seis tonos seguidos, en bucle"></audio>
-</div>
-<div class="holds">
-<div class="hold" style="color:var(--p1)">
-  <div class="hold-top"><b>1</b><span>la2 · 110 Hz</span></div>
-  <div class="hold-rung"><i class="on"></i><i></i><i></i><i></i><i></i></div>
-  <audio controls loop preload="none" src="audio/hold-1.wav" aria-label="Altura 1, en bucle"></audio>
-</div>
-
-<div class="hold" style="color:var(--p2)">
-  <div class="hold-top"><b>2</b><span>do3 · 131 Hz</span></div>
-  <div class="hold-rung"><i></i><i class="on"></i><i></i><i></i><i></i></div>
-  <audio controls loop preload="none" src="audio/hold-2.wav" aria-label="Altura 2, en bucle"></audio>
-</div>
-
-<div class="hold" style="color:var(--p3)">
-  <div class="hold-top"><b>3</b><span>mi3 · 165 Hz</span></div>
-  <div class="hold-rung"><i></i><i></i><i class="on"></i><i></i><i></i></div>
-  <audio controls loop preload="none" src="audio/hold-3.wav" aria-label="Altura 3, en bucle"></audio>
-</div>
-
-<div class="hold" style="color:var(--p4)">
-  <div class="hold-top"><b>4</b><span>sol3 · 196 Hz</span></div>
-  <div class="hold-rung"><i></i><i></i><i></i><i class="on"></i><i></i></div>
-  <audio controls loop preload="none" src="audio/hold-4.wav" aria-label="Altura 4, en bucle"></audio>
-</div>
-
-<div class="hold" style="color:var(--p5)">
-  <div class="hold-top"><b>5</b><span>la3 · 220 Hz</span></div>
-  <div class="hold-rung"><i></i><i></i><i></i><i></i><i class="on"></i></div>
-  <audio controls loop preload="none" src="audio/hold-5.wav" aria-label="Altura 5, en bucle"></audio>
-</div>
-
-</div>
-<p class="listen-note">Las cinco alturas son la escala pentatónica de la menor (la2, do3, mi3, sol3, la3). Cada una se repite sin fin y sin costura: puedes dejarla sonando y cantar por encima. La 3 y la 5 son las que más cuesta separar de oído.</p>
-<h3 class="guqin-title">Toca el guqin</h3>
-<p class="guqin-lede">Siete cuerdas y siete puntos en cada una. Pulsa cualquier punto y la cuerda suena ahí mismo: cerca del puente sale más brillante y corta, hacia el centro más redonda y larga. Puedes dejar varias sonando; volver a pulsar la misma la reinicia.</p>
-<div class="partitura">
-<div class="ptabs" role="radiogroup" aria-label="Elegir pieza para practicar">
-<label class="ptab"><input type="radio" name="pieza" value="1" checked><span>La escalera</span></label>
-<label class="ptab"><input type="radio" name="pieza" value="2"><span>Niebla en el río</span></label>
-<label class="ptab"><input type="radio" name="pieza" value="3"><span>Ronda del grillo</span></label>
-</div>
-<div class="piece-block piece-escalera"><div class="piece-head"><h4>La escalera</h4><p>Nueve notas de ida y vuelta por la misma escalera del gráfico de arriba. Empieza por la izquierda; el centro de cada cuerda suena redondo y largo.</p> <button type="button" class="pplay" data-pieza="escalera" aria-label="Reproducir La escalera de principio a fin">Sonar</button></div><div class="score" role="group" aria-label="Partitura: La escalera"><a class="sn n2 o1" style="--c:var(--p1)" href="audio/qin-2-4.wav" target="qin-2-4" draggable="false" aria-label="Nota la2, cuerda 2, punto 4 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">la2</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i></span></a><a class="sn n3 o2" style="--c:var(--p2)" href="audio/qin-3-4.wav" target="qin-3-4" draggable="false" aria-label="Nota do3, cuerda 3, punto 4 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">do3</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i></span></a><a class="sn n5 o3" style="--c:var(--p3)" href="audio/qin-5-4.wav" target="qin-5-4" draggable="false" aria-label="Nota mi3, cuerda 5, punto 4 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">mi3</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i></span></a><a class="sn n6 o4" style="--c:var(--p4)" href="audio/qin-6-4.wav" target="qin-6-4" draggable="false" aria-label="Nota sol3, cuerda 6, punto 4 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">sol3</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i></span></a><a class="sn n7 o5" style="--c:var(--p5)" href="audio/qin-7-5.wav" target="qin-7-5" draggable="false" aria-label="Nota la3, cuerda 7, punto 5 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">la3</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i></span></a><a class="sn n6 o6" style="--c:var(--p4)" href="audio/qin-6-4.wav" target="qin-6-4" draggable="false" aria-label="Nota sol3, cuerda 6, punto 4 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">sol3</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i></span></a><a class="sn n5 o7" style="--c:var(--p3)" href="audio/qin-5-4.wav" target="qin-5-4" draggable="false" aria-label="Nota mi3, cuerda 5, punto 4 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">mi3</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i></span></a><a class="sn n3 o8" style="--c:var(--p2)" href="audio/qin-3-3.wav" target="qin-3-3" draggable="false" aria-label="Nota do3, cuerda 3, punto 3 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">do3</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i></span></a><a class="sn n2 o9" style="--c:var(--p1)" href="audio/qin-2-2.wav" target="qin-2-2" draggable="false" aria-label="Nota la2, cuerda 2, punto 2 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">la2</span><span class="sn-pts" aria-hidden="true"><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i></span></a><span class="fin" aria-hidden="true"></span></div></div>
-<div class="piece-block piece-niebla"><div class="piece-head"><h4>Niebla en el río</h4><p>Catorce notas que se mecen. Aquí entra la cuerda más grave, sol2: en el centro suena larga y honda, como el fondo del río.</p> <button type="button" class="pplay" data-pieza="niebla" aria-label="Reproducir Niebla en el río de principio a fin">Sonar</button></div><div class="score" role="group" aria-label="Partitura: Niebla en el río"><a class="sn n2 o1" style="--c:var(--p1)" href="audio/qin-2-4.wav" target="qin-2-4" draggable="false" aria-label="Nota la2, cuerda 2, punto 4 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">la2</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i></span></a><a class="sn n3 o2" style="--c:var(--p2)" href="audio/qin-3-4.wav" target="qin-3-4" draggable="false" aria-label="Nota do3, cuerda 3, punto 4 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">do3</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i></span></a><a class="sn n5 o3" style="--c:var(--p3)" href="audio/qin-5-4.wav" target="qin-5-4" draggable="false" aria-label="Nota mi3, cuerda 5, punto 4 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">mi3</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i></span></a><a class="sn n6 o4" style="--c:var(--p4)" href="audio/qin-6-4.wav" target="qin-6-4" draggable="false" aria-label="Nota sol3, cuerda 6, punto 4 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">sol3</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i></span></a><a class="sn n5 o5" style="--c:var(--p3)" href="audio/qin-5-3.wav" target="qin-5-3" draggable="false" aria-label="Nota mi3, cuerda 5, punto 3 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">mi3</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i></span></a><a class="sn n3 o6" style="--c:var(--p2)" href="audio/qin-3-3.wav" target="qin-3-3" draggable="false" aria-label="Nota do3, cuerda 3, punto 3 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">do3</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i></span></a><a class="sn n2 o7" style="--c:var(--p1)" href="audio/qin-2-3.wav" target="qin-2-3" draggable="false" aria-label="Nota la2, cuerda 2, punto 3 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">la2</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i></span></a><a class="sn n1 o8" style="--c:var(--p1)" href="audio/qin-1-3.wav" target="qin-1-3" draggable="false" aria-label="Nota sol2, cuerda 1, punto 3 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">sol2</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i></span></a><a class="sn n2 o9" style="--c:var(--p1)" href="audio/qin-2-4.wav" target="qin-2-4" draggable="false" aria-label="Nota la2, cuerda 2, punto 4 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">la2</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i></span></a><a class="sn n3 o10" style="--c:var(--p2)" href="audio/qin-3-4.wav" target="qin-3-4" draggable="false" aria-label="Nota do3, cuerda 3, punto 4 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">do3</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i></span></a><a class="sn n5 o11" style="--c:var(--p3)" href="audio/qin-5-4.wav" target="qin-5-4" draggable="false" aria-label="Nota mi3, cuerda 5, punto 4 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">mi3</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i></span></a><a class="sn n3 o12" style="--c:var(--p2)" href="audio/qin-3-3.wav" target="qin-3-3" draggable="false" aria-label="Nota do3, cuerda 3, punto 3 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">do3</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i></span></a><a class="sn n2 o13" style="--c:var(--p1)" href="audio/qin-2-2.wav" target="qin-2-2" draggable="false" aria-label="Nota la2, cuerda 2, punto 2 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">la2</span><span class="sn-pts" aria-hidden="true"><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i></span></a><a class="sn n1 o14" style="--c:var(--p1)" href="audio/qin-1-2.wav" target="qin-1-2" draggable="false" aria-label="Nota sol2, cuerda 1, punto 2 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">sol2</span><span class="sn-pts" aria-hidden="true"><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i></span></a><span class="fin" aria-hidden="true"></span></div></div>
-<div class="piece-block piece-ronda"><div class="piece-head"><h4>Ronda del grillo</h4><p>Dieciséis notas con más salto y más brillo: las notas altas van junto al puente, cortas y claras, como un grillo al anochecer.</p> <button type="button" class="pplay" data-pieza="ronda" aria-label="Reproducir Ronda del grillo de principio a fin">Sonar</button></div><div class="score" role="group" aria-label="Partitura: Ronda del grillo"><a class="sn n7 o1" style="--c:var(--p5)" href="audio/qin-7-6.wav" target="qin-7-6" draggable="false" aria-label="Nota la3, cuerda 7, punto 6 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">la3</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i></span></a><a class="sn n6 o2" style="--c:var(--p4)" href="audio/qin-6-5.wav" target="qin-6-5" draggable="false" aria-label="Nota sol3, cuerda 6, punto 5 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">sol3</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i></span></a><a class="sn n5 o3" style="--c:var(--p3)" href="audio/qin-5-5.wav" target="qin-5-5" draggable="false" aria-label="Nota mi3, cuerda 5, punto 5 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">mi3</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i></span></a><a class="sn n6 o4" style="--c:var(--p4)" href="audio/qin-6-4.wav" target="qin-6-4" draggable="false" aria-label="Nota sol3, cuerda 6, punto 4 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">sol3</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i></span></a><a class="sn n7 o5" style="--c:var(--p5)" href="audio/qin-7-5.wav" target="qin-7-5" draggable="false" aria-label="Nota la3, cuerda 7, punto 5 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">la3</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i></span></a><a class="sn n7 o6" style="--c:var(--p5)" href="audio/qin-7-6.wav" target="qin-7-6" draggable="false" aria-label="Nota la3, cuerda 7, punto 6 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">la3</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i></span></a><a class="sn n6 o7" style="--c:var(--p4)" href="audio/qin-6-4.wav" target="qin-6-4" draggable="false" aria-label="Nota sol3, cuerda 6, punto 4 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">sol3</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i></span></a><a class="sn n5 o8" style="--c:var(--p3)" href="audio/qin-5-4.wav" target="qin-5-4" draggable="false" aria-label="Nota mi3, cuerda 5, punto 4 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">mi3</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i></span></a><a class="sn n3 o9" style="--c:var(--p2)" href="audio/qin-3-3.wav" target="qin-3-3" draggable="false" aria-label="Nota do3, cuerda 3, punto 3 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">do3</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i></span></a><a class="sn n5 o10" style="--c:var(--p3)" href="audio/qin-5-4.wav" target="qin-5-4" draggable="false" aria-label="Nota mi3, cuerda 5, punto 4 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">mi3</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i></span></a><a class="sn n6 o11" style="--c:var(--p4)" href="audio/qin-6-4.wav" target="qin-6-4" draggable="false" aria-label="Nota sol3, cuerda 6, punto 4 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">sol3</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i></span></a><a class="sn n7 o12" style="--c:var(--p5)" href="audio/qin-7-5.wav" target="qin-7-5" draggable="false" aria-label="Nota la3, cuerda 7, punto 5 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">la3</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i></span></a><a class="sn n6 o13" style="--c:var(--p4)" href="audio/qin-6-4.wav" target="qin-6-4" draggable="false" aria-label="Nota sol3, cuerda 6, punto 4 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">sol3</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i></span></a><a class="sn n5 o14" style="--c:var(--p3)" href="audio/qin-5-3.wav" target="qin-5-3" draggable="false" aria-label="Nota mi3, cuerda 5, punto 3 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">mi3</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i></span></a><a class="sn n3 o15" style="--c:var(--p2)" href="audio/qin-3-3.wav" target="qin-3-3" draggable="false" aria-label="Nota do3, cuerda 3, punto 3 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">do3</span><span class="sn-pts" aria-hidden="true"><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i></span></a><a class="sn n2 o16" style="--c:var(--p1)" href="audio/qin-2-2.wav" target="qin-2-2" draggable="false" aria-label="Nota la2, cuerda 2, punto 2 de 7"><i class="sn-bar" aria-hidden="true"></i><span class="sn-name">la2</span><span class="sn-pts" aria-hidden="true"><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i></span></a><span class="fin" aria-hidden="true"></span></div></div>
-</div>
-<p class="listen-note">Elige una pieza y tócala en la partitura o en las cuerdas: la nota que suenas brilla, la siguiente late para decirte por dónde vas y en el instrumento late el punto exacto donde hay que pulsar — también parpadea la rayita dentro de la nota que sigue. Cada pieza lleva su marca de en qué punto de la cuerda suena mejor.</p>
-<div class="qin qin-wide">
-<svg class="qin-svg" viewBox="0 0 1120 280" role="img" aria-label="Guqin de siete cuerdas">
-<defs>
-<linearGradient id="qinWood-wide" x1="0" y1="0" x2="0.18" y2="0.82">
-<stop offset="0" stop-color="var(--qin-wood-1)" />
-<stop offset=".34" stop-color="var(--qin-wood-2)" />
-<stop offset=".72" stop-color="var(--qin-wood-3)" />
-<stop offset="1" stop-color="var(--qin-wood-4)" />
-</linearGradient>
-<linearGradient id="qinString-wide" x1="0" y1="0" x2="1" y2="0">
-<stop offset="0" stop-color="var(--qin-str-1)" />
-<stop offset=".4" stop-color="var(--qin-str-2)" />
-<stop offset="1" stop-color="var(--qin-str-1)" />
-</linearGradient>
-<filter id="qinBlur-wide" x="-15%" y="-15%" width="130%" height="140%">
-<feGaussianBlur stdDeviation="7" />
-</filter>
-</defs>
-<path d="M 144.0 30.9 L 160.8 30.9 L 177.6 30.9 L 194.5 22.0 L 211.3 22.0 L 228.1 22.0 L 244.9 22.0 L 261.8 17.2 L 278.6 17.2 L 295.4 17.2 L 312.2 17.2 L 329.0 16.0 L 345.9 16.0 L 362.7 16.0 L 379.5 16.0 L 396.3 16.0 L 413.1 16.2 L 430.0 16.2 L 446.8 16.2 L 463.6 16.2 L 480.4 16.2 L 497.2 16.2 L 514.1 17.5 L 530.9 17.5 L 547.7 17.5 L 564.5 17.5 L 581.4 20.0 L 598.2 20.0 L 615.0 20.0 L 631.8 20.0 L 648.6 20.0 L 665.5 22.0 L 682.3 22.0 L 699.1 22.0 L 715.9 22.7 L 732.8 22.7 L 749.6 22.7 L 766.4 22.7 L 783.2 22.7 L 800.0 23.9 L 816.9 23.9 L 833.7 23.9 L 850.5 23.9 L 867.3 23.9 L 884.1 26.2 L 901.0 26.2 L 917.8 26.2 L 934.6 26.2 L 951.4 26.2 L 968.2 26.2 L 985.1 28.6 L 1001.9 28.6 L 1018.7 28.6 L 1035.5 28.6 L 1052.4 28.6 L 1069.2 28.6 L 1086.0 28.6 Q 1098.0 140.0 1086.0 251.4 L 1069.2 251.4 L 1052.4 251.4 L 1035.5 251.4 L 1018.7 251.4 L 1001.9 251.4 L 985.1 251.4 L 968.2 253.8 L 951.4 253.8 L 934.6 253.8 L 917.8 253.8 L 901.0 253.8 L 884.1 253.8 L 867.3 256.1 L 850.5 256.1 L 833.7 256.1 L 816.9 256.1 L 800.0 256.1 L 783.2 257.3 L 766.4 257.3 L 749.6 257.3 L 732.8 257.3 L 715.9 257.3 L 699.1 258.0 L 682.3 258.0 L 665.5 258.0 L 648.6 260.0 L 631.8 260.0 L 615.0 260.0 L 598.2 260.0 L 581.4 260.0 L 564.5 262.5 L 547.7 262.5 L 530.9 262.5 L 514.1 262.5 L 497.2 263.8 L 480.4 263.8 L 463.6 263.8 L 446.8 263.8 L 430.0 263.8 L 413.1 263.8 L 396.3 264.0 L 379.5 264.0 L 362.7 264.0 L 345.9 264.0 L 329.0 264.0 L 312.2 262.8 L 295.4 262.8 L 278.6 262.8 L 261.8 262.8 L 244.9 258.0 L 228.1 258.0 L 211.3 258.0 L 194.5 258.0 L 177.6 249.1 L 160.8 249.1 L 144.0 249.1 Q 132.0 140.0 144.0 30.9 Z" fill="#000" opacity=".3" transform="translate(0,9)" filter="url(#qinBlur-wide)" />
-<path d="M 144.0 30.9 L 160.8 30.9 L 177.6 30.9 L 194.5 22.0 L 211.3 22.0 L 228.1 22.0 L 244.9 22.0 L 261.8 17.2 L 278.6 17.2 L 295.4 17.2 L 312.2 17.2 L 329.0 16.0 L 345.9 16.0 L 362.7 16.0 L 379.5 16.0 L 396.3 16.0 L 413.1 16.2 L 430.0 16.2 L 446.8 16.2 L 463.6 16.2 L 480.4 16.2 L 497.2 16.2 L 514.1 17.5 L 530.9 17.5 L 547.7 17.5 L 564.5 17.5 L 581.4 20.0 L 598.2 20.0 L 615.0 20.0 L 631.8 20.0 L 648.6 20.0 L 665.5 22.0 L 682.3 22.0 L 699.1 22.0 L 715.9 22.7 L 732.8 22.7 L 749.6 22.7 L 766.4 22.7 L 783.2 22.7 L 800.0 23.9 L 816.9 23.9 L 833.7 23.9 L 850.5 23.9 L 867.3 23.9 L 884.1 26.2 L 901.0 26.2 L 917.8 26.2 L 934.6 26.2 L 951.4 26.2 L 968.2 26.2 L 985.1 28.6 L 1001.9 28.6 L 1018.7 28.6 L 1035.5 28.6 L 1052.4 28.6 L 1069.2 28.6 L 1086.0 28.6 Q 1098.0 140.0 1086.0 251.4 L 1069.2 251.4 L 1052.4 251.4 L 1035.5 251.4 L 1018.7 251.4 L 1001.9 251.4 L 985.1 251.4 L 968.2 253.8 L 951.4 253.8 L 934.6 253.8 L 917.8 253.8 L 901.0 253.8 L 884.1 253.8 L 867.3 256.1 L 850.5 256.1 L 833.7 256.1 L 816.9 256.1 L 800.0 256.1 L 783.2 257.3 L 766.4 257.3 L 749.6 257.3 L 732.8 257.3 L 715.9 257.3 L 699.1 258.0 L 682.3 258.0 L 665.5 258.0 L 648.6 260.0 L 631.8 260.0 L 615.0 260.0 L 598.2 260.0 L 581.4 260.0 L 564.5 262.5 L 547.7 262.5 L 530.9 262.5 L 514.1 262.5 L 497.2 263.8 L 480.4 263.8 L 463.6 263.8 L 446.8 263.8 L 430.0 263.8 L 413.1 263.8 L 396.3 264.0 L 379.5 264.0 L 362.7 264.0 L 345.9 264.0 L 329.0 264.0 L 312.2 262.8 L 295.4 262.8 L 278.6 262.8 L 261.8 262.8 L 244.9 258.0 L 228.1 258.0 L 211.3 258.0 L 194.5 258.0 L 177.6 249.1 L 160.8 249.1 L 144.0 249.1 Q 132.0 140.0 144.0 30.9 Z" fill="var(--qin-side)" transform="translate(0,7)" />
-<path d="M 144.0 30.9 L 160.8 30.9 L 177.6 30.9 L 194.5 22.0 L 211.3 22.0 L 228.1 22.0 L 244.9 22.0 L 261.8 17.2 L 278.6 17.2 L 295.4 17.2 L 312.2 17.2 L 329.0 16.0 L 345.9 16.0 L 362.7 16.0 L 379.5 16.0 L 396.3 16.0 L 413.1 16.2 L 430.0 16.2 L 446.8 16.2 L 463.6 16.2 L 480.4 16.2 L 497.2 16.2 L 514.1 17.5 L 530.9 17.5 L 547.7 17.5 L 564.5 17.5 L 581.4 20.0 L 598.2 20.0 L 615.0 20.0 L 631.8 20.0 L 648.6 20.0 L 665.5 22.0 L 682.3 22.0 L 699.1 22.0 L 715.9 22.7 L 732.8 22.7 L 749.6 22.7 L 766.4 22.7 L 783.2 22.7 L 800.0 23.9 L 816.9 23.9 L 833.7 23.9 L 850.5 23.9 L 867.3 23.9 L 884.1 26.2 L 901.0 26.2 L 917.8 26.2 L 934.6 26.2 L 951.4 26.2 L 968.2 26.2 L 985.1 28.6 L 1001.9 28.6 L 1018.7 28.6 L 1035.5 28.6 L 1052.4 28.6 L 1069.2 28.6 L 1086.0 28.6 Q 1098.0 140.0 1086.0 251.4 L 1069.2 251.4 L 1052.4 251.4 L 1035.5 251.4 L 1018.7 251.4 L 1001.9 251.4 L 985.1 251.4 L 968.2 253.8 L 951.4 253.8 L 934.6 253.8 L 917.8 253.8 L 901.0 253.8 L 884.1 253.8 L 867.3 256.1 L 850.5 256.1 L 833.7 256.1 L 816.9 256.1 L 800.0 256.1 L 783.2 257.3 L 766.4 257.3 L 749.6 257.3 L 732.8 257.3 L 715.9 257.3 L 699.1 258.0 L 682.3 258.0 L 665.5 258.0 L 648.6 260.0 L 631.8 260.0 L 615.0 260.0 L 598.2 260.0 L 581.4 260.0 L 564.5 262.5 L 547.7 262.5 L 530.9 262.5 L 514.1 262.5 L 497.2 263.8 L 480.4 263.8 L 463.6 263.8 L 446.8 263.8 L 430.0 263.8 L 413.1 263.8 L 396.3 264.0 L 379.5 264.0 L 362.7 264.0 L 345.9 264.0 L 329.0 264.0 L 312.2 262.8 L 295.4 262.8 L 278.6 262.8 L 261.8 262.8 L 244.9 258.0 L 228.1 258.0 L 211.3 258.0 L 194.5 258.0 L 177.6 249.1 L 160.8 249.1 L 144.0 249.1 Q 132.0 140.0 144.0 30.9 Z" fill="url(#qinWood-wide)" stroke="var(--qin-edge)" stroke-width="1.1" />
-<path d="M 144.0 30.9 L 160.8 30.9 L 177.6 30.9 L 194.5 22.0 L 211.3 22.0 L 228.1 22.0 L 244.9 22.0 L 261.8 17.2 L 278.6 17.2 L 295.4 17.2 L 312.2 17.2 L 329.0 16.0 L 345.9 16.0 L 362.7 16.0 L 379.5 16.0 L 396.3 16.0 L 413.1 16.2 L 430.0 16.2 L 446.8 16.2 L 463.6 16.2 L 480.4 16.2 L 497.2 16.2 L 514.1 17.5 L 530.9 17.5 L 547.7 17.5 L 564.5 17.5 L 581.4 20.0 L 598.2 20.0 L 615.0 20.0 L 631.8 20.0 L 648.6 20.0 L 665.5 22.0 L 682.3 22.0 L 699.1 22.0 L 715.9 22.7 L 732.8 22.7 L 749.6 22.7 L 766.4 22.7 L 783.2 22.7 L 800.0 23.9 L 816.9 23.9 L 833.7 23.9 L 850.5 23.9 L 867.3 23.9 L 884.1 26.2 L 901.0 26.2 L 917.8 26.2 L 934.6 26.2 L 951.4 26.2 L 968.2 26.2 L 985.1 28.6 L 1001.9 28.6 L 1018.7 28.6 L 1035.5 28.6 L 1052.4 28.6 L 1069.2 28.6 L 1086.0 28.6" fill="none" stroke="var(--qin-sheen)" stroke-width="2.2" opacity=".38" transform="translate(0,2)" />
-<path d="M 182.7 188.5 q 4.4 2.5 8.8 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 1021.4 186.1 q 4.7 2.6 9.4 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 956.4 168.6 q 7.3 1.9 14.5 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 218.5 179.4 q 4.8 1.7 9.6 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 652.2 210.7 q 4.1 2.7 8.3 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 348.0 134.1 q 7.0 2.1 14.0 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 886.5 84.6 q 2.7 2.8 5.3 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 626.2 173.0 q 4.8 2.9 9.6 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 766.7 186.8 q 4.7 3.4 9.3 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 216.7 53.2 q 5.6 2.2 11.2 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 801.2 150.4 q 4.8 2.0 9.6 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 569.0 188.8 q 5.4 2.4 10.8 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 201.3 117.9 q 7.4 1.7 14.7 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 283.6 102.2 q 4.3 3.0 8.6 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 574.5 76.6 q 7.3 1.7 14.5 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 700.7 187.7 q 7.1 3.1 14.3 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 410.1 139.8 q 5.5 1.8 11.0 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 548.3 97.3 q 4.8 2.1 9.6 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 288.7 191.7 q 5.0 2.9 9.9 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 447.9 68.8 q 6.6 3.4 13.2 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 617.9 123.5 q 2.9 2.7 5.7 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 812.4 64.7 q 3.4 2.6 6.9 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 559.0 239.3 q 7.0 1.6 14.1 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 935.1 224.4 q 4.4 2.8 8.8 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 745.3 230.3 q 4.9 2.1 9.8 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 1004.5 205.1 q 4.1 2.4 8.1 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 259.1 151.6 q 6.0 2.1 12.0 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 976.3 151.1 q 6.8 1.6 13.7 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 866.8 114.3 q 4.1 1.9 8.2 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 638.5 135.8 q 3.7 2.1 7.4 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 312.5 223.8 q 7.3 2.8 14.5 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 866.5 170.2 q 6.3 3.0 12.5 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 669.4 53.9 q 4.2 2.1 8.4 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 871.7 163.5 q 5.6 3.2 11.3 0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<rect x="195.5" y="14.0" width="9" height="252.0" rx="3.5" fill="var(--qin-bridge)" />
-<rect x="196.0" y="17.0" width="2.4" height="246.0" rx="1.2" fill="var(--qin-hui)" opacity=".35" />
-<rect x="1039.5" y="29.0" width="9" height="222.0" rx="3.5" fill="var(--qin-bridge)" />
-<rect x="1040.0" y="32.0" width="2.4" height="216.0" rx="1.2" fill="var(--qin-hui)" opacity=".35" />
-<rect x="308.9" y="102.8" width="160.1" height="74.4" rx="37.2" fill="var(--qin-hole)" />
-<rect x="756.3" y="114.5" width="94.2" height="51.1" rx="25.5" fill="var(--qin-hole)" />
-<path d="M 938.5 30.0 L 941.1 32.6 L 938.5 35.2 L 935.9 32.6 Z" fill="var(--qin-hui)" opacity=".7" />
-<path d="M 903.3 29.7 L 905.9 32.3 L 903.3 34.9 L 900.7 32.3 Z" fill="var(--qin-hui)" opacity=".7" />
-<path d="M 875.2 29.5 L 877.8 32.1 L 875.2 34.7 L 872.6 32.1 Z" fill="var(--qin-hui)" opacity=".7" />
-<path d="M 833.0 28.0 L 835.6 30.6 L 833.0 33.2 L 830.4 30.6 Z" fill="var(--qin-hui)" opacity=".7" />
-<path d="M 762.7 26.7 L 765.3 29.3 L 762.7 31.9 L 760.1 29.3 Z" fill="var(--qin-hui)" opacity=".7" />
-<path d="M 706.4 25.9 L 709.0 28.5 L 706.4 31.1 L 703.8 28.5 Z" fill="var(--qin-hui)" opacity=".7" />
-<path d="M 622.0 22.3 L 626.4 26.7 L 622.0 31.1 L 617.6 26.7 Z" fill="var(--qin-hui)" opacity=".95" />
-<path d="M 537.6 22.1 L 540.2 24.7 L 537.6 27.3 L 535.0 24.7 Z" fill="var(--qin-hui)" opacity=".7" />
-<path d="M 481.3 21.0 L 483.9 23.6 L 481.3 26.2 L 478.7 23.6 Z" fill="var(--qin-hui)" opacity=".7" />
-<path d="M 411.0 20.3 L 413.6 22.9 L 411.0 25.5 L 408.4 22.9 Z" fill="var(--qin-hui)" opacity=".7" />
-<path d="M 368.8 19.9 L 371.4 22.5 L 368.8 25.1 L 366.2 22.5 Z" fill="var(--qin-hui)" opacity=".7" />
-<path d="M 340.7 20.3 L 343.3 22.9 L 340.7 25.5 L 338.1 22.9 Z" fill="var(--qin-hui)" opacity=".7" />
-<path d="M 305.5 20.0 L 308.1 22.6 L 305.5 25.2 L 302.9 22.6 Z" fill="var(--qin-hui)" opacity=".7" />
-<text x="130.0" y="31.0" class="qin-name" text-anchor="end">sol2<tspan class="qin-hz"> 98</tspan></text>
-<text x="130.0" y="69.0" class="qin-name" text-anchor="end">la2<tspan class="qin-hz"> 110</tspan></text>
-<text x="130.0" y="107.0" class="qin-name" text-anchor="end">do3<tspan class="qin-hz"> 131</tspan></text>
-<text x="130.0" y="145.0" class="qin-name" text-anchor="end">re3<tspan class="qin-hz"> 147</tspan></text>
-<text x="130.0" y="183.0" class="qin-name" text-anchor="end">mi3<tspan class="qin-hz"> 165</tspan></text>
-<text x="130.0" y="221.0" class="qin-name" text-anchor="end">sol3<tspan class="qin-hz"> 196</tspan></text>
-<text x="130.0" y="259.0" class="qin-name" text-anchor="end">la3<tspan class="qin-hz"> 220</tspan></text>
-<line x1="200.0" y1="26.0" x2="1044.0" y2="41.0" stroke="#000" stroke-width="5.2" opacity=".34" transform="translate(0,2.8)" />
-<line class="qstr qs1" x1="200.0" y1="26.0" x2="1044.0" y2="41.0" stroke="url(#qinString-wide)" stroke-width="3.2" stroke-linecap="round" />
-<line x1="200.0" y1="64.0" x2="1044.0" y2="74.0" stroke="#000" stroke-width="4.9" opacity=".34" transform="translate(0,2.8)" />
-<line class="qstr qs2" x1="200.0" y1="64.0" x2="1044.0" y2="74.0" stroke="url(#qinString-wide)" stroke-width="2.9" stroke-linecap="round" />
-<line x1="200.0" y1="102.0" x2="1044.0" y2="107.0" stroke="#000" stroke-width="4.6" opacity=".34" transform="translate(0,2.8)" />
-<line class="qstr qs3" x1="200.0" y1="102.0" x2="1044.0" y2="107.0" stroke="url(#qinString-wide)" stroke-width="2.6" stroke-linecap="round" />
-<line x1="200.0" y1="140.0" x2="1044.0" y2="140.0" stroke="#000" stroke-width="4.2" opacity=".34" transform="translate(0,2.8)" />
-<line class="qstr qs4" x1="200.0" y1="140.0" x2="1044.0" y2="140.0" stroke="url(#qinString-wide)" stroke-width="2.2" stroke-linecap="round" />
-<line x1="200.0" y1="178.0" x2="1044.0" y2="173.0" stroke="#000" stroke-width="3.9" opacity=".34" transform="translate(0,2.8)" />
-<line class="qstr qs5" x1="200.0" y1="178.0" x2="1044.0" y2="173.0" stroke="url(#qinString-wide)" stroke-width="1.9" stroke-linecap="round" />
-<line x1="200.0" y1="216.0" x2="1044.0" y2="206.0" stroke="#000" stroke-width="3.6" opacity=".34" transform="translate(0,2.8)" />
-<line class="qstr qs6" x1="200.0" y1="216.0" x2="1044.0" y2="206.0" stroke="url(#qinString-wide)" stroke-width="1.6" stroke-linecap="round" />
-<line x1="200.0" y1="254.0" x2="1044.0" y2="239.0" stroke="#000" stroke-width="3.3" opacity=".34" transform="translate(0,2.8)" />
-<line class="qstr qs7" x1="200.0" y1="254.0" x2="1044.0" y2="239.0" stroke="url(#qinString-wide)" stroke-width="1.3" stroke-linecap="round" />
-</svg>
-<div class="qin-keys">
-<a class="qin-hit qs1 qp1" href="audio/qin-1-1.wav" target="qin-1-1" draggable="false"
-   style="left:25.3929%;top:9.8214%;width:10.0476%;height:13.3929%"
-   aria-label="Cuerda 1, sol2, punto 1 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs1 qp2" href="audio/qin-1-2.wav" target="qin-1-2" draggable="false"
-   style="left:35.4405%;top:10.5357%;width:10.0476%;height:13.1548%"
-   aria-label="Cuerda 1, sol2, punto 2 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs1 qp3" href="audio/qin-1-3.wav" target="qin-1-3" draggable="false"
-   style="left:45.4881%;top:11.2500%;width:10.0476%;height:12.9167%"
-   aria-label="Cuerda 1, sol2, punto 3 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs1 qp4" href="audio/qin-1-4.wav" target="qin-1-4" draggable="false"
-   style="left:55.5357%;top:11.9643%;width:10.0476%;height:12.6786%"
-   aria-label="Cuerda 1, sol2, punto 4 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs1 qp5" href="audio/qin-1-5.wav" target="qin-1-5" draggable="false"
-   style="left:65.5833%;top:12.6786%;width:10.0476%;height:12.4405%"
-   aria-label="Cuerda 1, sol2, punto 5 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs1 qp6" href="audio/qin-1-6.wav" target="qin-1-6" draggable="false"
-   style="left:75.6310%;top:13.3929%;width:10.0476%;height:12.2024%"
-   aria-label="Cuerda 1, sol2, punto 6 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs1 qp7" href="audio/qin-1-7.wav" target="qin-1-7" draggable="false"
-   style="left:85.6786%;top:14.1071%;width:10.0476%;height:11.9643%"
-   aria-label="Cuerda 1, sol2, punto 7 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs2 qp1" href="audio/qin-2-1.wav" target="qin-2-1" draggable="false"
-   style="left:25.3929%;top:23.2143%;width:10.0476%;height:13.3929%"
-   aria-label="Cuerda 2, la2, punto 1 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs2 qp2" href="audio/qin-2-2.wav" target="qin-2-2" draggable="false"
-   style="left:35.4405%;top:23.6905%;width:10.0476%;height:13.1548%"
-   aria-label="Cuerda 2, la2, punto 2 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs2 qp3" href="audio/qin-2-3.wav" target="qin-2-3" draggable="false"
-   style="left:45.4881%;top:24.1667%;width:10.0476%;height:12.9167%"
-   aria-label="Cuerda 2, la2, punto 3 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs2 qp4" href="audio/qin-2-4.wav" target="qin-2-4" draggable="false"
-   style="left:55.5357%;top:24.6429%;width:10.0476%;height:12.6786%"
-   aria-label="Cuerda 2, la2, punto 4 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs2 qp5" href="audio/qin-2-5.wav" target="qin-2-5" draggable="false"
-   style="left:65.5833%;top:25.1190%;width:10.0476%;height:12.4405%"
-   aria-label="Cuerda 2, la2, punto 5 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs2 qp6" href="audio/qin-2-6.wav" target="qin-2-6" draggable="false"
-   style="left:75.6310%;top:25.5952%;width:10.0476%;height:12.2024%"
-   aria-label="Cuerda 2, la2, punto 6 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs2 qp7" href="audio/qin-2-7.wav" target="qin-2-7" draggable="false"
-   style="left:85.6786%;top:26.0714%;width:10.0476%;height:11.9643%"
-   aria-label="Cuerda 2, la2, punto 7 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs3 qp1" href="audio/qin-3-1.wav" target="qin-3-1" draggable="false"
-   style="left:25.3929%;top:36.6071%;width:10.0476%;height:13.3929%"
-   aria-label="Cuerda 3, do3, punto 1 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs3 qp2" href="audio/qin-3-2.wav" target="qin-3-2" draggable="false"
-   style="left:35.4405%;top:36.8452%;width:10.0476%;height:13.1548%"
-   aria-label="Cuerda 3, do3, punto 2 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs3 qp3" href="audio/qin-3-3.wav" target="qin-3-3" draggable="false"
-   style="left:45.4881%;top:37.0833%;width:10.0476%;height:12.9167%"
-   aria-label="Cuerda 3, do3, punto 3 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs3 qp4" href="audio/qin-3-4.wav" target="qin-3-4" draggable="false"
-   style="left:55.5357%;top:37.3214%;width:10.0476%;height:12.6786%"
-   aria-label="Cuerda 3, do3, punto 4 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs3 qp5" href="audio/qin-3-5.wav" target="qin-3-5" draggable="false"
-   style="left:65.5833%;top:37.5595%;width:10.0476%;height:12.4405%"
-   aria-label="Cuerda 3, do3, punto 5 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs3 qp6" href="audio/qin-3-6.wav" target="qin-3-6" draggable="false"
-   style="left:75.6310%;top:37.7976%;width:10.0476%;height:12.2024%"
-   aria-label="Cuerda 3, do3, punto 6 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs3 qp7" href="audio/qin-3-7.wav" target="qin-3-7" draggable="false"
-   style="left:85.6786%;top:38.0357%;width:10.0476%;height:11.9643%"
-   aria-label="Cuerda 3, do3, punto 7 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs4 qp1" href="audio/qin-4-1.wav" target="qin-4-1" draggable="false"
-   style="left:25.3929%;top:50.0000%;width:10.0476%;height:13.3929%"
-   aria-label="Cuerda 4, re3, punto 1 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs4 qp2" href="audio/qin-4-2.wav" target="qin-4-2" draggable="false"
-   style="left:35.4405%;top:50.0000%;width:10.0476%;height:13.1548%"
-   aria-label="Cuerda 4, re3, punto 2 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs4 qp3" href="audio/qin-4-3.wav" target="qin-4-3" draggable="false"
-   style="left:45.4881%;top:50.0000%;width:10.0476%;height:12.9167%"
-   aria-label="Cuerda 4, re3, punto 3 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs4 qp4" href="audio/qin-4-4.wav" target="qin-4-4" draggable="false"
-   style="left:55.5357%;top:50.0000%;width:10.0476%;height:12.6786%"
-   aria-label="Cuerda 4, re3, punto 4 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs4 qp5" href="audio/qin-4-5.wav" target="qin-4-5" draggable="false"
-   style="left:65.5833%;top:50.0000%;width:10.0476%;height:12.4405%"
-   aria-label="Cuerda 4, re3, punto 5 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs4 qp6" href="audio/qin-4-6.wav" target="qin-4-6" draggable="false"
-   style="left:75.6310%;top:50.0000%;width:10.0476%;height:12.2024%"
-   aria-label="Cuerda 4, re3, punto 6 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs4 qp7" href="audio/qin-4-7.wav" target="qin-4-7" draggable="false"
-   style="left:85.6786%;top:50.0000%;width:10.0476%;height:11.9643%"
-   aria-label="Cuerda 4, re3, punto 7 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs5 qp1" href="audio/qin-5-1.wav" target="qin-5-1" draggable="false"
-   style="left:25.3929%;top:63.3929%;width:10.0476%;height:13.3929%"
-   aria-label="Cuerda 5, mi3, punto 1 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs5 qp2" href="audio/qin-5-2.wav" target="qin-5-2" draggable="false"
-   style="left:35.4405%;top:63.1548%;width:10.0476%;height:13.1548%"
-   aria-label="Cuerda 5, mi3, punto 2 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs5 qp3" href="audio/qin-5-3.wav" target="qin-5-3" draggable="false"
-   style="left:45.4881%;top:62.9167%;width:10.0476%;height:12.9167%"
-   aria-label="Cuerda 5, mi3, punto 3 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs5 qp4" href="audio/qin-5-4.wav" target="qin-5-4" draggable="false"
-   style="left:55.5357%;top:62.6786%;width:10.0476%;height:12.6786%"
-   aria-label="Cuerda 5, mi3, punto 4 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs5 qp5" href="audio/qin-5-5.wav" target="qin-5-5" draggable="false"
-   style="left:65.5833%;top:62.4405%;width:10.0476%;height:12.4405%"
-   aria-label="Cuerda 5, mi3, punto 5 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs5 qp6" href="audio/qin-5-6.wav" target="qin-5-6" draggable="false"
-   style="left:75.6310%;top:62.2024%;width:10.0476%;height:12.2024%"
-   aria-label="Cuerda 5, mi3, punto 6 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs5 qp7" href="audio/qin-5-7.wav" target="qin-5-7" draggable="false"
-   style="left:85.6786%;top:61.9643%;width:10.0476%;height:11.9643%"
-   aria-label="Cuerda 5, mi3, punto 7 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs6 qp1" href="audio/qin-6-1.wav" target="qin-6-1" draggable="false"
-   style="left:25.3929%;top:76.7857%;width:10.0476%;height:13.3929%"
-   aria-label="Cuerda 6, sol3, punto 1 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs6 qp2" href="audio/qin-6-2.wav" target="qin-6-2" draggable="false"
-   style="left:35.4405%;top:76.3095%;width:10.0476%;height:13.1548%"
-   aria-label="Cuerda 6, sol3, punto 2 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs6 qp3" href="audio/qin-6-3.wav" target="qin-6-3" draggable="false"
-   style="left:45.4881%;top:75.8333%;width:10.0476%;height:12.9167%"
-   aria-label="Cuerda 6, sol3, punto 3 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs6 qp4" href="audio/qin-6-4.wav" target="qin-6-4" draggable="false"
-   style="left:55.5357%;top:75.3571%;width:10.0476%;height:12.6786%"
-   aria-label="Cuerda 6, sol3, punto 4 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs6 qp5" href="audio/qin-6-5.wav" target="qin-6-5" draggable="false"
-   style="left:65.5833%;top:74.8810%;width:10.0476%;height:12.4405%"
-   aria-label="Cuerda 6, sol3, punto 5 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs6 qp6" href="audio/qin-6-6.wav" target="qin-6-6" draggable="false"
-   style="left:75.6310%;top:74.4048%;width:10.0476%;height:12.2024%"
-   aria-label="Cuerda 6, sol3, punto 6 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs6 qp7" href="audio/qin-6-7.wav" target="qin-6-7" draggable="false"
-   style="left:85.6786%;top:73.9286%;width:10.0476%;height:11.9643%"
-   aria-label="Cuerda 6, sol3, punto 7 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs7 qp1" href="audio/qin-7-1.wav" target="qin-7-1" draggable="false"
-   style="left:25.3929%;top:90.1786%;width:10.0476%;height:13.3929%"
-   aria-label="Cuerda 7, la3, punto 1 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs7 qp2" href="audio/qin-7-2.wav" target="qin-7-2" draggable="false"
-   style="left:35.4405%;top:89.4643%;width:10.0476%;height:13.1548%"
-   aria-label="Cuerda 7, la3, punto 2 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs7 qp3" href="audio/qin-7-3.wav" target="qin-7-3" draggable="false"
-   style="left:45.4881%;top:88.7500%;width:10.0476%;height:12.9167%"
-   aria-label="Cuerda 7, la3, punto 3 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs7 qp4" href="audio/qin-7-4.wav" target="qin-7-4" draggable="false"
-   style="left:55.5357%;top:88.0357%;width:10.0476%;height:12.6786%"
-   aria-label="Cuerda 7, la3, punto 4 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs7 qp5" href="audio/qin-7-5.wav" target="qin-7-5" draggable="false"
-   style="left:65.5833%;top:87.3214%;width:10.0476%;height:12.4405%"
-   aria-label="Cuerda 7, la3, punto 5 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs7 qp6" href="audio/qin-7-6.wav" target="qin-7-6" draggable="false"
-   style="left:75.6310%;top:86.6071%;width:10.0476%;height:12.2024%"
-   aria-label="Cuerda 7, la3, punto 6 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs7 qp7" href="audio/qin-7-7.wav" target="qin-7-7" draggable="false"
-   style="left:85.6786%;top:85.8929%;width:10.0476%;height:11.9643%"
-   aria-label="Cuerda 7, la3, punto 7 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-</div>
-<p class="qin-tip">Teclas 1-7: las siete cuerdas al aire. q y w: bajan y suben el punto. <b class="qin-estado" aria-live="polite"></b></p>
-</div>
-<div class="qin qin-narrow">
-<svg class="qin-svg" viewBox="0 0 268 620" role="img" aria-label="Guqin de siete cuerdas">
-<defs>
-<linearGradient id="qinWood-narrow" x1="0" y1="0" x2="0.72" y2="0.28">
-<stop offset="0" stop-color="var(--qin-wood-1)" />
-<stop offset=".34" stop-color="var(--qin-wood-2)" />
-<stop offset=".72" stop-color="var(--qin-wood-3)" />
-<stop offset="1" stop-color="var(--qin-wood-4)" />
-</linearGradient>
-<linearGradient id="qinString-narrow" x1="0" y1="0" x2="0" y2="1">
-<stop offset="0" stop-color="var(--qin-str-1)" />
-<stop offset=".4" stop-color="var(--qin-str-2)" />
-<stop offset="1" stop-color="var(--qin-str-1)" />
-</linearGradient>
-<filter id="qinBlur-narrow" x="-15%" y="-15%" width="130%" height="140%">
-<feGaussianBlur stdDeviation="7" />
-</filter>
-</defs>
-<path d="M 46.0 64.0 L 46.0 73.2 L 46.0 82.5 L 38.8 91.8 L 38.8 101.0 L 38.8 110.2 L 38.8 119.5 L 35.0 128.8 L 35.0 138.0 L 35.0 147.2 L 35.0 156.5 L 34.0 165.8 L 34.0 175.0 L 34.0 184.2 L 34.0 193.5 L 34.0 202.8 L 34.2 212.0 L 34.2 221.2 L 34.2 230.5 L 34.2 239.8 L 34.2 249.0 L 34.2 258.2 L 35.2 267.5 L 35.2 276.8 L 35.2 286.0 L 35.2 295.2 L 37.2 304.5 L 37.2 313.8 L 37.2 323.0 L 37.2 332.2 L 37.2 341.5 L 38.8 350.8 L 38.8 360.0 L 38.8 369.2 L 39.4 378.5 L 39.4 387.8 L 39.4 397.0 L 39.4 406.2 L 39.4 415.5 L 40.4 424.8 L 40.4 434.0 L 40.4 443.2 L 40.4 452.5 L 40.4 461.8 L 42.2 471.0 L 42.2 480.2 L 42.2 489.5 L 42.2 498.8 L 42.2 508.0 L 42.2 517.2 L 44.2 526.5 L 44.2 535.8 L 44.2 545.0 L 44.2 554.2 L 44.2 563.5 L 44.2 572.8 L 44.2 582.0 Q 134.0 592.0 223.8 582.0 L 223.8 572.8 L 223.8 563.5 L 223.8 554.2 L 223.8 545.0 L 223.8 535.8 L 223.8 526.5 L 225.8 517.2 L 225.8 508.0 L 225.8 498.8 L 225.8 489.5 L 225.8 480.2 L 225.8 471.0 L 227.6 461.8 L 227.6 452.5 L 227.6 443.2 L 227.6 434.0 L 227.6 424.8 L 228.6 415.5 L 228.6 406.2 L 228.6 397.0 L 228.6 387.8 L 228.6 378.5 L 229.2 369.2 L 229.2 360.0 L 229.2 350.8 L 230.8 341.5 L 230.8 332.2 L 230.8 323.0 L 230.8 313.8 L 230.8 304.5 L 232.8 295.2 L 232.8 286.0 L 232.8 276.8 L 232.8 267.5 L 233.8 258.2 L 233.8 249.0 L 233.8 239.8 L 233.8 230.5 L 233.8 221.2 L 233.8 212.0 L 234.0 202.8 L 234.0 193.5 L 234.0 184.2 L 234.0 175.0 L 234.0 165.8 L 233.0 156.5 L 233.0 147.2 L 233.0 138.0 L 233.0 128.8 L 229.2 119.5 L 229.2 110.2 L 229.2 101.0 L 229.2 91.8 L 222.0 82.5 L 222.0 73.2 L 222.0 64.0 Q 134.0 54.0 46.0 64.0 Z" fill="#000" opacity=".3" transform="translate(9,0)" filter="url(#qinBlur-narrow)" />
-<path d="M 46.0 64.0 L 46.0 73.2 L 46.0 82.5 L 38.8 91.8 L 38.8 101.0 L 38.8 110.2 L 38.8 119.5 L 35.0 128.8 L 35.0 138.0 L 35.0 147.2 L 35.0 156.5 L 34.0 165.8 L 34.0 175.0 L 34.0 184.2 L 34.0 193.5 L 34.0 202.8 L 34.2 212.0 L 34.2 221.2 L 34.2 230.5 L 34.2 239.8 L 34.2 249.0 L 34.2 258.2 L 35.2 267.5 L 35.2 276.8 L 35.2 286.0 L 35.2 295.2 L 37.2 304.5 L 37.2 313.8 L 37.2 323.0 L 37.2 332.2 L 37.2 341.5 L 38.8 350.8 L 38.8 360.0 L 38.8 369.2 L 39.4 378.5 L 39.4 387.8 L 39.4 397.0 L 39.4 406.2 L 39.4 415.5 L 40.4 424.8 L 40.4 434.0 L 40.4 443.2 L 40.4 452.5 L 40.4 461.8 L 42.2 471.0 L 42.2 480.2 L 42.2 489.5 L 42.2 498.8 L 42.2 508.0 L 42.2 517.2 L 44.2 526.5 L 44.2 535.8 L 44.2 545.0 L 44.2 554.2 L 44.2 563.5 L 44.2 572.8 L 44.2 582.0 Q 134.0 592.0 223.8 582.0 L 223.8 572.8 L 223.8 563.5 L 223.8 554.2 L 223.8 545.0 L 223.8 535.8 L 223.8 526.5 L 225.8 517.2 L 225.8 508.0 L 225.8 498.8 L 225.8 489.5 L 225.8 480.2 L 225.8 471.0 L 227.6 461.8 L 227.6 452.5 L 227.6 443.2 L 227.6 434.0 L 227.6 424.8 L 228.6 415.5 L 228.6 406.2 L 228.6 397.0 L 228.6 387.8 L 228.6 378.5 L 229.2 369.2 L 229.2 360.0 L 229.2 350.8 L 230.8 341.5 L 230.8 332.2 L 230.8 323.0 L 230.8 313.8 L 230.8 304.5 L 232.8 295.2 L 232.8 286.0 L 232.8 276.8 L 232.8 267.5 L 233.8 258.2 L 233.8 249.0 L 233.8 239.8 L 233.8 230.5 L 233.8 221.2 L 233.8 212.0 L 234.0 202.8 L 234.0 193.5 L 234.0 184.2 L 234.0 175.0 L 234.0 165.8 L 233.0 156.5 L 233.0 147.2 L 233.0 138.0 L 233.0 128.8 L 229.2 119.5 L 229.2 110.2 L 229.2 101.0 L 229.2 91.8 L 222.0 82.5 L 222.0 73.2 L 222.0 64.0 Q 134.0 54.0 46.0 64.0 Z" fill="var(--qin-side)" transform="translate(7,0)" />
-<path d="M 46.0 64.0 L 46.0 73.2 L 46.0 82.5 L 38.8 91.8 L 38.8 101.0 L 38.8 110.2 L 38.8 119.5 L 35.0 128.8 L 35.0 138.0 L 35.0 147.2 L 35.0 156.5 L 34.0 165.8 L 34.0 175.0 L 34.0 184.2 L 34.0 193.5 L 34.0 202.8 L 34.2 212.0 L 34.2 221.2 L 34.2 230.5 L 34.2 239.8 L 34.2 249.0 L 34.2 258.2 L 35.2 267.5 L 35.2 276.8 L 35.2 286.0 L 35.2 295.2 L 37.2 304.5 L 37.2 313.8 L 37.2 323.0 L 37.2 332.2 L 37.2 341.5 L 38.8 350.8 L 38.8 360.0 L 38.8 369.2 L 39.4 378.5 L 39.4 387.8 L 39.4 397.0 L 39.4 406.2 L 39.4 415.5 L 40.4 424.8 L 40.4 434.0 L 40.4 443.2 L 40.4 452.5 L 40.4 461.8 L 42.2 471.0 L 42.2 480.2 L 42.2 489.5 L 42.2 498.8 L 42.2 508.0 L 42.2 517.2 L 44.2 526.5 L 44.2 535.8 L 44.2 545.0 L 44.2 554.2 L 44.2 563.5 L 44.2 572.8 L 44.2 582.0 Q 134.0 592.0 223.8 582.0 L 223.8 572.8 L 223.8 563.5 L 223.8 554.2 L 223.8 545.0 L 223.8 535.8 L 223.8 526.5 L 225.8 517.2 L 225.8 508.0 L 225.8 498.8 L 225.8 489.5 L 225.8 480.2 L 225.8 471.0 L 227.6 461.8 L 227.6 452.5 L 227.6 443.2 L 227.6 434.0 L 227.6 424.8 L 228.6 415.5 L 228.6 406.2 L 228.6 397.0 L 228.6 387.8 L 228.6 378.5 L 229.2 369.2 L 229.2 360.0 L 229.2 350.8 L 230.8 341.5 L 230.8 332.2 L 230.8 323.0 L 230.8 313.8 L 230.8 304.5 L 232.8 295.2 L 232.8 286.0 L 232.8 276.8 L 232.8 267.5 L 233.8 258.2 L 233.8 249.0 L 233.8 239.8 L 233.8 230.5 L 233.8 221.2 L 233.8 212.0 L 234.0 202.8 L 234.0 193.5 L 234.0 184.2 L 234.0 175.0 L 234.0 165.8 L 233.0 156.5 L 233.0 147.2 L 233.0 138.0 L 233.0 128.8 L 229.2 119.5 L 229.2 110.2 L 229.2 101.0 L 229.2 91.8 L 222.0 82.5 L 222.0 73.2 L 222.0 64.0 Q 134.0 54.0 46.0 64.0 Z" fill="url(#qinWood-narrow)" stroke="var(--qin-edge)" stroke-width="1.1" />
-<path d="M 46.0 64.0 L 46.0 73.2 L 46.0 82.5 L 38.8 91.8 L 38.8 101.0 L 38.8 110.2 L 38.8 119.5 L 35.0 128.8 L 35.0 138.0 L 35.0 147.2 L 35.0 156.5 L 34.0 165.8 L 34.0 175.0 L 34.0 184.2 L 34.0 193.5 L 34.0 202.8 L 34.2 212.0 L 34.2 221.2 L 34.2 230.5 L 34.2 239.8 L 34.2 249.0 L 34.2 258.2 L 35.2 267.5 L 35.2 276.8 L 35.2 286.0 L 35.2 295.2 L 37.2 304.5 L 37.2 313.8 L 37.2 323.0 L 37.2 332.2 L 37.2 341.5 L 38.8 350.8 L 38.8 360.0 L 38.8 369.2 L 39.4 378.5 L 39.4 387.8 L 39.4 397.0 L 39.4 406.2 L 39.4 415.5 L 40.4 424.8 L 40.4 434.0 L 40.4 443.2 L 40.4 452.5 L 40.4 461.8 L 42.2 471.0 L 42.2 480.2 L 42.2 489.5 L 42.2 498.8 L 42.2 508.0 L 42.2 517.2 L 44.2 526.5 L 44.2 535.8 L 44.2 545.0 L 44.2 554.2 L 44.2 563.5 L 44.2 572.8 L 44.2 582.0" fill="none" stroke="var(--qin-sheen)" stroke-width="2.2" opacity=".38" transform="translate(2,0)" />
-<path d="M 173.1 85.3 q 2.5 4.4 0 8.8" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 171.2 546.5 q 2.6 4.7 0 9.4" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 157.1 510.7 q 1.9 7.3 0 14.5" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 165.8 105.0 q 1.7 4.8 0 9.6" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 191.0 343.4 q 2.7 4.1 0 8.3" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 129.3 176.2 q 2.1 7.0 0 14.0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 89.3 472.3 q 2.8 2.7 0 5.3" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 160.6 329.2 q 2.9 4.8 0 9.6" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 171.7 406.4 q 3.4 4.7 0 9.3" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 64.0 104.0 q 2.2 5.6 0 11.2" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 142.4 425.4 q 2.0 4.8 0 9.6" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 173.3 297.7 q 2.4 5.4 0 10.8" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 116.2 95.5 q 1.7 7.4 0 14.7" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 103.5 140.8 q 3.0 4.3 0 8.6" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 82.9 300.7 q 1.7 7.3 0 14.5" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 172.4 370.1 q 3.1 7.1 0 14.3" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 133.8 210.3 q 1.8 5.5 0 11.0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 99.6 286.3 q 2.1 4.8 0 9.6" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 175.7 143.6 q 2.9 5.0 0 9.9" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 76.6 231.1 q 3.4 6.6 0 13.2" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 120.7 324.6 q 2.7 2.9 0 5.7" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 73.3 431.5 q 2.6 3.4 0 6.9" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 214.1 292.2 q 1.6 7.0 0 14.1" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 202.1 499.0 q 2.8 4.4 0 8.8" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 206.9 394.7 q 2.1 4.9 0 9.8" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 186.5 537.2 q 2.4 4.1 0 8.1" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 143.4 127.3 q 2.1 6.0 0 12.0" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 142.9 521.7 q 1.6 6.8 0 13.7" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 113.3 461.5 q 1.9 4.1 0 8.2" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 130.6 335.9 q 2.1 3.7 0 7.4" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 201.5 156.6 q 2.8 7.3 0 14.5" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 158.4 461.3 q 3.0 6.3 0 12.5" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 64.6 352.9 q 2.1 4.2 0 8.4" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<path d="M 152.9 464.2 q 3.2 5.6 0 11.3" fill="none" stroke="var(--qin-crack)" stroke-width=".9" opacity=".22" />
-<rect x="36.0" y="99.5" width="196.0" height="9" rx="3.5" fill="var(--qin-bridge)" />
-<rect x="39.0" y="100.0" width="190.0" height="2.4" rx="1.2" fill="var(--qin-hui)" opacity=".35" />
-<rect x="47.0" y="543.5" width="174.0" height="9" rx="3.5" fill="var(--qin-bridge)" />
-<rect x="50.0" y="544.0" width="168.0" height="2.4" rx="1.2" fill="var(--qin-hui)" opacity=".35" />
-<rect x="104.0" y="154.7" width="60.0" height="88.1" rx="30.0" fill="var(--qin-hole)" />
-<rect x="113.4" y="400.7" width="41.2" height="51.8" rx="20.6" fill="var(--qin-hole)" />
-<path d="M 49.9 489.9 L 52.5 492.5 L 49.9 495.1 L 47.3 492.5 Z" fill="var(--qin-hui)" opacity=".7" />
-<path d="M 49.7 471.4 L 52.3 474.0 L 49.7 476.6 L 47.1 474.0 Z" fill="var(--qin-hui)" opacity=".7" />
-<path d="M 49.5 456.6 L 52.1 459.2 L 49.5 461.8 L 46.9 459.2 Z" fill="var(--qin-hui)" opacity=".7" />
-<path d="M 48.3 434.4 L 50.9 437.0 L 48.3 439.6 L 45.7 437.0 Z" fill="var(--qin-hui)" opacity=".7" />
-<path d="M 47.4 397.4 L 50.0 400.0 L 47.4 402.6 L 44.8 400.0 Z" fill="var(--qin-hui)" opacity=".7" />
-<path d="M 46.7 367.8 L 49.3 370.4 L 46.7 373.0 L 44.1 370.4 Z" fill="var(--qin-hui)" opacity=".7" />
-<path d="M 45.3 321.6 L 49.7 326.0 L 45.3 330.4 L 40.9 326.0 Z" fill="var(--qin-hui)" opacity=".95" />
-<path d="M 43.8 279.0 L 46.4 281.6 L 43.8 284.2 L 41.2 281.6 Z" fill="var(--qin-hui)" opacity=".7" />
-<path d="M 42.9 249.4 L 45.5 252.0 L 42.9 254.6 L 40.3 252.0 Z" fill="var(--qin-hui)" opacity=".7" />
-<path d="M 42.4 212.4 L 45.0 215.0 L 42.4 217.6 L 39.8 215.0 Z" fill="var(--qin-hui)" opacity=".7" />
-<path d="M 42.1 190.2 L 44.7 192.8 L 42.1 195.4 L 39.5 192.8 Z" fill="var(--qin-hui)" opacity=".7" />
-<path d="M 42.4 175.4 L 45.0 178.0 L 42.4 180.6 L 39.8 178.0 Z" fill="var(--qin-hui)" opacity=".7" />
-<path d="M 42.2 156.9 L 44.8 159.5 L 42.2 162.1 L 39.6 159.5 Z" fill="var(--qin-hui)" opacity=".7" />
-
-<line x1="48.0" y1="104.0" x2="59.0" y2="548.0" stroke="#000" stroke-width="5.2" opacity=".34" transform="translate(2.2,0)" />
-<line class="qstr qs1" x1="48.0" y1="104.0" x2="59.0" y2="548.0" stroke="url(#qinString-narrow)" stroke-width="3.2" stroke-linecap="round" />
-<line x1="76.7" y1="104.0" x2="84.0" y2="548.0" stroke="#000" stroke-width="4.9" opacity=".34" transform="translate(2.2,0)" />
-<line class="qstr qs2" x1="76.7" y1="104.0" x2="84.0" y2="548.0" stroke="url(#qinString-narrow)" stroke-width="2.9" stroke-linecap="round" />
-<line x1="105.3" y1="104.0" x2="109.0" y2="548.0" stroke="#000" stroke-width="4.6" opacity=".34" transform="translate(2.2,0)" />
-<line class="qstr qs3" x1="105.3" y1="104.0" x2="109.0" y2="548.0" stroke="url(#qinString-narrow)" stroke-width="2.6" stroke-linecap="round" />
-<line x1="134.0" y1="104.0" x2="134.0" y2="548.0" stroke="#000" stroke-width="4.2" opacity=".34" transform="translate(2.2,0)" />
-<line class="qstr qs4" x1="134.0" y1="104.0" x2="134.0" y2="548.0" stroke="url(#qinString-narrow)" stroke-width="2.2" stroke-linecap="round" />
-<line x1="162.7" y1="104.0" x2="159.0" y2="548.0" stroke="#000" stroke-width="3.9" opacity=".34" transform="translate(2.2,0)" />
-<line class="qstr qs5" x1="162.7" y1="104.0" x2="159.0" y2="548.0" stroke="url(#qinString-narrow)" stroke-width="1.9" stroke-linecap="round" />
-<line x1="191.3" y1="104.0" x2="184.0" y2="548.0" stroke="#000" stroke-width="3.6" opacity=".34" transform="translate(2.2,0)" />
-<line class="qstr qs6" x1="191.3" y1="104.0" x2="184.0" y2="548.0" stroke="url(#qinString-narrow)" stroke-width="1.6" stroke-linecap="round" />
-<line x1="220.0" y1="104.0" x2="209.0" y2="548.0" stroke="#000" stroke-width="3.3" opacity=".34" transform="translate(2.2,0)" />
-<line class="qstr qs7" x1="220.0" y1="104.0" x2="209.0" y2="548.0" stroke="url(#qinString-narrow)" stroke-width="1.3" stroke-linecap="round" />
-</svg>
-<div class="qin-keys">
-<a class="qin-hit qs1 qp1" href="audio/qin-1-1.wav" target="qin-1-1" draggable="false"
-   style="left:18.3209%;top:23.9355%;width:10.5597%;height:9.5484%"
-   aria-label="Cuerda 1, sol2, punto 1 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs1 qp2" href="audio/qin-1-2.wav" target="qin-1-2" draggable="false"
-   style="left:18.8682%;top:33.4839%;width:10.3773%;height:9.5484%"
-   aria-label="Cuerda 1, sol2, punto 2 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs1 qp3" href="audio/qin-1-3.wav" target="qin-1-3" draggable="false"
-   style="left:19.4154%;top:43.0323%;width:10.1949%;height:9.5484%"
-   aria-label="Cuerda 1, sol2, punto 3 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs1 qp4" href="audio/qin-1-4.wav" target="qin-1-4" draggable="false"
-   style="left:19.9627%;top:52.5806%;width:10.0124%;height:9.5484%"
-   aria-label="Cuerda 1, sol2, punto 4 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs1 qp5" href="audio/qin-1-5.wav" target="qin-1-5" draggable="false"
-   style="left:20.5100%;top:62.1290%;width:9.8300%;height:9.5484%"
-   aria-label="Cuerda 1, sol2, punto 5 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs1 qp6" href="audio/qin-1-6.wav" target="qin-1-6" draggable="false"
-   style="left:21.0572%;top:71.6774%;width:9.6476%;height:9.5484%"
-   aria-label="Cuerda 1, sol2, punto 6 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs1 qp7" href="audio/qin-1-7.wav" target="qin-1-7" draggable="false"
-   style="left:21.6045%;top:81.2258%;width:9.4652%;height:9.5484%"
-   aria-label="Cuerda 1, sol2, punto 7 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs2 qp1" href="audio/qin-2-1.wav" target="qin-2-1" draggable="false"
-   style="left:28.8806%;top:23.9355%;width:10.5597%;height:9.5484%"
-   aria-label="Cuerda 2, la2, punto 1 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs2 qp2" href="audio/qin-2-2.wav" target="qin-2-2" draggable="false"
-   style="left:29.2454%;top:33.4839%;width:10.3773%;height:9.5484%"
-   aria-label="Cuerda 2, la2, punto 2 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs2 qp3" href="audio/qin-2-3.wav" target="qin-2-3" draggable="false"
-   style="left:29.6103%;top:43.0323%;width:10.1949%;height:9.5484%"
-   aria-label="Cuerda 2, la2, punto 3 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs2 qp4" href="audio/qin-2-4.wav" target="qin-2-4" draggable="false"
-   style="left:29.9751%;top:52.5806%;width:10.0124%;height:9.5484%"
-   aria-label="Cuerda 2, la2, punto 4 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs2 qp5" href="audio/qin-2-5.wav" target="qin-2-5" draggable="false"
-   style="left:30.3400%;top:62.1290%;width:9.8300%;height:9.5484%"
-   aria-label="Cuerda 2, la2, punto 5 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs2 qp6" href="audio/qin-2-6.wav" target="qin-2-6" draggable="false"
-   style="left:30.7048%;top:71.6774%;width:9.6476%;height:9.5484%"
-   aria-label="Cuerda 2, la2, punto 6 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs2 qp7" href="audio/qin-2-7.wav" target="qin-2-7" draggable="false"
-   style="left:31.0697%;top:81.2258%;width:9.4652%;height:9.5484%"
-   aria-label="Cuerda 2, la2, punto 7 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs3 qp1" href="audio/qin-3-1.wav" target="qin-3-1" draggable="false"
-   style="left:39.4403%;top:23.9355%;width:10.5597%;height:9.5484%"
-   aria-label="Cuerda 3, do3, punto 1 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs3 qp2" href="audio/qin-3-2.wav" target="qin-3-2" draggable="false"
-   style="left:39.6227%;top:33.4839%;width:10.3773%;height:9.5484%"
-   aria-label="Cuerda 3, do3, punto 2 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs3 qp3" href="audio/qin-3-3.wav" target="qin-3-3" draggable="false"
-   style="left:39.8051%;top:43.0323%;width:10.1949%;height:9.5484%"
-   aria-label="Cuerda 3, do3, punto 3 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs3 qp4" href="audio/qin-3-4.wav" target="qin-3-4" draggable="false"
-   style="left:39.9876%;top:52.5806%;width:10.0124%;height:9.5484%"
-   aria-label="Cuerda 3, do3, punto 4 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs3 qp5" href="audio/qin-3-5.wav" target="qin-3-5" draggable="false"
-   style="left:40.1700%;top:62.1290%;width:9.8300%;height:9.5484%"
-   aria-label="Cuerda 3, do3, punto 5 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs3 qp6" href="audio/qin-3-6.wav" target="qin-3-6" draggable="false"
-   style="left:40.3524%;top:71.6774%;width:9.6476%;height:9.5484%"
-   aria-label="Cuerda 3, do3, punto 6 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs3 qp7" href="audio/qin-3-7.wav" target="qin-3-7" draggable="false"
-   style="left:40.5348%;top:81.2258%;width:9.4652%;height:9.5484%"
-   aria-label="Cuerda 3, do3, punto 7 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs4 qp1" href="audio/qin-4-1.wav" target="qin-4-1" draggable="false"
-   style="left:50.0000%;top:23.9355%;width:10.5597%;height:9.5484%"
-   aria-label="Cuerda 4, re3, punto 1 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs4 qp2" href="audio/qin-4-2.wav" target="qin-4-2" draggable="false"
-   style="left:50.0000%;top:33.4839%;width:10.3773%;height:9.5484%"
-   aria-label="Cuerda 4, re3, punto 2 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs4 qp3" href="audio/qin-4-3.wav" target="qin-4-3" draggable="false"
-   style="left:50.0000%;top:43.0323%;width:10.1949%;height:9.5484%"
-   aria-label="Cuerda 4, re3, punto 3 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs4 qp4" href="audio/qin-4-4.wav" target="qin-4-4" draggable="false"
-   style="left:50.0000%;top:52.5806%;width:10.0124%;height:9.5484%"
-   aria-label="Cuerda 4, re3, punto 4 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs4 qp5" href="audio/qin-4-5.wav" target="qin-4-5" draggable="false"
-   style="left:50.0000%;top:62.1290%;width:9.8300%;height:9.5484%"
-   aria-label="Cuerda 4, re3, punto 5 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs4 qp6" href="audio/qin-4-6.wav" target="qin-4-6" draggable="false"
-   style="left:50.0000%;top:71.6774%;width:9.6476%;height:9.5484%"
-   aria-label="Cuerda 4, re3, punto 6 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs4 qp7" href="audio/qin-4-7.wav" target="qin-4-7" draggable="false"
-   style="left:50.0000%;top:81.2258%;width:9.4652%;height:9.5484%"
-   aria-label="Cuerda 4, re3, punto 7 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs5 qp1" href="audio/qin-5-1.wav" target="qin-5-1" draggable="false"
-   style="left:60.5597%;top:23.9355%;width:10.5597%;height:9.5484%"
-   aria-label="Cuerda 5, mi3, punto 1 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs5 qp2" href="audio/qin-5-2.wav" target="qin-5-2" draggable="false"
-   style="left:60.3773%;top:33.4839%;width:10.3773%;height:9.5484%"
-   aria-label="Cuerda 5, mi3, punto 2 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs5 qp3" href="audio/qin-5-3.wav" target="qin-5-3" draggable="false"
-   style="left:60.1949%;top:43.0323%;width:10.1949%;height:9.5484%"
-   aria-label="Cuerda 5, mi3, punto 3 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs5 qp4" href="audio/qin-5-4.wav" target="qin-5-4" draggable="false"
-   style="left:60.0124%;top:52.5806%;width:10.0124%;height:9.5484%"
-   aria-label="Cuerda 5, mi3, punto 4 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs5 qp5" href="audio/qin-5-5.wav" target="qin-5-5" draggable="false"
-   style="left:59.8300%;top:62.1290%;width:9.8300%;height:9.5484%"
-   aria-label="Cuerda 5, mi3, punto 5 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs5 qp6" href="audio/qin-5-6.wav" target="qin-5-6" draggable="false"
-   style="left:59.6476%;top:71.6774%;width:9.6476%;height:9.5484%"
-   aria-label="Cuerda 5, mi3, punto 6 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs5 qp7" href="audio/qin-5-7.wav" target="qin-5-7" draggable="false"
-   style="left:59.4652%;top:81.2258%;width:9.4652%;height:9.5484%"
-   aria-label="Cuerda 5, mi3, punto 7 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs6 qp1" href="audio/qin-6-1.wav" target="qin-6-1" draggable="false"
-   style="left:71.1194%;top:23.9355%;width:10.5597%;height:9.5484%"
-   aria-label="Cuerda 6, sol3, punto 1 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs6 qp2" href="audio/qin-6-2.wav" target="qin-6-2" draggable="false"
-   style="left:70.7546%;top:33.4839%;width:10.3773%;height:9.5484%"
-   aria-label="Cuerda 6, sol3, punto 2 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs6 qp3" href="audio/qin-6-3.wav" target="qin-6-3" draggable="false"
-   style="left:70.3897%;top:43.0323%;width:10.1949%;height:9.5484%"
-   aria-label="Cuerda 6, sol3, punto 3 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs6 qp4" href="audio/qin-6-4.wav" target="qin-6-4" draggable="false"
-   style="left:70.0249%;top:52.5806%;width:10.0124%;height:9.5484%"
-   aria-label="Cuerda 6, sol3, punto 4 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs6 qp5" href="audio/qin-6-5.wav" target="qin-6-5" draggable="false"
-   style="left:69.6600%;top:62.1290%;width:9.8300%;height:9.5484%"
-   aria-label="Cuerda 6, sol3, punto 5 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs6 qp6" href="audio/qin-6-6.wav" target="qin-6-6" draggable="false"
-   style="left:69.2952%;top:71.6774%;width:9.6476%;height:9.5484%"
-   aria-label="Cuerda 6, sol3, punto 6 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs6 qp7" href="audio/qin-6-7.wav" target="qin-6-7" draggable="false"
-   style="left:68.9303%;top:81.2258%;width:9.4652%;height:9.5484%"
-   aria-label="Cuerda 6, sol3, punto 7 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs7 qp1" href="audio/qin-7-1.wav" target="qin-7-1" draggable="false"
-   style="left:81.6791%;top:23.9355%;width:10.5597%;height:9.5484%"
-   aria-label="Cuerda 7, la3, punto 1 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs7 qp2" href="audio/qin-7-2.wav" target="qin-7-2" draggable="false"
-   style="left:81.1318%;top:33.4839%;width:10.3773%;height:9.5484%"
-   aria-label="Cuerda 7, la3, punto 2 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs7 qp3" href="audio/qin-7-3.wav" target="qin-7-3" draggable="false"
-   style="left:80.5846%;top:43.0323%;width:10.1949%;height:9.5484%"
-   aria-label="Cuerda 7, la3, punto 3 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs7 qp4" href="audio/qin-7-4.wav" target="qin-7-4" draggable="false"
-   style="left:80.0373%;top:52.5806%;width:10.0124%;height:9.5484%"
-   aria-label="Cuerda 7, la3, punto 4 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs7 qp5" href="audio/qin-7-5.wav" target="qin-7-5" draggable="false"
-   style="left:79.4900%;top:62.1290%;width:9.8300%;height:9.5484%"
-   aria-label="Cuerda 7, la3, punto 5 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs7 qp6" href="audio/qin-7-6.wav" target="qin-7-6" draggable="false"
-   style="left:78.9428%;top:71.6774%;width:9.6476%;height:9.5484%"
-   aria-label="Cuerda 7, la3, punto 6 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-<a class="qin-hit qs7 qp7" href="audio/qin-7-7.wav" target="qin-7-7" draggable="false"
-   style="left:78.3955%;top:81.2258%;width:9.4652%;height:9.5484%"
-   aria-label="Cuerda 7, la3, punto 7 de 7">
-  <span class="qin-dot" aria-hidden="true"></span>
-</a>
-</div>
-<p class="qin-tip">Teclas 1-7: las siete cuerdas al aire. q y w: bajan y suben el punto. <b class="qin-estado" aria-live="polite"></b></p>
-<div class="qin-legend"><span class="qin-chip"><b>sol2</b> 98</span><span class="qin-chip"><b>la2</b> 110</span><span class="qin-chip"><b>do3</b> 131</span><span class="qin-chip"><b>re3</b> 147</span><span class="qin-chip"><b>mi3</b> 165</span><span class="qin-chip"><b>sol3</b> 196</span><span class="qin-chip"><b>la3</b> 220</span></div>
-</div>
-<div class="qin-frames" aria-hidden="true">
-<iframe name="qin-1-1" title="Sonido de la cuerda 1, punto 1" tabindex="-1"></iframe>
-<iframe name="qin-1-2" title="Sonido de la cuerda 1, punto 2" tabindex="-1"></iframe>
-<iframe name="qin-1-3" title="Sonido de la cuerda 1, punto 3" tabindex="-1"></iframe>
-<iframe name="qin-1-4" title="Sonido de la cuerda 1, punto 4" tabindex="-1"></iframe>
-<iframe name="qin-1-5" title="Sonido de la cuerda 1, punto 5" tabindex="-1"></iframe>
-<iframe name="qin-1-6" title="Sonido de la cuerda 1, punto 6" tabindex="-1"></iframe>
-<iframe name="qin-1-7" title="Sonido de la cuerda 1, punto 7" tabindex="-1"></iframe>
-<iframe name="qin-2-1" title="Sonido de la cuerda 2, punto 1" tabindex="-1"></iframe>
-<iframe name="qin-2-2" title="Sonido de la cuerda 2, punto 2" tabindex="-1"></iframe>
-<iframe name="qin-2-3" title="Sonido de la cuerda 2, punto 3" tabindex="-1"></iframe>
-<iframe name="qin-2-4" title="Sonido de la cuerda 2, punto 4" tabindex="-1"></iframe>
-<iframe name="qin-2-5" title="Sonido de la cuerda 2, punto 5" tabindex="-1"></iframe>
-<iframe name="qin-2-6" title="Sonido de la cuerda 2, punto 6" tabindex="-1"></iframe>
-<iframe name="qin-2-7" title="Sonido de la cuerda 2, punto 7" tabindex="-1"></iframe>
-<iframe name="qin-3-1" title="Sonido de la cuerda 3, punto 1" tabindex="-1"></iframe>
-<iframe name="qin-3-2" title="Sonido de la cuerda 3, punto 2" tabindex="-1"></iframe>
-<iframe name="qin-3-3" title="Sonido de la cuerda 3, punto 3" tabindex="-1"></iframe>
-<iframe name="qin-3-4" title="Sonido de la cuerda 3, punto 4" tabindex="-1"></iframe>
-<iframe name="qin-3-5" title="Sonido de la cuerda 3, punto 5" tabindex="-1"></iframe>
-<iframe name="qin-3-6" title="Sonido de la cuerda 3, punto 6" tabindex="-1"></iframe>
-<iframe name="qin-3-7" title="Sonido de la cuerda 3, punto 7" tabindex="-1"></iframe>
-<iframe name="qin-4-1" title="Sonido de la cuerda 4, punto 1" tabindex="-1"></iframe>
-<iframe name="qin-4-2" title="Sonido de la cuerda 4, punto 2" tabindex="-1"></iframe>
-<iframe name="qin-4-3" title="Sonido de la cuerda 4, punto 3" tabindex="-1"></iframe>
-<iframe name="qin-4-4" title="Sonido de la cuerda 4, punto 4" tabindex="-1"></iframe>
-<iframe name="qin-4-5" title="Sonido de la cuerda 4, punto 5" tabindex="-1"></iframe>
-<iframe name="qin-4-6" title="Sonido de la cuerda 4, punto 6" tabindex="-1"></iframe>
-<iframe name="qin-4-7" title="Sonido de la cuerda 4, punto 7" tabindex="-1"></iframe>
-<iframe name="qin-5-1" title="Sonido de la cuerda 5, punto 1" tabindex="-1"></iframe>
-<iframe name="qin-5-2" title="Sonido de la cuerda 5, punto 2" tabindex="-1"></iframe>
-<iframe name="qin-5-3" title="Sonido de la cuerda 5, punto 3" tabindex="-1"></iframe>
-<iframe name="qin-5-4" title="Sonido de la cuerda 5, punto 4" tabindex="-1"></iframe>
-<iframe name="qin-5-5" title="Sonido de la cuerda 5, punto 5" tabindex="-1"></iframe>
-<iframe name="qin-5-6" title="Sonido de la cuerda 5, punto 6" tabindex="-1"></iframe>
-<iframe name="qin-5-7" title="Sonido de la cuerda 5, punto 7" tabindex="-1"></iframe>
-<iframe name="qin-6-1" title="Sonido de la cuerda 6, punto 1" tabindex="-1"></iframe>
-<iframe name="qin-6-2" title="Sonido de la cuerda 6, punto 2" tabindex="-1"></iframe>
-<iframe name="qin-6-3" title="Sonido de la cuerda 6, punto 3" tabindex="-1"></iframe>
-<iframe name="qin-6-4" title="Sonido de la cuerda 6, punto 4" tabindex="-1"></iframe>
-<iframe name="qin-6-5" title="Sonido de la cuerda 6, punto 5" tabindex="-1"></iframe>
-<iframe name="qin-6-6" title="Sonido de la cuerda 6, punto 6" tabindex="-1"></iframe>
-<iframe name="qin-6-7" title="Sonido de la cuerda 6, punto 7" tabindex="-1"></iframe>
-<iframe name="qin-7-1" title="Sonido de la cuerda 7, punto 1" tabindex="-1"></iframe>
-<iframe name="qin-7-2" title="Sonido de la cuerda 7, punto 2" tabindex="-1"></iframe>
-<iframe name="qin-7-3" title="Sonido de la cuerda 7, punto 3" tabindex="-1"></iframe>
-<iframe name="qin-7-4" title="Sonido de la cuerda 7, punto 4" tabindex="-1"></iframe>
-<iframe name="qin-7-5" title="Sonido de la cuerda 7, punto 5" tabindex="-1"></iframe>
-<iframe name="qin-7-6" title="Sonido de la cuerda 7, punto 6" tabindex="-1"></iframe>
-<iframe name="qin-7-7" title="Sonido de la cuerda 7, punto 7" tabindex="-1"></iframe>
-</div>
-<p class="listen-note">El guqin es la cítara clásica de siete cuerdas. Aquí no hace falta JavaScript: cada punto es un enlace que carga su nota en un reproductor oculto, y el navegador la toca solo; la partitura funciona igual. La afinación es la de siempre, sol2 la2 do3 re3 mi3 sol3 la3, y la página entera la genera Lua.</p>
-</section>
-<section class="wrap section" id="tonos">
+<section class="wrap section">
 <div class="section-head">
-<h2>Los seis tonos</h2>
-<p>Todos con la misma sílaba. El número que llevan al lado es el que verás escrito en los diccionarios: si1, si2…</p>
+<h2>Qué hay aquí</h2>
+<p>De momento, dos páginas. Cada una se basta sola: se puede leer sin haber visto la otra.</p>
 </div>
-<div class="tones">
-<article class="tone" id="tono-1">
-  <div class="tone-num" style="color:var(--p5)">1</div>
-  <div class="tone-spark"><svg class="spark" viewBox="0 0 104 52" aria-hidden="true" focusable="false"><defs><linearGradient id="spark1" gradientUnits="userSpaceOnUse" x1="14.0" y1="10.0" x2="90.0" y2="10.0"><stop offset="0" stop-color="var(--p5)"/><stop offset="1" stop-color="var(--p5)"/></linearGradient></defs><line class="spark-base" x1="10" y1="42.0" x2="94" y2="42.0"/><line class="spark-base" x1="10" y1="26.0" x2="94" y2="26.0"/><line class="spark-base" x1="10" y1="10.0" x2="94" y2="10.0"/><path d="M 14.0 10.0 L 90.0 10.0" stroke="url(#spark1)"/></svg></div>
-  <div class="tone-main">
-    <h3 class="tone-name">Nivelado agudo</h3>
-    <p class="tone-meta">si1 &nbsp; /˥/ &nbsp; <b>poema</b></p>
-    <p class="tone-note">Se queda en el peldaño más alto, sin moverse.</p>
-  </div>
-  <div class="tone-audio">
-    <audio controls preload="none" src="audio/tone-1.wav" aria-label="Escuchar el tono 1, Nivelado agudo"></audio>
-    <span class="audio-note">2,2 s</span>
-  </div>
-</article>
-
-<article class="tone" id="tono-2">
-  <div class="tone-num" style="color:var(--p3)">2</div>
-  <div class="tone-spark"><svg class="spark" viewBox="0 0 104 52" aria-hidden="true" focusable="false"><defs><linearGradient id="spark2" gradientUnits="userSpaceOnUse" x1="14.0" y1="26.0" x2="90.0" y2="10.0"><stop offset="0" stop-color="var(--p3)"/><stop offset="1" stop-color="var(--p5)"/></linearGradient></defs><line class="spark-base" x1="10" y1="42.0" x2="94" y2="42.0"/><line class="spark-base" x1="10" y1="26.0" x2="94" y2="26.0"/><line class="spark-base" x1="10" y1="10.0" x2="94" y2="10.0"/><path d="M 14.0 26.0 C 48.2 26.0 55.8 10.0 90.0 10.0" stroke="url(#spark2)"/></svg></div>
-  <div class="tone-main">
-    <h3 class="tone-name">Ascendente agudo</h3>
-    <p class="tone-meta">si2 &nbsp; /˧˥/ &nbsp; <b>historia</b></p>
-    <p class="tone-note">Sale del centro y sube dos peldaños.</p>
-  </div>
-  <div class="tone-audio">
-    <audio controls preload="none" src="audio/tone-2.wav" aria-label="Escuchar el tono 2, Ascendente agudo"></audio>
-    <span class="audio-note">2,2 s</span>
-  </div>
-</article>
-
-<article class="tone" id="tono-3">
-  <div class="tone-num" style="color:var(--p3)">3</div>
-  <div class="tone-spark"><svg class="spark" viewBox="0 0 104 52" aria-hidden="true" focusable="false"><defs><linearGradient id="spark3" gradientUnits="userSpaceOnUse" x1="14.0" y1="26.0" x2="90.0" y2="26.0"><stop offset="0" stop-color="var(--p3)"/><stop offset="1" stop-color="var(--p3)"/></linearGradient></defs><line class="spark-base" x1="10" y1="42.0" x2="94" y2="42.0"/><line class="spark-base" x1="10" y1="26.0" x2="94" y2="26.0"/><line class="spark-base" x1="10" y1="10.0" x2="94" y2="10.0"/><path d="M 14.0 26.0 L 90.0 26.0" stroke="url(#spark3)"/></svg></div>
-  <div class="tone-main">
-    <h3 class="tone-name">Nivelado medio</h3>
-    <p class="tone-meta">si3 &nbsp; /˧/ &nbsp; <b>probar</b></p>
-    <p class="tone-note">Una línea recta en mitad de tu registro.</p>
-  </div>
-  <div class="tone-audio">
-    <audio controls preload="none" src="audio/tone-3.wav" aria-label="Escuchar el tono 3, Nivelado medio"></audio>
-    <span class="audio-note">2,2 s</span>
-  </div>
-</article>
-
-<article class="tone" id="tono-4">
-  <div class="tone-num" style="color:var(--p2)">4</div>
-  <div class="tone-spark"><svg class="spark" viewBox="0 0 104 52" aria-hidden="true" focusable="false"><defs><linearGradient id="spark4" gradientUnits="userSpaceOnUse" x1="14.0" y1="34.0" x2="90.0" y2="42.0"><stop offset="0" stop-color="var(--p2)"/><stop offset="1" stop-color="var(--p1)"/></linearGradient></defs><line class="spark-base" x1="10" y1="42.0" x2="94" y2="42.0"/><line class="spark-base" x1="10" y1="26.0" x2="94" y2="26.0"/><line class="spark-base" x1="10" y1="10.0" x2="94" y2="10.0"/><path d="M 14.0 34.0 C 48.2 34.0 55.8 42.0 90.0 42.0" stroke="url(#spark4)"/></svg></div>
-  <div class="tone-main">
-    <h3 class="tone-name">Descendente grave</h3>
-    <p class="tone-meta">si4 &nbsp; /˨˩/ &nbsp; <b>tiempo</b></p>
-    <p class="tone-note">Ya está abajo y todavía cae un peldaño más.</p>
-  </div>
-  <div class="tone-audio">
-    <audio controls preload="none" src="audio/tone-4.wav" aria-label="Escuchar el tono 4, Descendente grave"></audio>
-    <span class="audio-note">2,2 s</span>
-  </div>
-</article>
-
-<article class="tone" id="tono-5">
-  <div class="tone-num" style="color:var(--p2)">5</div>
-  <div class="tone-spark"><svg class="spark" viewBox="0 0 104 52" aria-hidden="true" focusable="false"><defs><linearGradient id="spark5" gradientUnits="userSpaceOnUse" x1="14.0" y1="34.0" x2="90.0" y2="26.0"><stop offset="0" stop-color="var(--p2)"/><stop offset="1" stop-color="var(--p3)"/></linearGradient></defs><line class="spark-base" x1="10" y1="42.0" x2="94" y2="42.0"/><line class="spark-base" x1="10" y1="26.0" x2="94" y2="26.0"/><line class="spark-base" x1="10" y1="10.0" x2="94" y2="10.0"/><path d="M 14.0 34.0 C 48.2 34.0 55.8 26.0 90.0 26.0" stroke="url(#spark5)"/></svg></div>
-  <div class="tone-main">
-    <h3 class="tone-name">Ascendente grave</h3>
-    <p class="tone-meta">si5 &nbsp; /˨˧/ &nbsp; <b>mercado</b></p>
-    <p class="tone-note">Empieza bajo y sube un solo peldaño.</p>
-  </div>
-  <div class="tone-audio">
-    <audio controls preload="none" src="audio/tone-5.wav" aria-label="Escuchar el tono 5, Ascendente grave"></audio>
-    <span class="audio-note">2,2 s</span>
-  </div>
-</article>
-
-<article class="tone" id="tono-6">
-  <div class="tone-num" style="color:var(--p2)">6</div>
-  <div class="tone-spark"><svg class="spark" viewBox="0 0 104 52" aria-hidden="true" focusable="false"><defs><linearGradient id="spark6" gradientUnits="userSpaceOnUse" x1="14.0" y1="34.0" x2="90.0" y2="34.0"><stop offset="0" stop-color="var(--p2)"/><stop offset="1" stop-color="var(--p2)"/></linearGradient></defs><line class="spark-base" x1="10" y1="42.0" x2="94" y2="42.0"/><line class="spark-base" x1="10" y1="26.0" x2="94" y2="26.0"/><line class="spark-base" x1="10" y1="10.0" x2="94" y2="10.0"/><path d="M 14.0 34.0 L 90.0 34.0" stroke="url(#spark6)"/></svg></div>
-  <div class="tone-main">
-    <h3 class="tone-name">Nivelado grave</h3>
-    <p class="tone-meta">si6 &nbsp; /˨/ &nbsp; <b>asunto</b></p>
-    <p class="tone-note">Plano, pero en la parte baja de la voz.</p>
-  </div>
-  <div class="tone-audio">
-    <audio controls preload="none" src="audio/tone-6.wav" aria-label="Escuchar el tono 6, Nivelado grave"></audio>
-    <span class="audio-note">2,2 s</span>
-  </div>
-</article>
-
+<div class="tarjetas">
+<a class="tarjeta" href="cantones.html">
+<span class="kicker">Idioma · jyutping</span>
+<h3>Los seis tonos del cantonés</h3>
+<p>Los contornos dibujados, el audio de cada uno, tres familias, una práctica de oído y una sílaba que significa seis cosas. Con la nota de cuál se confunde con cuál y por qué.</p>
+</a>
+<a class="tarjeta" href="guqin.html">
+<span class="kicker">Instrumento · 古琴</span>
+<h3>El guqin, tocable</h3>
+<p>Siete cuerdas que suenan al pulsarlas sin JavaScript, la afinación, las dos manos, cómo se lee una partitura de <span class="hanzi">減字</span> y quién lo tocó durante tres mil años.</p>
+</a>
+</div>
+</section>
+<section class="wrap section" id="muestra">
+<div class="section-head">
+<h2>Empieza por el oído</h2>
+<p>La misma sílaba, seis palabras distintas. Si esto te interesa entero, hay una página para ello.</p>
+</div>
+<div class="panel">
+<div class="fila-sonido">
+  <span class="num" style="color:var(--p5)">1</span>
+  <span class="txt"><b>Nivelado agudo</b> · si1 <span style="color:var(--muted)">— poema</span></span>
+  <svg class="spark" viewBox="0 0 104 52" aria-hidden="true" focusable="false"><defs><linearGradient id="spark1" gradientUnits="userSpaceOnUse" x1="14.0" y1="10.0" x2="90.0" y2="10.0"><stop offset="0" stop-color="var(--p5)"/><stop offset="1" stop-color="var(--p5)"/></linearGradient></defs><line class="spark-base" x1="10" y1="42.0" x2="94" y2="42.0"/><line class="spark-base" x1="10" y1="26.0" x2="94" y2="26.0"/><line class="spark-base" x1="10" y1="10.0" x2="94" y2="10.0"/><path d="M 14.0 10.0 L 90.0 10.0" stroke="url(#spark1)"/></svg>
+  <audio controls preload="none" src="audio/tone-1.wav" aria-label="Oír el tono 1"></audio>
+</div>
+<div class="fila-sonido">
+  <span class="num" style="color:var(--p3)">2</span>
+  <span class="txt"><b>Ascendente agudo</b> · si2 <span style="color:var(--muted)">— historia</span></span>
+  <svg class="spark" viewBox="0 0 104 52" aria-hidden="true" focusable="false"><defs><linearGradient id="spark2" gradientUnits="userSpaceOnUse" x1="14.0" y1="26.0" x2="90.0" y2="10.0"><stop offset="0" stop-color="var(--p3)"/><stop offset="1" stop-color="var(--p5)"/></linearGradient></defs><line class="spark-base" x1="10" y1="42.0" x2="94" y2="42.0"/><line class="spark-base" x1="10" y1="26.0" x2="94" y2="26.0"/><line class="spark-base" x1="10" y1="10.0" x2="94" y2="10.0"/><path d="M 14.0 26.0 C 48.2 26.0 55.8 10.0 90.0 10.0" stroke="url(#spark2)"/></svg>
+  <audio controls preload="none" src="audio/tone-2.wav" aria-label="Oír el tono 2"></audio>
+</div>
+<div class="fila-sonido">
+  <span class="num" style="color:var(--p3)">3</span>
+  <span class="txt"><b>Nivelado medio</b> · si3 <span style="color:var(--muted)">— probar</span></span>
+  <svg class="spark" viewBox="0 0 104 52" aria-hidden="true" focusable="false"><defs><linearGradient id="spark3" gradientUnits="userSpaceOnUse" x1="14.0" y1="26.0" x2="90.0" y2="26.0"><stop offset="0" stop-color="var(--p3)"/><stop offset="1" stop-color="var(--p3)"/></linearGradient></defs><line class="spark-base" x1="10" y1="42.0" x2="94" y2="42.0"/><line class="spark-base" x1="10" y1="26.0" x2="94" y2="26.0"/><line class="spark-base" x1="10" y1="10.0" x2="94" y2="10.0"/><path d="M 14.0 26.0 L 90.0 26.0" stroke="url(#spark3)"/></svg>
+  <audio controls preload="none" src="audio/tone-3.wav" aria-label="Oír el tono 3"></audio>
+</div>
+<div class="fila-sonido">
+  <span class="num" style="color:var(--p2)">4</span>
+  <span class="txt"><b>Descendente grave</b> · si4 <span style="color:var(--muted)">— tiempo</span></span>
+  <svg class="spark" viewBox="0 0 104 52" aria-hidden="true" focusable="false"><defs><linearGradient id="spark4" gradientUnits="userSpaceOnUse" x1="14.0" y1="34.0" x2="90.0" y2="42.0"><stop offset="0" stop-color="var(--p2)"/><stop offset="1" stop-color="var(--p1)"/></linearGradient></defs><line class="spark-base" x1="10" y1="42.0" x2="94" y2="42.0"/><line class="spark-base" x1="10" y1="26.0" x2="94" y2="26.0"/><line class="spark-base" x1="10" y1="10.0" x2="94" y2="10.0"/><path d="M 14.0 34.0 C 48.2 34.0 55.8 42.0 90.0 42.0" stroke="url(#spark4)"/></svg>
+  <audio controls preload="none" src="audio/tone-4.wav" aria-label="Oír el tono 4"></audio>
+</div>
+<div class="fila-sonido">
+  <span class="num" style="color:var(--p2)">5</span>
+  <span class="txt"><b>Ascendente grave</b> · si5 <span style="color:var(--muted)">— mercado</span></span>
+  <svg class="spark" viewBox="0 0 104 52" aria-hidden="true" focusable="false"><defs><linearGradient id="spark5" gradientUnits="userSpaceOnUse" x1="14.0" y1="34.0" x2="90.0" y2="26.0"><stop offset="0" stop-color="var(--p2)"/><stop offset="1" stop-color="var(--p3)"/></linearGradient></defs><line class="spark-base" x1="10" y1="42.0" x2="94" y2="42.0"/><line class="spark-base" x1="10" y1="26.0" x2="94" y2="26.0"/><line class="spark-base" x1="10" y1="10.0" x2="94" y2="10.0"/><path d="M 14.0 34.0 C 48.2 34.0 55.8 26.0 90.0 26.0" stroke="url(#spark5)"/></svg>
+  <audio controls preload="none" src="audio/tone-5.wav" aria-label="Oír el tono 5"></audio>
+</div>
+<div class="fila-sonido">
+  <span class="num" style="color:var(--p2)">6</span>
+  <span class="txt"><b>Nivelado grave</b> · si6 <span style="color:var(--muted)">— asunto</span></span>
+  <svg class="spark" viewBox="0 0 104 52" aria-hidden="true" focusable="false"><defs><linearGradient id="spark6" gradientUnits="userSpaceOnUse" x1="14.0" y1="34.0" x2="90.0" y2="34.0"><stop offset="0" stop-color="var(--p2)"/><stop offset="1" stop-color="var(--p2)"/></linearGradient></defs><line class="spark-base" x1="10" y1="42.0" x2="94" y2="42.0"/><line class="spark-base" x1="10" y1="26.0" x2="94" y2="26.0"/><line class="spark-base" x1="10" y1="10.0" x2="94" y2="10.0"/><path d="M 14.0 34.0 L 90.0 34.0" stroke="url(#spark6)"/></svg>
+  <audio controls preload="none" src="audio/tone-6.wav" aria-label="Oír el tono 6"></audio>
+</div>
+<p class="listen-note">Seis audios de 2,2 segundos, generados por Lua en el build. El gráfico de cada fila es el contorno: de dónde sale la voz y dónde se para.</p>
 </div>
 </section>
 <section class="wrap section">
 <div class="section-head">
-<h2>Tres familias</h2>
-<p>Dos formas de quedarse quieto, dos de subir y una de bajar. Si recuerdas a qué familia pertenece un tono, ya sabes hacia dónde va.</p>
+<h2>Por dónde empezar</h2>
+<p>Si vienes del idioma, el instrumento te sirve: los contornos de esta página están tocados con él. Si vienes del instrumento, el idioma te sirve: las cinco alturas de la escala pentatónica son las mismas en los dos sitios.</p>
 </div>
-<div class="families">
-<div class="family">
-  <span class="feet"><i style="background:var(--p5)"></i><i style="background:var(--p3)"></i><i style="background:var(--p2)"></i></span>
-  <h3>Nivelados</h3>
-  <p>Se quedan en una altura fija. Lo único que cambia es lo alto que estés.</p>
-  <span class="n">tono 1 · 3 · 6</span>
-</div>
-
-<div class="family">
-  <span class="feet"><i style="background:var(--p3)"></i><i style="background:var(--p2)"></i></span>
-  <h3>Ascendentes</h3>
-  <p>Suben. El 2 arranca en el medio; el 5, en lo grave.</p>
-  <span class="n">tono 2 · 5</span>
-</div>
-
-<div class="family">
-  <span class="feet"><i style="background:var(--p2)"></i></span>
-  <h3>Descendente</h3>
-  <p>El único que baja, y también el más grave de los seis.</p>
-  <span class="n">tono 4</span>
-</div>
-
+<div class="prosa">
+<p>Una ruta que funciona: oír los seis tonos en fila, cantar encima las cinco alturas, pasar a la práctica de oído y, si todavía te queda curiosidad, sentarte ante el guqin y tocar la primera pieza de la partitura. Todo eso cabe en media hora.</p>
 </div>
 </section>
-<section class="wrap section" id="practica">
+<section class="wrap section">
 <div class="section-head">
-<h2>Comprueba tu oído</h2>
-<p>Elige una respuesta antes de destapar la solución. No hay prisa, y equivocarse aquí no cuesta nada.</p>
+<h2>Cómo está hecho</h2>
+<p>Para que se pueda leer entero, copiar y servir en cualquier sitio.</p>
 </div>
-<form>
-<div class="qa">
-  <div class="qn">01</div>
-  <div class="qa-body">
-    <h3>¿Qué tono sube desde la parte grave de la voz?</h3>
-    <div class="choices"><label><input type="radio" name="q1" value="1"><span>1</span></label><label><input type="radio" name="q1" value="2"><span>3</span></label><label><input type="radio" name="q1" value="3"><span>5</span></label><label><input type="radio" name="q1" value="4"><span>6</span></label></div>
-    <details><summary>Ver la respuesta</summary><p>El 5, ascendente grave: arranca en el peldaño 2 y sube al 3.</p></details>
-  </div>
+<div class="prosa">
+<p>El HTML de estas tres páginas lo escribe un <strong>intérprete Lua</strong> que corre en el build: hay un Lua 5.4 completo (trece librerías, corrutinas, saltos con etiqueta y variables con cierre automático) ejecutando el contenido, y lo que sale son archivos estáticos. No hay generador de sitios ni servidor: <span class="hanzi">site/</span> se puede tirar a cualquier alojamiento.</p>
+<p>La página funciona <strong>sin JavaScript</strong>. El guqin suena porque cada punto es un enlace que carga su WAV en un reproductor que crea el propio navegador dentro de un marco oculto; la partitura sigue a quien pulsa porque eso lo hace CSS. Hay un paso más — los programas de la página se escriben en Lua y se <strong>traducen a JavaScript</strong> —, pero está apagado en el sitio publicado y es opcional: apagarlo no cambia una coma del documento, y eso lo comprueba la batería de pruebas.</p>
+<p>El audio (67 archivos, 8,7 MiB) se sintetiza en el build con cuerdas de Karplus-Strong a 22 050 Hz, no se genera al pedir la página. Todo está en <a href="https://github.com/Leonisaurov/seis-tonos">GitHub</a> bajo licencia MIT.</p>
 </div>
-
-<div class="qa">
-  <div class="qn">02</div>
-  <div class="qa-body">
-    <h3>¿Cuál es el tono más grave de los seis?</h3>
-    <div class="choices"><label><input type="radio" name="q2" value="1"><span>2</span></label><label><input type="radio" name="q2" value="2"><span>3</span></label><label><input type="radio" name="q2" value="3"><span>4</span></label><label><input type="radio" name="q2" value="4"><span>6</span></label></div>
-    <details><summary>Ver la respuesta</summary><p>El 4, descendente grave: parte del 2 y cae al 1.</p></details>
-  </div>
-</div>
-
-<div class="qa">
-  <div class="qn">03</div>
-  <div class="qa-body">
-    <h3>¿Qué dos tonos se quedan planos?</h3>
-    <div class="choices"><label><input type="radio" name="q3" value="1"><span>1 y 6</span></label><label><input type="radio" name="q3" value="2"><span>2 y 4</span></label><label><input type="radio" name="q3" value="3"><span>2 y 5</span></label><label><input type="radio" name="q3" value="4"><span>3 y 6</span></label></div>
-    <details><summary>Ver la respuesta</summary><p>El 1 y el 6: nivelado agudo y nivelado grave.</p></details>
-  </div>
-</div>
-
-<div class="qa">
-  <div class="qn">04</div>
-  <div class="qa-body">
-    <h3>Los tonos 2 y 5 suben los dos. ¿Qué los distingue?</h3>
-    <div class="choices"><label><input type="radio" name="q4" value="1"><span>La duración</span></label><label><input type="radio" name="q4" value="2"><span>La altura inicial</span></label><label><input type="radio" name="q4" value="3"><span>La vocal</span></label><label><input type="radio" name="q4" value="4"><span>Nada</span></label></div>
-    <details><summary>Ver la respuesta</summary><p>El punto de partida: el 2 sale del medio, el 5 de lo grave.</p></details>
-  </div>
-</div>
-
-</form>
 </section>
-<section class="wrap section" id="palabras">
+<section class="wrap section">
 <div class="section-head">
-<h2>Una sílaba, seis palabras</h2>
-<p><em style="font-style:normal;font-weight:500">fan</em> cambia de significado con cada tono. Ninguna de estas palabras se parece a otra: por eso el tono hay que oírlo.</p>
+<h2>Lo que falta</h2>
+<p>No hay prisa y no hay calendario. Esto es lo que quiero escribir después, en el orden en que me apetece.</p>
 </div>
-<div class="words">
-<div class="word">
-  <b>fan1</b>
-  <span class="bar" style="background:var(--p5)"></span>
-  <em>dividir</em>
-  <audio controls preload="none" src="audio/word-1.wav" aria-label="Escuchar fan1"></audio>
-</div>
-
-<div class="word">
-  <b>fan2</b>
-  <span class="bar" style="background:var(--p3)"></span>
-  <em>harina</em>
-  <audio controls preload="none" src="audio/word-2.wav" aria-label="Escuchar fan2"></audio>
-</div>
-
-<div class="word">
-  <b>fan3</b>
-  <span class="bar" style="background:var(--p3)"></span>
-  <em>instruir</em>
-  <audio controls preload="none" src="audio/word-3.wav" aria-label="Escuchar fan3"></audio>
-</div>
-
-<div class="word">
-  <b>fan4</b>
-  <span class="bar" style="background:var(--p2)"></span>
-  <em>arder</em>
-  <audio controls preload="none" src="audio/word-4.wav" aria-label="Escuchar fan4"></audio>
-</div>
-
-<div class="word">
-  <b>fan5</b>
-  <span class="bar" style="background:var(--p2)"></span>
-  <em>esforzarse</em>
-  <audio controls preload="none" src="audio/word-5.wav" aria-label="Escuchar fan5"></audio>
-</div>
-
-<div class="word">
-  <b>fan6</b>
-  <span class="bar" style="background:var(--p2)"></span>
-  <em>una porción</em>
-  <audio controls preload="none" src="audio/word-6.wav" aria-label="Escuchar fan6"></audio>
-</div>
-
-</div>
+<ul class="crono">
+<li><span class="cuando hanzi">汉字</span><span><b>hànzì</b> — Los caracteres por dentro: radicales, cuántos hay de verdad, y por qué «aprenderse 3.000» es una frase mal contada.</span></li>
+<li><span class="cuando hanzi">平仄</span><span><b>píngzěng</b> — El tono como material del verso: el pareado, el 近體詩, y por qué el cantonés conserva cosas que el mandarino ya no se oye a sí mismo.</span></li>
+<li><span class="cuando hanzi">文言</span><span><b>wényán</b> — El chino clásico escrito: veinte caracteres que son un párrafo.</span></li>
+<li><span class="cuando hanzi">茶</span><span><b>chá</b> — El té, pero por la parte que se puede comprobar: seis clases, qué les pasa con el agua.</span></li>
+<li><span class="cuando hanzi">易</span><span><b>yì</b> — El 周易 y su vocabulario, sin prometer adivinación.</span></li>
+</ul>
+<p class="nota">Mientras una de estas páginas no exista, no sale en el menú. Un índice que promete cosas que no están miente dos veces: una al lector y otra al archivo que todavía no se escribió.</p>
 </section>
 <footer class="wrap">
 <p><strong>Seis tonos del cantonés.</strong> Los programas de la página también están escritos en Lua (barrido, partitura, teclas) y traducidos a JavaScript por scripts/build-client.mjs: un solo archivo de 191.8 KiB (45.0 KiB con gzip).</p>
