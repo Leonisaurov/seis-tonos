@@ -21,6 +21,7 @@
 ]]
 
 local qin = {}
+local client = dofile("client.lua")
 
 -- Las siete cuerdas al aire, de la más grave a la más aguda: la afinación
 -- pentatónica del guqin repartida en dos octavas.
@@ -411,7 +412,7 @@ local function keys(g)
         dx, dy = across, along
       end
       out[#out + 1] = string.format([[
-<a class="qin-hit qs%d qp%d" href="audio/qin-%d-%d.wav" target="qin-%d-%d"
+<a class="qin-hit qs%d qp%d" href="audio/qin-%d-%d.wav" target="qin-%d-%d" draggable="false"
    style="left:%.4f%%;top:%.4f%%;width:%.4f%%;height:%.4f%%"
    aria-label="Cuerda %d, %s, punto %d de %d">
   <span class="qin-dot" aria-hidden="true"></span>
@@ -470,6 +471,14 @@ function qin.svg(mode)
     keys(g),
     '</div>',
   }
+
+  -- El aviso de teclas solo se dibuja si los programas de la página están
+  -- servidos: sin ellos nadie escucha el teclado. Ver lua/client.lua.
+  if client.enabled() then
+    out[#out + 1] =
+      '<p class="qin-tip">Teclas 1-7: las siete cuerdas al aire. q y w: bajan y suben el punto.' ..
+      ' <b class="qin-estado" aria-live="polite"></b></p>'
+  end
 
   -- En vertical no hay sitio para los nombres dentro del dibujo, así que van
   -- debajo, en el mismo orden en que se ven las cuerdas.

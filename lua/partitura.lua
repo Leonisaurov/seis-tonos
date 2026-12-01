@@ -19,6 +19,7 @@
 ]]
 
 local qin = dofile("qin.lua")
+local client = dofile("client.lua")
 
 local partitura = {}
 
@@ -89,6 +90,17 @@ end
 
 -- ---------- el HTML ----------
 
+--[[
+  El mando de reproducción sólo se dibuja si los programas de la página están
+  servidos: sin ellos el botón sería un adorno mudo. Ver `lua/client.lua`.
+]]
+local function mando(piece)
+  if not client.enabled() then return "" end
+  return string.format(
+    ' <button type="button" class="pplay" data-pieza="%s" aria-label="Reproducir %s de principio a fin">Sonar</button>',
+    esc(piece.id), esc(piece.name))
+end
+
 function partitura.render()
   local out = { '<div class="partitura">' }
 
@@ -114,7 +126,7 @@ function partitura.render()
         marks[#marks + 1] = string.format('<i%s></i>', j == p and ' class="on"' or "")
       end
       chips[#chips + 1] = string.format(
-        '<a class="sn n%d o%d" style="--c:%s" href="audio/qin-%d-%d.wav" target="qin-%d-%d" aria-label="Nota %s, cuerda %d, punto %d de %d">' ..
+        '<a class="sn n%d o%d" style="--c:%s" href="audio/qin-%d-%d.wav" target="qin-%d-%d" draggable="false" aria-label="Nota %s, cuerda %d, punto %d de %d">' ..
         '<i class="sn-bar" aria-hidden="true"></i>' ..
         '<span class="sn-name">%s</span>' ..
         '<span class="sn-pts" aria-hidden="true">%s</span></a>',
@@ -126,10 +138,10 @@ function partitura.render()
 
     out[#out + 1] = string.format(
       '<div class="piece-block piece-%s">' ..
-      '<div class="piece-head"><h4>%s</h4><p>%s</p></div>' ..
+      '<div class="piece-head"><h4>%s</h4><p>%s</p>%s</div>' ..
       '<div class="score" role="group" aria-label="Partitura: %s">%s</div>' ..
       '</div>',
-      esc(piece.id), esc(piece.name), esc(piece.text),
+      esc(piece.id), esc(piece.name), esc(piece.text), mando(piece),
       esc(piece.name), table.concat(chips, ""))
   end
 
@@ -206,6 +218,14 @@ function partitura.css()
 .score, .sn, .fin, .ptab {
   user-select: none;
   -webkit-user-select: none;
+}
+
+/* Las zonas del guqin son enlaces: sin esto, presionar y arrastrar de una
+   cuerda a otra arrastra el enlace (su fantasma) en vez de dejar tocar, y en
+   móvil una pulsación larga abre el menú del enlace. */
+.qin-hit, .sn {
+  -webkit-user-drag: none;
+  -webkit-touch-callout: none;
 }
 
 .piece-block {

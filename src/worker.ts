@@ -4,6 +4,8 @@ import { pageSource } from "./luaSources.ts";
 
 export interface Env {
   ASSETS: Fetcher;
+  /** `SEIS_TONOS_STATIC = "1"` sirve la página sin el paquete JavaScript. */
+  SEIS_TONOS_STATIC?: string;
 }
 
 /**
@@ -12,7 +14,7 @@ export interface Env {
  * needed inside the Worker.
  */
 export default {
-  async fetch(request: Request, _env: Env, _ctx: ExecutionContext): Promise<Response> {
+  async fetch(request: Request, env: Env, _ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
 
     if (url.pathname !== "/" && url.pathname !== "/index.html") {
@@ -25,6 +27,8 @@ export default {
     try {
       const interp = new Interpreter();
       interp.loader = (name) => (name in pageSource ? pageSource[name] : null);
+      // El Lua de la página decide si entra JavaScript consultando el entorno.
+      interp.env = { SEIS_TONOS_STATIC: env?.SEIS_TONOS_STATIC ?? "" };
       const result = interp.loadChunk(pageSource["page.lua"]);
       const page = result[0];
       const html = fromBytes(interp.stringify(interp.callValue(interp.index(page, "render"), [])[0]));

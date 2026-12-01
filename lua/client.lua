@@ -1,0 +1,114 @@
+--[[
+  Cómo entra JavaScript en la página resultante, y cómo no.
+
+  La premisa del proyecto no cambia: todo lo que se escribe es Lua. Lo que se
+  permite es que la *página* lleve JavaScript, siempre que ese JavaScript no lo
+  haya escrito nadie a mano, sino `scripts/build-client.mjs` al traducir los
+  programas de `client/*.lua` (ver `src/emit.ts`). En el navegador corre JS
+  generado a partir de Lua, y el puente de DOM (`src/domLib.ts`) es lo único
+  que ese código puede llamar.
+
+  Esta consulta es la llave: las secciones de la página preguntan
+  `client.enabled()` antes de ofrecer un mando que sólo funciona con
+  JavaScript, y `client.head()` es el único sitio del documento que emite una
+  etiqueta `<script>`.
+
+  Se apaga sola en dos casos:
+  · si no existe `lua/runtime.lua` (nadie ejecutó el traductor), y
+  · si el entorno pide `SEIS_TONOS_STATIC=1`, que es como se exporta a GitHub
+    Pages: allí la página vuelve a ser HTML y CSS, sin una línea de JavaScript.
+]]
+
+local client = {}
+
+local build = nil
+local ok, r = pcall(dofile, "runtime.lua")
+if ok and type(r) == "table" and type(r.entry) == "string" then build = r end
+
+--[[
+  El paquete traducido, o nil si no hay. `bytes` y `hash` sirven para el pie de
+  página y para el caché; el hash cambia solo si cambia lo que se sirve.
+]]
+function client.build()
+  return build
+end
+
+function client.enabled()
+  if build == nil then return false end
+  if os.getenv("SEIS_TONOS_STATIC") == "1" then return false end
+  return true
+end
+
+-- El enlace del mando de reproducción: la etiqueta `<script>` del documento.
+function client.head()
+  if not client.enabled() then return "" end
+  return string.format('<script type="module" src="%s?v=%s"></script>', build.entry, build.hash)
+end
+
+--[[
+  Estilos que sólo tienen sentido con los programas de Lua en la página: el
+  punto que vibra al sonar (lo marca `client/barrido.lua`) y el botón de
+  reproducir. Van aquí y no en el CSS base para que la versión estática no
+  cargue reglas que nunca se aplican.
+]]
+function client.css()
+  if not client.enabled() then return "" end
+  return [==[
+/* ---------- lo que sólo existe con los programas de Lua en la página ---------- */
+
+/* Cruzar una cuerda con el dedo: la zona que suena vibra. Sin JavaScript esta
+   clase no se pone nunca, así que la regla no cuesta nada. */
+.qin-hit { touch-action: none; }
+.qin-hit.sonando .qin-dot {
+  background: var(--qin-dot-hot);
+  transform: scale(1.5);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--qin-dot-hot) 30%, transparent);
+}
+.qin-hit.sonando { transition: none; }
+
+/* El mando de cada pieza, con el mismo aire que los selectores de pieza. */
+.pplay {
+  border: 1px solid var(--rule-strong);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 6px;
+  padding: 6px 14px;
+  font: 500 14px/1.2 var(--display);
+  letter-spacing: -.01em;
+  cursor: pointer;
+  transition: background 130ms ease, border-color 130ms ease, color 130ms ease;
+}
+.pplay:hover { border-color: var(--ink-2); }
+.pplay:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.pplay.playing { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+.pplay:disabled { opacity: .5; cursor: default; }
+
+/* El aviso de las teclas: lo escribe client/teclas.lua al pulsar. */
+.qin-tip { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
+.qin-estado {
+  font: 500 13px/1 ui-monospace, monospace;
+  color: var(--ink-2);
+  min-width: 3.5em;
+}
+]==]
+end
+
+--[[
+  Lo que hay que contar del paquete: se usa en el pie de página, para que quien
+  lea el código fuente vea de dónde sale el JavaScript.
+]]
+function client.summary()
+  if not client.enabled() then
+    return "Sin JavaScript en la página: HTML y CSS generados por Lua."
+  end
+  local nombres = {}
+  for _, name in ipairs(build.programs) do nombres[#nombres + 1] = name end
+  return string.format(
+    "Los programas de la página también están escritos en Lua (%s) y traducidos a JavaScript " ..
+      "por scripts/build-client.mjs: %s KiB.",
+    table.concat(nombres, ", "),
+    string.format("%.1f", build.bytes / 1024)
+  )
+end
+
+return client

@@ -18,8 +18,19 @@ for (const name of fs.readdirSync(luaDir).filter((f) => f.endsWith(".lua"))) {
   files[name] = fs.readFileSync(path.join(luaDir, name), "utf8");
 }
 
+// `node scripts/build-site.mjs` publica la versión estática (sin una línea de
+// JavaScript, como siempre). Con `--js` se exporta también el paquete
+// traducido de client/*.lua, que hay que haber generado antes con
+// `node scripts/build-client.mjs`.
+const withJs = process.argv.includes("--js");
+if (withJs && !fs.existsSync(path.join(root, "public", "lua", "page.js"))) {
+  console.error("✗ falta public/lua: ejecuta antes node scripts/build-client.mjs");
+  process.exit(1);
+}
+
 const interp = new Interpreter();
 interp.loader = (name) => files[name] ?? null;
+interp.env = withJs ? {} : { SEIS_TONOS_STATIC: "1" };
 const page = interp.loadChunk(files["page.lua"])[0];
 const html = fromBytes(interp.stringify(interp.callValue(interp.index(page, "render"), [])[0]));
 
@@ -34,4 +45,21 @@ for (const f of fs.readdirSync(path.join(root, "public", "audio"))) {
   }
 }
 
-console.log(`site/index.html ${html.length} bytes, ${fs.readdirSync(path.join(out, "audio")).length} WAV`);
+if (withJs) {
+  const copy = (from, dest) => {
+    fs.mkdirSync(dest, { recursive: true });
+    for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
+      const a = path.join(from, entry.name);
+      const b = path.join(dest, entry.name);
+      if (entry.isDirectory()) copy(a, b);
+      else fs.copyFileSync(a, b);
+    }
+  };
+  copy(path.join(root, "public", "lua"), path.join(out, "lua"));
+}
+
+const scripts = (html.match(/<script/gi) || []).length;
+console.log(
+  `site/index.html ${html.length} bytes, ${fs.readdirSync(path.join(out, "audio")).length} WAV, ` +
+    `${withJs ? "con Lua traducido a JS" : "sin JavaScript"} (${scripts} <script>)`,
+);

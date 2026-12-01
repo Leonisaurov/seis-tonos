@@ -1,0 +1,147 @@
+/**
+ * Pruebas del traductor Lua → JavaScript.
+ *
+ * Cada caso de `scripts/lua-cases.mjs` se traduce a JS, se ejecuta en Node con
+ * `LuaHost` (el mismo mundo de valores que carga la página) y se compara con
+ * la salida del Lua 5.4 oficial. Un caso que el traductor rechaza cuenta como
+ * `rechazado`, no como fallo: el traductor se niega antes que emitir algo
+ * aproximado.
+ *
+ * Uso: node scripts/test-js.mjs [--verbose]
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
+import { LuaHost } from "../src/luaHost.ts";
+import { fromBytes } from "../src/lexer.ts";
+import { transpile, EmitError } from "../src/emit.ts";
+import { cases } from "./lua-cases.mjs";
+
+const root = path.resolve(import.meta.dirname, "..");
+const LUAC = process.env.LUA_BIN || `${process.env.HOME}/.cache/lua/lua-5.4.7/src/lua`;
+const haveLua = fs.existsSync(LUAC);
+const tmp = path.join(root, "test-results", "js");
+fs.rmSync(tmp, { recursive: true, force: true });
+fs.mkdirSync(tmp, { recursive: true });
+
+function runReference(source) {
+  try {
+    const out = execFileSync(LUAC, ["-"], {
+      input: source,
+      encoding: "utf8",
+      timeout: 20000,
+      env: { ...process.env, LUA_INIT: "" },
+    });
+    return { ok: true, out };
+  } catch (err) {
+    const out = `${err.stdout ?? ""}`;
+    return { ok: false, out, error: out || String(err.stderr ?? err.message) };
+  }
+}
+
+let counter = 0;
+async function runCompiled(source) {
+  let js;
+  try {
+    js = transpile(source, { chunkName: "stdin" });
+  } catch (err) {
+    if (err instanceof EmitError) return { refused: true, error: err.message };
+    throw err;
+  }
+  const file = path.join(tmp, `case-${counter++}.mjs`);
+  fs.writeFileSync(file, js);
+  const host = new LuaHost();
+  host.maxSteps = 8_000_000;
+  host.currentSource = "stdin";
+  host.maxMillis = 20_000;
+  const mod = await import(pathToFileURL(file).href);
+  try {
+    mod.main(host, []);
+    return { ok: true, out: fromBytes(host.out.join("")) };
+  } catch (err) {
+    return {
+      ok: false,
+      out: fromBytes(host.out.join("")),
+      error: fromBytes(host.out.join("")) + String(err?.message ?? err),
+    };
+  }
+}
+
+function matches(actual, expected) {
+  if (expected instanceof RegExp) return expected.test(String(actual));
+  return String(actual) === String(expected);
+}
+
+/** Las direcciones de memoria (`table: 0x55f...`) no coinciden entre procesos. */
+function norm(text) {
+  return String(text).replace(/0x[0-9a-f]+/gi, "0xADDR");
+}
+
+const verbose = process.argv.includes("--verbose");
+const only = process.argv.find((a) => a.startsWith("--only="))?.slice(7);
+const selected = only ? cases.filter((c) => c.name.includes(only)) : cases;
+
+const results = [];
+let failures = 0;
+let refused = 0;
+const reasons = new Map();
+
+for (const c of selected) {
+  const compiled = await runCompiled(c.source);
+  let status = "pass";
+  let detail = "";
+
+  if (compiled.refused) {
+    status = "refused";
+    refused++;
+    const key = compiled.error.replace(/^\s*/, "");
+    reasons.set(key, (reasons.get(key) ?? 0) + 1);
+    detail = compiled.error;
+  } else if (c.expectJs !== undefined) {
+    // Comparación fija para la salida del código traducido.
+    if (!compiled.ok) {
+      status = "fail";
+      detail = `terminó con error: ${compiled.error}`;
+    } else if (!matches(compiled.out, c.expectJs)) {
+      status = "fail";
+      detail = `esperado ${String(c.expectJs)}\n     obtenido ${JSON.stringify(compiled.out)}`;
+    }
+  } else if (!haveLua) {
+    status = "skip";
+    detail = "sin binario de Lua para comparar";
+  } else {
+    const ref = runReference(c.source);
+    if (ref.ok !== compiled.ok) {
+      status = "fail";
+      detail = `referencia ok=${ref.ok}, traducido ok=${compiled.ok} :: ${compiled.error ?? ""}`;
+    } else if (norm(ref.out) !== norm(compiled.out)) {
+      status = "fail";
+      detail = `esperado ${JSON.stringify(ref.out)}\n     obtenido ${JSON.stringify(compiled.out)}`;
+    }
+  }
+
+  if (status === "fail") failures++;
+  results.push({ name: c.name, status, detail });
+}
+
+const width = Math.min(58, Math.max(...results.map((r) => r.name.length)));
+for (const r of results) {
+  if (r.status === "pass" && !verbose) continue;
+  const icon = r.status === "pass" ? "✓" : r.status === "refused" ? "•" : "✗";
+  console.log(`  ${icon} ${r.name.padEnd(width)}${r.detail ? "  " + r.detail.split("\n")[0] : ""}`);
+}
+
+console.log("");
+for (const [reason, count] of [...reasons].sort((a, b) => b[1] - a[1])) {
+  console.log(`  · ${count}× ${reason}`);
+}
+
+const passed = results.filter((r) => r.status === "pass").length;
+const attempted = results.length - refused;
+console.log(
+  `\n${passed}/${attempted} casos traducidos y con salida idéntica al Lua oficial` +
+    ` (${refused} rechazados, ${failures} fallos)`,
+);
+if (failures) process.exit(1);

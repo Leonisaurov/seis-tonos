@@ -1,0 +1,92 @@
+--[[
+  Reproducir una pieza entera.
+
+  El botón de cada pieza va enfocando nota por nota, a su tempo. Todo lo demás
+  lo hace el CSS que ya estaba: la nota enfocada brilla, la siguiente late, la
+  cola sin tocar se atenúa y el punto final se enciende al acabar. El programa
+  de Lua sólo mueve el foco y suena el WAV de cada nota, que es el mismo
+  archivo al que apunta el enlace.
+
+  Sin JavaScript no hay botón (lo decide `lua/client.lua` al generar la página)
+  y la partitura se toca a mano, nota a nota, como siempre.
+]]
+
+-- Duración de cada nota en la reproducción. Siete centésimas de segundo más
+-- larga que un pulso de metrónomo a 84: deja oír el ataque de la cuerda.
+local DUR = 700
+local aires = 120
+
+local activo = nil
+
+local function Botones()
+  return dom.all(".pplay")
+end
+
+local function parar()
+  if activo ~= nil then
+    timer.clear(activo.tiempo)
+    activo = nil
+  end
+  for _, boton in ipairs(Botones()) do
+    boton.text = "Sonar"
+    boton:removeClass("playing")
+  end
+end
+
+local function reproducir(bloque, boton)
+  local notas = bloque:all(".sn")
+  local total = #notas
+  if total == 0 then return end
+  local i = 1
+
+  local function paso()
+    if activo == nil then return end
+    if i > total then
+      -- La última nota se queda enfocada: `fin` se enciende solo por CSS.
+      parar()
+      return
+    end
+    local nota = notas[i]
+    i = i + 1
+    nota:focus()
+    nota:scroll()
+    local pista = nota:attr("href")
+    if type(pista) == "string" then sound.play(pista) end
+    activo.tiempo = timer.after(DUR, paso)
+  end
+
+  parar()
+  activo = { bloque = bloque, tiempo = 0 }
+  boton.text = "Parar"
+  boton:addClass("playing")
+  -- Un poco de aire antes de la primera nota, como al levantar la mano.
+  activo.tiempo = timer.after(aires, paso)
+end
+
+dom.ready(function()
+  for _, boton in ipairs(Botones()) do
+    local id = boton:attr("data-pieza")
+    if type(id) ~= "string" then
+      boton.disabled = true
+    else
+      local bloque = dom.query(".piece-" .. id)
+      if bloque == nil then
+        boton.disabled = true
+      else
+        boton:on("click", function(ev)
+          ev:prevent()
+          if activo ~= nil and activo.bloque == bloque then
+            parar()
+          else
+            reproducir(bloque, boton)
+          end
+        end)
+      end
+    end
+  end
+end)
+
+-- Escapa corta la reproducción aunque el foco esté en otra parte.
+win.on("keydown", function(ev)
+  if ev.key == "Escape" and activo ~= nil then parar() end
+end)

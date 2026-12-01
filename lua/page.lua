@@ -7,6 +7,7 @@ local data = dofile("data.lua")
 local chart = dofile("chart.lua")
 local qin = dofile("qin.lua")
 local partitura = dofile("partitura.lua")
+local client = dofile("client.lua")
 
 local page = {}
 
@@ -1201,7 +1202,7 @@ end
 function page.footer()
   return table.concat({
     '<footer class="wrap">',
-    '<p><strong>Seis tonos del cantonés.</strong> Página escrita en Lua; el navegador no ejecuta ni una línea de JavaScript.</p>',
+    '<p><strong>Seis tonos del cantonés.</strong> ' .. esc(client.summary()) .. '</p>',
     '<p>El audio de cada tono lo genera el servidor.</p>',
     '</footer>',
   }, "\n")
@@ -1215,9 +1216,11 @@ function page.render()
     '<html lang="es">',
     '<head>',
     page.head(),
+    client.head(),
     '<style>',
     page.styles(),
     partitura.css(),
+    client.css(),
     '</style>',
     '</head>',
     '<body>',

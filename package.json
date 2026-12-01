@@ -13,7 +13,13 @@
     "check": "node scripts/check-lua.mjs",
     "embed": "node scripts/embed-lua.mjs",
     "audio": "node scripts/build-audio.mjs",
-    "build": "node scripts/build-audio.mjs && node scripts/check-lua.mjs && node scripts/embed-lua.mjs"
+    "client": "node scripts/build-client.mjs",
+    "test:lua": "node scripts/test-lua.mjs",
+    "test:js": "node scripts/test-js.mjs",
+    "test:page": "CDP_PORT=${CDP_PORT:-9231} node scripts/check-client.mjs",
+    "site": "node scripts/build-site.mjs",
+    "site:js": "node scripts/build-client.mjs && node scripts/embed-lua.mjs && node scripts/build-site.mjs --js",
+    "build": "node scripts/build-audio.mjs && node scripts/build-client.mjs && node scripts/check-lua.mjs && node scripts/embed-lua.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"

@@ -7,19 +7,32 @@ freecode reads this file before every change. Add anything it should always reme
 Página de los seis tonos del cantonés, escrita entera en Lua. Un intérprete en
 `src/` ejecuta `lua/page.lua` en el servidor; el navegador no recibe JavaScript.
 
+**Con opción.** La premisa es que *todo lo escrito* es Lua, no que la página no
+pueda llevar JS. Los programas de la página se escriben en Lua (`client/*.lua`)
+y se **traducen a JavaScript** (`src/emit.ts`): ese JS generado es el que entra
+en el documento. Se apaga con `SEIS_TONOS_STATIC=1` (así se publica en GitHub
+Pages) o no ejecutando `node scripts/build-client.mjs`.
+
 ## Cosas que hay que recordar
 
 - Tras editar cualquier `.lua`: `node scripts/embed-lua.mjs` (regenera
   `src/luaSources.ts`, que es el texto que usa el Worker).
-- `node scripts/check-lua.mjs` valida el HTML: sin `<script>`, seis filas de
-  tono y doce contornos (gráfico de escritorio y de móvil).
+- `node scripts/check-lua.mjs` valida el HTML en los **dos modos**: la página
+  estática sin `<script>`, y la que lleva el JS traducido con una sola etiqueta
+  de módulo; en ambas, seis filas de tono y doce contornos (gráfico de escritorio
+  y de móvil).
 - Los WAV de `public/audio/` los produce `node scripts/build-audio.mjs`; no se
   sintetizan en cada petición porque eso tardaba 5 s y el Worker devolvía 502.
 - El intérprete es Lua 5.4 completo (trece librerías, `goto`, `<const>`,
   `<close>`, corrutinas que suspenden a través de `pcall`). Los enteros son
   `bigint` y los flotantes `number`; las cadenas son bytes UTF-8.
 - Las pruebas diferenciales son `node scripts/test-lua.mjs` (133 casos contra
-  el Lua 5.4 oficial). Hoy pasan todos.
+  el Lua 5.4 oficial). Hoy pasan todos. `node scripts/test-js.mjs` hace lo mismo
+  con el código **traducido a JS** (130 casos idénticos a la referencia).
+- `node scripts/build-client.mjs` traduce `client/*.lua` a JS y deja el paquete
+  en `public/lua/`, más el generado `lua/runtime.lua`. Tras cambiar cualquier
+  `src/*.ts` o `client/*.lua` hay que rerenderizar: `node scripts/build-site.mjs
+  --js` (o `npm run site:js`).
 - El intérprete: `rawset` agranda la parte array empujando y debe limpiar el
   hash (una clave guardada antes de que el array llegara hasta ella queda
   duplicada y `pairs` no termina) y arrastrar del hash las claves que
@@ -61,6 +74,17 @@ Página de los seis tonos del cantonés, escrita entera en Lua. Un intérprete e
   y `tip` (redondeo de cada punta). El perfil es la tabla `SHAPE`, de 0 a 1.
 - El cuerpo queda en ~4,2:1 de proporción: más achaparrado que un guqin real,
   pero es el mínimo para que siete cuerdas se puedan pulsar con el dedo.
+- Las zonas del guqin y las notas son enlaces: llevan `draggable="false"` y
+  `-webkit-user-drag: none`, si no presionar y arrastrar arrastra el enlace
+  (su fantasma). Tocar barriendo (presionar en una cuerda y soltar en otra)
+  **no suena con HTML y CSS**: el clic sale en el ancestro común, que no es un
+  enlace. Lo hace `client/barrido.lua` cuando la página lleva el paquete
+  traducido: 7 cuerdas distintas de un solo arrastre, comprobado por
+  `scripts/check-client.mjs`.
+- Probar arrastres por CDP: `Input.dispatchMouseEvent` con `buttons: 1` en los
+  movimientos, y un escuchador de `dragstart` y `click` en el documento.
+  Calcula las coordenadas **después** del `scrollIntoView` y de 900 ms: la
+  página tiene desplazamiento suave.
 - Herramientas para juzgar el dibujo **sin capturas** (no puedo ver imágenes):
   - `scripts/sketch-qin.mjs`: silueta en ASCII rellenando el polígono.
   - `scripts/profile-qin.mjs`: ancho del cuerpo en diez tramos y bordes en
@@ -89,6 +113,106 @@ Página de los seis tonos del cantonés, escrita entera en Lua. Un intérprete e
 - Para probar foco por CDP hace falta `Page.bringToFront`: sin él
   `activeElement` apunta bien pero `:focus` no casa y los estilos parecen
   rotos cuando no lo están.
+
+## El traductor Lua → JavaScript
+
+### Cómo está partido el motor
+
+- `src/luaHost.ts` — el **mundo de valores**: tablas, metatablas, operadores,
+  llamadas, la librería estándar. Es lo único que necesita un programa ya
+  traducido.
+- `src/interp.ts` — `Interpreter extends LuaHost`: el walk-AST con generadores,
+  para el servidor. `runLua` es el gancho que el host no implementa.
+- `src/emit.ts` — el traductor: AST → texto JS. `scripts/build-client.mjs`
+  despoja los tipos con `node:module` (`stripTypeScriptTypes`) y escribe
+  `public/lua/{rt,app}` + `page.js` + `lua/runtime.lua` (generado, ignorado).
+  **El navegador no recibe `parser.ts` ni `interp.ts`**: el script lo comprueba.
+- La stdlib (`stdlib.ts`, `luaString.ts`, …) está tipada contra `LuaHost`, no
+  contra `Interpreter`, así que sirve a los dos lados.
+
+### Qué se traduce y qué no
+
+Se traduce el lenguaje entero **salvo** `goto`, `::etiqueta::` y `<close>` (el
+traductor se niega, no emite nada aproximado) y salvo `coroutine`, `load`,
+`loadfile`, `dofile`, `require`, `package`, que exigen el analizador o el
+walk-AST. `repeat ... until` sí se traduce, como `do { cuerpo; if c then break }
+while(true)`, que respeta que los locales renuevan cada vuelta. `<const>` se
+traduce a `const` y escribir en uno da el error de Lua (`H.constAssign`).
+
+### Límites
+
+- `maxSteps = 400 000 000` y `maxMillis = 25 000`, pero el tiempo se mide **por
+  ejecución** (`beginRun()`), no desde que se creó el host: en el navegador el
+  host vive lo que vive la página, y un tope acumulado cortaría los programas al
+  cabo de N segundos. Cada manejador de evento y cada temporizador llaman a
+  `beginRun(4000)`.
+- `maxDepth = 300` en el walk-AST: el techo real es la pila de JS con
+  generadores, medida en ~341 niveles. El código traducido no gasta pilas por
+  nivel de generador: llega a ~1200 y además es mucho más rápido (bucle de 3M de
+  vueltas: ~240 ms traducido contra ~2,8 s interpretado).
+- El desbordamiento de pila JS se convierte en `stack overflow` de Lua (en
+  `LuaHost.fn`), no en un `RangeError` suelto.
+
+### El puente de DOM (`src/domLib.ts`)
+
+Tablas globales: `dom` (`query`, `all`, `create`, `body`, `point`, `on`, `ready`,
+`active`, `selection`, `log`), cada elemento envuelto (`el:attr`, `el:closest`,
+`el:all`, `el:query`, `el:addClass`, `el:class`, `el:style`, `el:on`, `el:focus`,
+`el:click`, `el:scroll`, `el:box`, `el:dataset`), `timer` (`after`, `every`,
+`clear`), `sound` (`play`, `stop`, `playing`, `volume`: la misma pila de `Audio`
+con los WAV existentes), `store` (localStorage) y `win`/`ventana`.
+
+- Las cadenas Lua son bytes: el puente hace `fromBytes` al entrar al DOM y
+  `toBytes` al salir; el programa de Lua no ve UTF-8 mezclado.
+- Los métodos de elemento se documentan **con dos puntos** (`el:attr("href")`),
+  así que el envoltorio descarta el primer argumento (`self`).
+- En el evento, `ev.x`, `ev.y`, `ev.key`, `ev.target` son valores; `ev:prevent()`
+  y `ev:stop()` son funciones.
+
+### Comprobaciones
+
+- `node scripts/test-js.mjs` — los mismos casos de `lua-cases.mjs`, traducidos y
+  ejecutados con `LuaHost`, comparados con el Lua 5.4 oficial: **130/130** con
+  salida idéntica (más 12 rechazos esperados: `coroutine`, `load`, `goto`,
+  `<close>`). Al comparar se normalizan las direcciones `0x…` de `tostring`.
+- `node scripts/check-lua.mjs` — comprueba los dos modos: la versión estática sin
+  una `<script>`, y la versión en vivo con **una sola** etiqueta de módulo
+  apuntando a `lua/page.js?v=hash`, sin JS en línea ni manejadores `on*=`, con
+  todos los archivos del paquete en disco y los tres mandos de reproducción.
+- `node scripts/check-client.mjs` — Chromium real por CDP con **entradas de
+  confianza** (el navegador solo deja sonar tras un gesto): arranque, barrido de
+  7 cuerdas, reproducción de la pieza y teclas. Escribe `test-results/client.md`.
+  Necesita el sitio servido: `node scripts/build-site.mjs --js` y
+  `python3 -m http.server 8123 -d site`.
+
+### Cosas que se rompieron y cómo se arreglaron
+
+- Una tabla Lua tiene método `next`, y un arreglo de valores es iterable: para
+  saber si una nativa devolvió un generador hay que comprobar **las dos** cosas
+  (`LuaHost.setNative`). Con sólo `next`, `dom.all` se tomaba por generador.
+- `pointerleave` en el `body` se dispara también al pasar de una zona a otra
+  durante un arrastre con ratón: cortaba el barrido en el primer movimiento. No
+  se escucha; salir de las cuerdas se detecta porque `dom.point` devuelve nil.
+- El caché: cada `import` del paquete lleva `?v=<id>` (los `rt/*.js` también),
+  si no el navegador mezcla un `page.js` nuevo con un `luaHost.js` viejo.
+- Node no despoja los tipos de un método llamado `declare` (lo confunde con el
+  modificador de TS): en `emit.ts` se llama `bindName`.
+
+## Los programas de la página (`client/*.lua`)
+
+- `barrido.lua` — presionar y cruzar cuerdas las hace sonar (enlace → iframe
+  sólo suena al soltar sobre el mismo elemento). Toca con `sound.play` del mismo
+  WAV y anula el clic que vendría detrás; el teclado (`Enter` sobre el enlace)
+  sigue sonando como siempre, y sin JS la página hace exactamente lo de antes.
+- `partitura.lua` — botón «Sonar» por pieza: enfoca nota por nota a 700 ms. El
+  «sígueme» no se reescribe: es el CSS que ya existía (`:focus`, `.sn:focus +
+  .sn`, `.sn:focus ~ .sn`, `fin`). Escapa para. El botón sólo se dibuja si
+  `client.enabled()` (`lua/partitura.lua`).
+- `teclas.lua` — `1`–`7` son las cuerdas al aire, `q`/`w` suben y bajan el punto;
+  escribe en `.qin-estado`, que `lua/qin.lua` dibuja sólo cuando el paquete existe.
+- La llave es `lua/client.lua`: `enabled()`, `head()` (la única `<script>` del
+  documento), `css()` (lo que no tiene sentido en la versión estática) y
+  `summary()` (el pie de página dice de dónde sale el JS).
 
 ## Cosas que se rompen al reiniciar el entorno
 

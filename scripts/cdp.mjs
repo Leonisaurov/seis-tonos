@@ -25,7 +25,7 @@ export class CDP {
   }
 
   /** Abre una pestaña nueva y devuelve una sesión ya conectada a ella. */
-  static async attach(port = 9222) {
+  static async attach(port = Number(process.env.CDP_PORT ?? 9222)) {
     const res = await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, {
       method: "PUT",
     });
@@ -38,6 +38,7 @@ export class CDP {
     });
     const cdp = new CDP(ws);
     cdp.targetId = target.id;
+    cdp.port = port;
     return cdp;
   }
 
@@ -60,7 +61,8 @@ export class CDP {
 
   async close() {
     try {
-      await fetch(`http://127.0.0.1:9222/json/close/${this.targetId}`);
+      const p = this.port ?? Number(process.env.CDP_PORT ?? 9222);
+      await fetch(`http://127.0.0.1:${p}/json/close/${this.targetId}`);
     } catch {
       /* da igual */
     }
@@ -148,6 +150,13 @@ export async function evaluate(cdp, expression) {
     returnByValue: true,
     awaitPromise: true,
   });
-  if (exceptionDetails) throw new Error(exceptionDetails.text ?? "error en la página");
+  if (exceptionDetails) {
+    const detalle =
+      exceptionDetails.exception?.description ??
+      exceptionDetails.exception?.value ??
+      exceptionDetails.text ??
+      "error en la página";
+    throw new Error(String(detalle).split("\n")[0]);
+  }
   return result.value;
 }

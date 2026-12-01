@@ -8,3 +8,7 @@ seis-tonos.zip
 artifacts/
 test-results/
 site/
+
+# Generado por scripts/build-client.mjs (el paquete JS de la página)
+public/lua/
+lua/runtime.lua
