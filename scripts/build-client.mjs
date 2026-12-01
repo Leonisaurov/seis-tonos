@@ -276,6 +276,7 @@ function pesoGzip(buf) {
 fs.rmSync(outDir, { recursive: true, force: true });
 fs.mkdirSync(outDir, { recursive: true });
 const destino = path.join(outDir, "page.js");
+fs.writeFileSync(destino, code);
 // Con SEIS_TONOS_MINIFY=1 el paquete sale además sin espacios ni comentarios,
 // recortado con el lexer propio (scripts/minify.mjs), que comprueba que los
 // tokens salen idénticos y que el archivo se ejecuta igual en un vm.
