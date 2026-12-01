@@ -64,6 +64,11 @@ const TOPES = {
   reproducir: 800, // medido 159: doce muestras de una pieza de cinco notas
   teclas: 500, // medido 97: dos teclas con su escritura en el letrero y en localStorage
   tactil: 1900, // medido 376: 28 touchmove sobre la maqueta vertical
+  // medido 116: 17 de las llamadas a `store` y ~99 del arranque que trae la
+  // recarga (van dentro a propósito: persistir es caro justamente porque hay que
+  // volver a cargar). Ver el comentario del bloque 6 sobre el contador.
+  store: 500,
+  storeBloqueado: 400, // medido 50: una tecla con localStorage lanzando SecurityError
 };
 
 /**
@@ -426,6 +431,168 @@ if (dedos.length === 7) {
 }
 
 await cdp.send("Emulation.clearDeviceMetricsOverride");
+
+// ---------------------------------------- 6. `store` en un navegador de verdad
+//
+// Doce casos de `test-dom.mjs` cubren el puente con un `localStorage` de juguete,
+// pero ese DOM **nunca se recarga** y nunca lanza un `SecurityError` de verdad. Lo
+// que se comprueba aquí es lo que no se puede ver ahí: que el punto elegido
+// sobreviva a una recarga real y a una sesión nueva, que el puente de bytes
+// devuelva idéntica una clave y un valor con UTF-8 (las cadenas Lua son bytes), y
+// que un navegador que bloquea `localStorage` no tumbe la página: los cuatro
+// métodos no lanzan nunca, `get` da nil y el teclado sigue sonando.
+//
+// Ojo con la contabilidad: `H.steps` es el contador **de un host**, y una recarga
+// trae un host nuevo que empieza de cero. Un presupuesto que cruce la recarga no
+// puede ser `después - antes` (daría negativo: lo dio, -850, y el tope lo cazó); se
+// suman los dos tramos y el segundo lleva dentro el arranque de la página.
+
+const CLAVE = "seis-tonos.prueba ✓ 漢";
+const VALOR = "la3 ✓ 漢 🎼 9223372036854775807";
+// Una cadena Lua es bytes: en el host eso es un JS string con un carácter por
+// byte UTF-8. Si el puente convirtiera mal, `vuelta` daría otro string o el
+// navegador guardaría otra cosa.
+const aBytes = (s) =>
+  Array.from(new TextEncoder().encode(s), (b) => String.fromCharCode(b)).join("");
+const cB = aBytes(CLAVE);
+const vB = aBytes(VALOR);
+
+const lua = (cuerpo) =>
+  evaluate(cdp, `(() => { const H = window.__lua.host; const st = H.getGlobal("store");
+    const get = (k) => H.call(H.index(st, "get"), [k])[0];
+    const set = (k, v) => H.call(H.index(st, "set"), [k, v]);
+    ${cuerpo} })()`);
+const recargar = async () => {
+  await cdp.send("Page.reload", { ignoreCache: false });
+  await wait(1400);
+  await evaluate(cdp, `document.fonts.ready.then(() => true)`).catch(() => {});
+  await wait(300);
+};
+const letrero = () => evaluate(cdp, `document.querySelector(".qin-estado")?.textContent ?? ""`);
+const pulsar = async (k) => {
+  for (const type of ["keyDown", "keyUp"]) {
+    await cdp.send("Input.dispatchKeyEvent", {
+      type,
+      key: k,
+      text: k,
+      windowsVirtualKeyCode: k.charCodeAt(0),
+    });
+  }
+  await wait(220);
+};
+
+await llevar(".qin-wide");
+const antesStore = await pasosLua();
+const puntoAntes = await letrero();
+const primera = await lua(`
+  set(${JSON.stringify(cB)}, ${JSON.stringify(vB)});
+  return JSON.stringify({
+    vuelta: get(${JSON.stringify(cB)}) === ${JSON.stringify(vB)},
+    // Lo que guarda el navegador, visto con sus propias claves: si el puente no
+    // convirtiera, la clave UTF-8 no existiría y existiría la de bytes.
+    bruto: localStorage.getItem(${JSON.stringify(CLAVE)}),
+    brutoComoBytes: localStorage.getItem(${JSON.stringify(cB)}),
+    ausente: get("no.existe.en.este.navegador") ?? null,
+    numero: get("qin.punto") ?? null,
+  });
+`);
+const rPrimera = JSON.parse(primera);
+const antesDelViaje = JSON.parse(
+  await lua(`
+    return JSON.stringify({ punto: get("qin.punto") ?? null, vuelta: get(${JSON.stringify(cB)}) === ${JSON.stringify(vB)} });`),
+);
+const pasosPreRecarga = await pasosLua();
+await recargar();
+const despuesDelViaje = JSON.parse(
+  await lua(`
+    return JSON.stringify({
+      vuelta: get(${JSON.stringify(cB)}) === ${JSON.stringify(vB)},
+      punto: get("qin.punto") ?? null,
+      cuerda: get("qin.cuerda") ?? null,
+    });`),
+);
+const despuesBorrar = await lua(`
+  H.call(H.index(st, "remove"), [${JSON.stringify(cB)}]);
+  H.call(H.index(st, "clear"), []);
+  return JSON.stringify({
+    clave: get(${JSON.stringify(cB)}) ?? null,
+    punto: get("qin.punto") ?? null,
+    bruto: localStorage.getItem(${JSON.stringify(CLAVE)}),
+    llaves: Object.keys(localStorage).length,
+  });
+`);
+const gastoStore = (pasosPreRecarga - antesStore) + (await pasosLua());
+const rBorrar = JSON.parse(despuesBorrar);
+prueba(
+  "store en navegador real",
+  rPrimera.vuelta &&
+    rPrimera.bruto === VALOR &&
+    rPrimera.brutoComoBytes === null &&
+    rPrimera.ausente === null &&
+    antesDelViaje.vuelta &&
+    despuesDelViaje.vuelta &&
+    despuesDelViaje.punto === antesDelViaje.punto &&
+    rBorrar.clave === null &&
+    rBorrar.punto === null &&
+    rBorrar.llaves === 0,
+  `bytes: la clave vuelve idéntica y el navegador la guarda como UTF-8 de verdad ` +
+    `(leerla con los bytes crudos da ${JSON.stringify(rPrimera.brutoComoBytes)}); ` +
+    `clave ausente → nil ✓; recarga: el punto ${antesDelViaje.punto} sigue siendo ` +
+    `${despuesDelViaje.punto} y el valor con ✓/漢/🎼 sobrevive; remove+clear dejan ` +
+    `${rBorrar.llaves} claves`,
+  presupuesto(
+    "store (escribir, recargar, borrar)",
+    gastoStore,
+    TOPES.store,
+    "dos escrituras, cuatro lecturas, un remove, un clear — y el arranque de la página tras la recarga, que va dentro",
+  ),
+);
+
+// Y el navegador que lo bloquea: el getter de `localStorage` lanza al tocarlo.
+const bloque = await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+  source:
+    "Object.defineProperty(window, 'localStorage', { configurable: true, " +
+    "get() { throw new DOMException('blocked by the browser', 'SecurityError'); } });",
+});
+await recargar();
+const antesBloqueo = await pasosLua();
+const letreroAlAbrir = await letrero();
+await llevar(".qin-wide");
+await pulsar("4");
+const letreroTrasTecla = await letrero();
+const conBloqueo = JSON.parse(
+  await lua(`
+    let lanzo = null;
+    try { H.call(H.index(st, "set"), ["x", "1"]); } catch (e) { lanzo = String(e); }
+    let lanzoGet = null;
+    try { lanzoGet = get("x") ?? null; } catch (e) { lanzoGet = String(e); }
+    return JSON.stringify({
+      errores: (window.__lua?.errors ?? []).length,
+      ok: window.__lua?.ok ?? null,
+      lanzo, lanzoGet,
+    });`),
+);
+const gastoBloqueo = (await pasosLua()) - antesBloqueo;
+await cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: bloque.identifier });
+prueba(
+  "store con localStorage bloqueado",
+  conBloqueo.lanzo === null &&
+    conBloqueo.lanzoGet === null &&
+    conBloqueo.errores === 0 &&
+    letreroTrasTecla !== letreroAlAbrir,
+  `el bloqueador hacía que tocar ` +
+    `«${CLAVE.slice(0, 12)}…» y leerla no lanzara: set=${conBloqueo.lanzo} get=${conBloqueo.lanzoGet}; ` +
+    `la página arrancó (ok=${conBloqueo.ok}, ` +
+    `${conBloqueo.errores} errores) y la tecla 4 cambió el letrero ` +
+    `«${letreroAlAbrir}» → «${letreroTrasTecla}»`,
+  presupuesto(
+    "una tecla con localStorage bloqueado",
+    gastoBloqueo,
+    TOPES.storeBloqueado,
+    "el programa de teclas intenta guardar, falla en silencio, pinta y suena",
+  ),
+);
+await recargar();
 
 // ---------------------------------------------------------- informe
 

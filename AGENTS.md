@@ -501,18 +501,14 @@ recortado es idéntica, y que los dos **se ejecutan igual** en un `vm`.
 Están aquí para que consten. **No se arreglan y no se vuelven a mencionar** al
 usuario: quien los lea los trata como aceptados, salvo que él pida lo contrario.
 
-- **`store` no está probado en un navegador real.** Los doce casos de
-  `test-dom.mjs` lo cubren con un `localStorage` de juguete; `check-client.mjs`
-  nunca recarga la página, así que la persistencia del punto entre sesiones sóla
-  vista en DOM falso.
 - **Nunca se ha probado en un móvil de verdad.** Todo el trabajo táctil es
   emulación (`Emulation.setDeviceMetricsOverride` + `Input.dispatchTouchEvent`):
   cubre el gesto, no Safari iOS con su autoplay, ni el `touch-action` de Chrome
   Android bajo el dedo, ni la inercia al desplazar la partitura horizontal.
 
-## Cerrado: presupuesto de audio y `og:image`
+## Cerrado: presupuesto de audio, `og:image` y `store` en navegador real
 
-Estos tres ya **no** son problemas conocidos, son comportamiento del build:
+Estos cuatro ya **no** son problemas conocidos, son comportamiento del build:
 
 - **`check-lua.mjs` topa el reparto.** Tras el audio válido, exige
   `public/audio ≤ 90 WAV` y `≤ 12 MiB` (hoy: 67, 8,7 MiB) y lo imprime. Antes sólo
@@ -536,6 +532,22 @@ Estos tres ya **no** son problemas conocidos, son comportamiento del build:
   decide el alojamiento, quien comparte no lo sabe), `og:image:width/height` y
   `alt`, `twitter:card = summary_large_image`, y que el archivo exista con sus
   1200×630. `build-site.mjs` copia `og.png` a `site/`.
+- **`store` está probado en Chromium, con recarga.** `check-client.mjs` tiene dos
+  pruebas nuevas (`store en navegador real`, 116 pasos / tope 500; `store con
+  localStorage bloqueado`, 50 / 400). Cubren lo que el DOM de juguete no puede ver:
+  clave y valor con UTF-8 (`✓ 漢 🎼`) vuelven **idénticos** por el lado de Lua y el
+  navegador los guarda como texto UTF-8 real (leer la clave con los bytes crudos da
+  `null`, que es lo que prueba la conversión del puente); clave ausente → `nil` sin
+  lanzar; el punto elegido sobrevive a `Page.reload` y a una sesión nueva;
+  `remove`/`clear` se notan **después** de recargar; y con el getter de
+  `localStorage` lanzando `SecurityError` (vía
+  `Page.addScriptToEvaluateOnNewDocument`) ninguno de los dos métodos lanza, la
+  página arranca (`__lua.ok = true`, cero errores) y la tecla `4` sigue cambiando el
+  letrero. El `store` de verdad, no el de juguete, queda cubierto.
+- **Lección del contador:** `H.steps` es el contador de **un host**, y una recarga
+  trae un host nuevo que empieza de cero. Un presupuesto que cruza una recarga no
+  puede ser `después − antes`: daría negativo (dio −850, y el tope lo cazó ✓). Se
+  suman los dos tramos y el segundo lleva dentro el arranque.
 
 ## Delegar: cada agente, en su propio worktree
 
