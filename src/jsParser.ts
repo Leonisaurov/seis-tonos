@@ -375,6 +375,7 @@ class Parser {
       this.i++;
       const items: Array<JPat | null> = [];
       while (!this.es("]")) {
+        if (this.fin) this.err("fin del archivo donde tocaba ']' (programa truncado)");
         if (this.es(",")) {
           this.i++;
           items.push(null);
@@ -395,6 +396,7 @@ class Parser {
       this.i++;
       const props: Array<{ key: JExpr; computed: boolean; pat: JPat }> = [];
       while (!this.es("}")) {
+        if (this.fin) this.err("fin del archivo donde tocaba '}' (programa truncado)");
         if (this.es("...")) {
           this.i++;
           props.push({ key: { k: "undef", line: t.line }, computed: false, pat: { k: "rest", pat: this.patron(decl) } });
@@ -601,7 +603,12 @@ class Parser {
       }
       this.come(":");
       const body: JStat[] = [];
-      while (!this.es("}") && !this.kw("case") && !this.kw("default")) body.push(this.sentencia());
+      while (!this.es("}") && !this.kw("case") && !this.kw("default")) {
+        // Sin esta guarda el bucle no avanza nunca sobre un archivo truncado
+        // (`switch (1) { case 2:`) y el parser se come el heap entero.
+        if (this.fin) this.err("fin del archivo dentro de un `case` (programa truncado)");
+        body.push(this.sentencia());
+      }
       cases.push({ test: prueba, body });
     }
     this.i++;
@@ -725,6 +732,7 @@ class Parser {
     this.come("(");
     const params: JPat[] = [];
     while (!this.es(")")) {
+      if (this.fin) this.err("fin del archivo donde tocaba ')' (programa truncado)");
       if (this.es("...")) {
         this.i++;
         params.push({ k: "rest", pat: this.patron(false) });
@@ -904,6 +912,7 @@ class Parser {
     this.come("(");
     const params: JPat[] = [];
     while (!this.es(")")) {
+      if (this.fin) this.err("fin del archivo donde tocaba ')' (programa truncado)");
       if (this.es("...")) {
         this.i++;
         params.push({ k: "rest", pat: this.patron(false) });
@@ -1002,6 +1011,7 @@ class Parser {
     this.come("(");
     const args: JArg[] = [];
     while (!this.es(")")) {
+      if (this.fin) this.err("fin del archivo donde tocaba ')' (programa truncado)");
       if (this.es("...")) {
         this.i++;
         args.push({ spread: true, e: this.asignacion() });
@@ -1171,6 +1181,7 @@ class Parser {
         this.i++;
         const items: JArg[] = [];
         while (!this.es("]")) {
+          if (this.fin) this.err("fin del archivo donde tocaba ']' (programa truncado)");
           if (this.es(",")) {
             this.i++;
             continue; // hoyo en el literal de arreglo
