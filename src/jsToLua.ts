@@ -95,6 +95,7 @@ export interface Resultado {
 export function traducir(programa: JProgram, opciones: OpcionesTraduccion = {}): Resultado {
   const t = new Traductor();
   t.prohibidoPrimeraPasada(programa.body);
+  t.registrarNombres(programa.body);
   t.sentencias(programa.body);
   const cuerpo = t.lineas.join("\n").replace(/\n{3,}/g, "\n\n") + "\n";
   const lua = opciones.prelude ? opciones.prelude + "\n\n" + cuerpo : cuerpo;
@@ -119,9 +120,42 @@ class Traductor {
 
   // ---------------------------------------------------------- utilidades
 
+  /**
+   * Los identifiers del fuente van a `usados` antes de emitir, para que
+   * `nueva()` no los pise. Un temporal que coincida con una variable del
+   * programa produce Lua válido que declara otra cosa: la prueba falla con
+   * salida distinta y la causa queda cinco líneas más arriba.
+   */
+  registrarNombres(n: unknown): void {
+    if (Array.isArray(n)) {
+      for (const x of n) this.registrarNombres(x);
+      return;
+    }
+    if (n === null || typeof n !== "object") return;
+    for (const [clave, valor] of Object.entries(n as Record<string, unknown>)) {
+      if ((clave === "name" || clave === "id") && typeof valor === "string" && /^[A-Za-z_$][\w$]*$/.test(valor)) {
+        this.usados.add(valor.replace(/\$/g, "_"));
+      } else {
+        this.registrarNombres(valor);
+      }
+    }
+  }
+
+  /**
+   * Nombre temporal. Se comprueba contra los identifiers del programa: si el
+   * traductor mintara `p1` y el fuente tuviera una variable `p1`, el Lua
+   * generado sería válido pero declararía otra cosa, y el fallo saldría como
+   * salida distinta en cualquier prueba, lejos de su causa.
+   */
   nueva(prefix: string): string {
-    this.contador++;
-    return `${prefix}${this.contador}`;
+    for (;;) {
+      this.contador++;
+      const nombre = `${prefix}${this.contador}`;
+      if (!this.usados.has(nombre)) {
+        this.usados.add(nombre);
+        return nombre;
+      }
+    }
   }
 
   linea(texto: string): void {
@@ -749,7 +783,10 @@ class Traductor {
         case "arr": {
           // Una cadena no se puede desestructurar por índice sin pasar por
           // su lista de caracteres (los índices de JS son puntos de código).
-          let fuente = base;
+          // `de`, no `base`: `base` es la fuente del patrón más externo y está
+          // capturada por el cierre; en `[[a, b] = [8, 9]] = []` enlazaría `a`
+          // contra el arreglo vacío en vez de contra el defecto aplicado.
+          let fuente = de;
           if (origen && this.pistaDe(origen) === "str") {
             fuente = this.nueva("it");
             this.linea(`local ${fuente} = J.iterador(${base});`);
@@ -772,11 +809,11 @@ class Traductor {
                 if (otro === pr || otro.key.k !== "str") continue;
                 excluidas.push(this.cadenaLua(otro.key.v));
               }
-              abrir(pr.pat, `J.restObj(${base}, {${excluidas.join(", ")}})`, false);
+              abrir(pr.pat, `J.restObj(${de}, {${excluidas.join(", ")}})`, false);
               continue;
             }
             const clave = pr.computed ? this.expr(pr.key) : pr.key.k === "str" ? this.cadenaLua(pr.key.v) : this.expr(pr.key);
-            abrir(pr.pat, `${base}[${clave}]`, consteLocal);
+            abrir(pr.pat, `${de}[${clave}]`, consteLocal);
           }
           return;
         }
@@ -831,9 +868,26 @@ class Traductor {
     this.selfActual = necesitaSelf;
     this.claseActual = null;
 
+    // Lista limpia antes de `paramsDe`: lo que apunte ése son los parámetros de
+    // ESTA función (los que traen desestructuración o defecto, y el `...` con
+    // nombre), y aquí abajo se convierten en locales de su cuerpo. Si se
+    // dejaran en la lista común, la siguiente función traducida se los
+    // encontraría y emitiría un `J.args(...)` que no declara `...`.
+    this.temporalesParams = [];
+    this.temporalesResto = [];
     const args = this.paramsDe(fn, necesitaSelf);
+    const binds = this.temporalesParams;
+    const rest = this.temporalesResto;
+    this.temporalesParams = [];
+    this.temporalesResto = [];
     this.linea(`function (${args})`);
     this.nivel++;
+    for (const r of rest) {
+      // `J.args(...)` devuelve ARREGLO con los envoltorios de `J.despl` aplastados.
+      // En método hay que quitar el receptor, que en Lua va de primero.
+      this.linea(`local ${r.nombre} <const> = J.args(${necesitaSelf ? "select(2, ...)" : "..."});`);
+    }
+    for (const t of binds) this.desarma(t.pat, t.tmp, "local", false, null);
     if (fn.body instanceof Array) this.sentencias(fn.body);
     else this.linea(`return ${this.expr(fn.body as JExpr)};`);
     this.nivel--;
@@ -910,8 +964,16 @@ class Traductor {
       // El constructor: `super` implícito cuando hay base + campos de instancia.
       const paramsCtor = ctor ? this.paramsDe(ctor.fn!, true) : "";
       const sinSelf = paramsCtor === "self" ? "" : paramsCtor.replace(/^self, /, "");
+      const bindsC = this.temporalesParams;
+      const restC = this.temporalesResto;
+      this.temporalesParams = [];
+      this.temporalesResto = [];
       this.linea(`local function ${nombreCtor}(self${sinSelf ? ", " + sinSelf : ""})`);
       this.nivel++;
+      // Igual que en `fnComoExpr`: los parámetros con desestructuración, con
+      // defecto, y el `...` con nombre se enlazan al principio del cuerpo.
+      for (const r of restC) this.linea(`local ${r.nombre} <const> = J.args(select(2, ...));`);
+      for (const t of bindsC) this.desarma(t.pat, t.tmp, "local", false, null);
       if (!ctor && cls.superClass) this.linea(`J.super(${base}, self);`);
       for (const m of camposInst) {
         this.linea(`self.${this.propSegura(m.key.k === "str" ? m.key.v : "?")} = ${this.expr(m.value!)};`);
@@ -1172,6 +1234,9 @@ class Traductor {
     const x = this.expr(e.e);
     switch (e.op) {
       case "-":
+        // `-0` no puede salir `(-0)`: en Lua el cero entero no tiene signo y
+        // `String(-0)` perdería el "-0" de JavaScript. Se va por el prelude.
+        if (e.e.k === "num" && e.e.v === 0) return "J.neg(0)";
         return this.probablementeNumero(e.e) ? `(-${x})` : `J.neg(${x})`;
       case "+":
         return this.probablementeNumero(e.e) ? x : `J.num(${x})`;

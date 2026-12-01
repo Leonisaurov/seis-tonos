@@ -359,12 +359,25 @@ recortado es idéntica, y que los dos **se ejecutan igual** en un `vm`.
   manejan con `s:metodo(...)`** sino con `J.met("metodo", s)` / `J.strLen`. Los
   casos que aún chocan contra eso son la mayoría de los 44 pendientes.
 - `node scripts/test-j2l.mjs` — los casos de `scripts/js-cases.mjs` traducidos
-  con `src/jsToLua.ts` y ejecutados sobre el prelude, contra Node. Hoy 27/32;
-  los 5 que faltan son huecos del **traductor**, no del prelude: emite `(-0)`
-  (entero, pierde el signo cero), repite la llamada con efectos
-  (`b:splice(1,2)` dos veces), no traduzca los parámetros destructurados ni con
-  valor por defecto, y emite `{}` en vez de `J.obj()` para los literales (las
-  claves numéricas crudas no coinciden con las cadenas de `Object.keys`).
+  con `src/jsToLua.ts` y ejecutados sobre el prelude, contra Node. Hoy **30/32**
+  (12 rechazos verificados + 18 programas con salida idéntica byte a byte).
+  Quedan dos: `arreglos` (métodos del prelude: `reverse`/`concat`) y `proyecto`
+  (una excepción JS que escapa sin capturar).
+- Cuatro huecos del traductor que tapó la prueba diferencial, y que hay que
+  respetar al tocar `src/jsToLua.ts`:
+  - un literal de función que pasa por `paren` **pierde los paréntesis**, y
+    `function() … end()` no es Lua (hace falta `(function() … end)()`);
+  - los parámetros con desestructuración o con valor por defecto, y el `...` con
+    nombre, se apuntan en `temporalesParams`/`temporalesResto` y se enlazan al
+    principio del cuerpo. La lista se **limpia antes de `paramsDe`**: si se
+    restaura la del padre, la función siguiente emite un `J.args(...)` en una
+    función sin `...` (`cannot use '...' outside a vararg function`);
+  - `desarma` enlaza los patrones anidados contra `de`, **no** contra `base`:
+    `base` es la fuente del patrón más externo (capturada por el cierre) y en
+    `[[a, b] = [8, 9]] = []` enlazaba `a` contra el arreglo vacío;
+  - los temporales de `nueva()` se comprueban contra los identifiers del fuente
+    (`registrarNombres`): si un `p1` propio coincide con una variable, sale Lua
+    válido que declara otra cosa y el fallo aparece como salida distinta.
 - Tras tocar `lua/jsrt.lua`: `node scripts/embed-lua.mjs` (entra en
   `src/luaSources.ts` como los demás) y `node scripts/check-lua.mjs`, que sigue
   verde — el prelude no forma parte del paquete del navegador.
