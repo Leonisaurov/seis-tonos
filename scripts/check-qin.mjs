@@ -121,9 +121,15 @@ for (const label of names) {
     problems.push(`no existe la zona táctil: ${label}`);
     continue;
   }
-  await wait(650);
   const target = `qin-${label.match(/Cuerda (\d+)/)[1]}-${label.match(/punto (\d+)/)[1]}`;
-  const st = await frameState(target);
+  // El WAV puede tardar en llegar: se espera a que el reproductor nativo
+  // exista y avance, en vez de confiar en un tiempo fijo.
+  let st = {};
+  for (let intento = 0; intento < 12; intento++) {
+    await wait(250);
+    st = await frameState(target);
+    if (!st.falta && !st.cruzado && !st.sin && st.paused === false && st.t > 0) break;
+  }
   const ok = !st.falta && !st.cruzado && !st.sin && st.paused === false && st.t > 0 && !st.err;
   results.push({ label, target, ...st, ok, caja: { w: Math.round(box.w), h: Math.round(box.h) } });
   if (!ok) problems.push(`${label} (${target}): ${JSON.stringify(st)}`);
@@ -137,11 +143,21 @@ if (results.length) {
 }
 
 // --- repetir reinicia la nota ---------------------------------------------
+// Espera a que el reproductor de ese marco avance de verdad.
+const waitPlaying = async (name, minT = 0.2) => {
+  let st = {};
+  for (let i = 0; i < 16; i++) {
+    await wait(250);
+    st = await frameState(name);
+    if (!st.falta && !st.cruzado && !st.sin && st.paused === false && st.t > minT) return st;
+  }
+  return st;
+};
+
 const repeat = names[3];
 const t1 = `qin-${repeat.match(/Cuerda (\d+)/)[1]}-${repeat.match(/punto (\d+)/)[1]}`;
 await clickHit(repeat);
-await wait(1400);
-const before = await frameState(t1);
+const before = await waitPlaying(t1, 0.8);
 await clickHit(repeat);
 await wait(320);
 const after = await frameState(t1);
@@ -152,12 +168,13 @@ if (!restarted) problems.push(`repetir no reinicia (${before.t} -> ${after.t})`)
 // --- dos cuerdas a la vez --------------------------------------------------
 const a = names[0];
 const b = names[names.length - 1];
+const nameA = `qin-${a.match(/Cuerda (\d+)/)[1]}-${a.match(/punto (\d+)/)[1]}`;
+const nameB = `qin-${b.match(/Cuerda (\d+)/)[1]}-${b.match(/punto (\d+)/)[1]}`;
 await clickHit(a);
-await wait(250);
+await waitPlaying(nameA);
 await clickHit(b);
-await wait(600);
-const sa = await frameState(`qin-${a.match(/Cuerda (\d+)/)[1]}-${a.match(/punto (\d+)/)[1]}`);
-const sb = await frameState(`qin-${b.match(/Cuerda (\d+)/)[1]}-${b.match(/punto (\d+)/)[1]}`);
+const sb = await waitPlaying(nameB);
+const sa = await frameState(nameA);
 const together = sa.paused === false && sb.paused === false && sa.t > 0 && sb.t > 0;
 console.log(`dos a la vez: ${a.match(/Cuerda (\d+)/)[1]} en ${sa.t}s, ${b.match(/Cuerda (\d+)/)[1]} en ${sb.t}s -> ${together}`);
 if (!together) problems.push(`no suenan dos a la vez: ${JSON.stringify({ sa, sb })}`);

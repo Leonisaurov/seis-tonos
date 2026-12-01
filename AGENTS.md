@@ -36,3 +36,45 @@ Página de los seis tonos del cantonés, escrita entera en Lua. Un intérprete e
   la menor (110, 131, 165, 196, 220 Hz) para que todo suene afinado.
 - Las cuerdas son Karplus-Strong (`stringVoice` en `lua/audio.lua`), no senos
   sumados: así el ataque es de cuerda y la nota se apaga sola.
+
+## El guqin tocable (`lua/qin.lua`)
+
+- 7 cuerdas (sol2 la2 do3 re3 mi3 sol3 la3) × 7 puntos = **49 WAV**
+  `qin-S-P.wav`. Más tonos, palabras, cinco alturas y la pieza: **67 WAV**.
+- Sin JavaScript: cada punto es un `<a href="audio/qin-S-P.wav"
+  target="qin-S-P">` que navega un `<iframe>` oculto; el navegador crea ahí su
+  reproductor nativo y suena. Volver a pulsar reinicia y dos cuerdas se
+  superponen. Los 49 marcos se declaran una vez (`qin.frames()`) y las dos
+  maquetas los comparten.
+- Dos maquetas: `wide` (horizontal, escritorio) y `narrow` (vertical, ≤720 px).
+  **Un iframe no puede vivir dentro de un SVG**, por eso las zonas táctiles son
+  HTML superpuesto con `position:absolute` sobre el dibujo.
+- Geometría en unidades del lienzo: `from/to` (parte que vibra), `mid`
+  (eje), `half` (media anchura máxima), `gap0/gap1` (separación de cuerdas en
+  cada extremo), `headPad/tailPad` (lomo antes de cejilla y después del puente)
+  y `tip` (redondeo de cada punta). El perfil es la tabla `SHAPE`, de 0 a 1.
+- El cuerpo queda en ~4,2:1 de proporción: más achaparrado que un guqin real,
+  pero es el mínimo para que siete cuerdas se puedan pulsar con el dedo.
+- Herramientas para juzgar el dibujo **sin capturas** (no puedo ver imágenes):
+  - `scripts/sketch-qin.mjs`: silueta en ASCII rellenando el polígono.
+  - `scripts/profile-qin.mjs`: ancho del cuerpo en diez tramos y bordes en
+    ASCII, muestreando con `getPointAtLength` (las curvas cuentan).
+  - `scripts/measure-qin.mjs`: proporción, nombres que pisan la madera, cajas
+    táctiles. Cambia a 390 px para medir la maqueta vertical.
+- `scripts/check-qin.mjs` prueba el sonido de verdad: pulsa cada punto con
+  clics reales de CDP y espera a que el reproductor del marco avance. Escribe
+  `test-results/qin.{json,md}`.
+- Las zonas táctiles llevan `min-width/min-height` (24 px, 32 px en móvil)
+  porque el dibujo se encoge en tableta y quedaban por debajo del dedo.
+
+## Cosas que se rompen al reiniciar el entorno
+
+- El remote `origin` desaparece: `git remote add origin
+  https://github.com/Leonisaurov/seis-tonos.git`.
+- Los WAV grandes se pierden del árbol de trabajo: `node scripts/build-audio.mjs`
+  los regenera todos (unos 5 min). Lánzalo en `tmux`, no con `&`.
+- El binario de Lua se pierde: `cd ~/.cache/lua/lua-5.4.7 && make linux`
+  (la variante `linux-readline` falla en esta imagen).
+- Chromium: arrancarlo en tmux en el puerto 9231 y usar `CDP_PORT=9231`.
+- El shell corta a los 90 s: las pruebas de sonido largas van en tmux con el
+  resultado a un archivo.
