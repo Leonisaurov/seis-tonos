@@ -1160,11 +1160,15 @@ class Traductor {
       return `${obj}.${prop}`;
     }
     const clave = this.expr(e.prop);
-    if (pista === "str" || pista === "?" || pista === "nil") {
-      const directo = `J.at(${obj}, ${clave})`;
-      return e.optional ? `(${obj} == nil and nil or ${directo})` : directo;
-    }
-    const directo = `${obj}[${clave}]`;
+    // Acceso con corchetes: se pasa por `J.at`, que es `J.prop`. En JavaScript
+    // `o[5]` y `o["5"]` son la MISMA propiedad, y aquí no: el índice de una
+    // tabla Lua es el valor que le eches. `porInicio[i] = []` con `i` número y
+    // luego `porInicio[k]` con `k` cadena (porque `Object.keys` da cadenas)
+    // daba `nil` y el error salía tres líneas más lejos. Se conserva el índice
+    // crudo cuando el receptor es arreglo sabido y la clave es entera: allí las
+    // claves son numéricas por los dos lados y el Lua generado se lee mejor.
+    const entero = /^\d+$/.test(clave.trim());
+    const directo = pista === "arr" && entero ? `${obj}[${clave}]` : `J.at(${obj}, ${clave})`;
     return e.optional ? `(${obj} == nil and nil or ${directo})` : directo;
   }
 

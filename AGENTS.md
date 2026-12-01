@@ -381,7 +381,12 @@ recortado es idéntica, y que los dos **se ejecutan igual** en un `vm`.
     `[[a, b] = [8, 9]] = []` enlazaba `a` contra el arreglo vacío;
   - los temporales de `nueva()` se comprueban contra los identifiers del fuente
     (`registrarNombres`): si un `p1` propio coincide con una variable, sale Lua
-    válido que declara otra cosa y el fallo aparece como salida distinta.
+    válido que declara otra cosa y el fallo aparece como salida distinta;
+  - **el acceso con corchetes va por `J.at`** (que es `J.prop`), no por `o[k]`
+    crudo: en JavaScript `o[5]` y `o["5"]` son la misma propiedad y en Lua son
+    dos claves distintas. `porInicio[i] = []` (número) leído después con la
+    cadena que devuelve `Object.keys` daba `nil`. Se conserva el índice crudo
+    sólo con receptor arreglo sabido y clave entera literal.
 - Tras tocar `lua/jsrt.lua`: `node scripts/embed-lua.mjs` (entra en
   `src/luaSources.ts` como los demás) y `node scripts/check-lua.mjs`, que sigue
   verde — el prelude no forma parte del paquete del navegador.
