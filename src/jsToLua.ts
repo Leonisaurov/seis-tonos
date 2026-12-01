@@ -1215,12 +1215,18 @@ class Traductor {
         return `${llamado}(${this.arguementos(e.args)})`;
       }
       const clave = prop !== null ? this.cadenaLua(prop) : this.expr(callee.prop);
-      if (obj.includes("\n")) {
-        // El receptor ocupa varias líneas (lleva una función dentro): si se
-        // copia dos veces se duplica el literal y se rompe el paréntesis.
+      // Un receptor que no es una variable (lleva una llamada, o un literal de
+      // función multi-línea) NO puede copiarse dos veces: `J.met(o,"m")(o, …)`
+      // con `o` una llamada con efectos ejecuta dos veces. `b.splice(1,2)`
+      // devolvía [4,5] y dejaba b = [1] en la segunda pasada. Se guarda en un
+      // temporal dentro de un IIFE, que es además la forma legible.
+      if (obj.includes("\n") || /[(`]/.test(obj)) {
         const r = this.nueva("r");
         const m = this.nueva("m");
-        const interior = `local ${r} = ${obj}; local ${m} = J.met(${r}, ${clave}); return ${m}(${r}${e.args.length ? ", " + this.arguementos(e.args) : ""});`;
+        const kk = /[(`]/.test(clave) ? this.nueva("k") : null;
+        const cabecera = kk ? `local ${kk} = ${clave};` : "";
+        const nombreClave = kk ?? clave;
+        const interior = `local ${r} = ${obj}; ${cabecera}local ${m} = J.met(${r}, ${nombreClave}); return ${m}(${r}${e.args.length ? ", " + this.arguementos(e.args) : ""});`;
         return `(function() ${interior.replace(/\n/g, "\n" + "  ".repeat(this.nivel + 1))} end)()`;
       }
       const resuelto = `J.met(${obj}, ${clave})`;

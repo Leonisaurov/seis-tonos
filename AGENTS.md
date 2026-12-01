@@ -363,10 +363,10 @@ recortado es idéntica, y que los dos **se ejecutan igual** en un `vm`.
   manejan con `s:metodo(...)`** sino con `J.met("metodo", s)` / `J.strLen`. Los
   casos que aún chocan contra eso son la mayoría de los 44 pendientes.
 - `node scripts/test-j2l.mjs` — los casos de `scripts/js-cases.mjs` traducidos
-  con `src/jsToLua.ts` y ejecutados sobre el prelude, contra Node. Hoy **30/32**
-  (12 rechazos verificados + 18 programas con salida idéntica byte a byte).
-  Quedan dos: `arreglos` (métodos del prelude: `reverse`/`concat`) y `proyecto`
-  (una excepción JS que escapa sin capturar).
+  con `src/jsToLua.ts` y ejecutados sobre el prelude, contra Node. Hoy **32/32**
+  (12 rechazos verificados + 20 programas con salida idéntica byte a byte).
+  Con el prelude completo, los casos `pendiente` de `test-jsrt.mjs` (44) son lo
+  único que queda abierto en esta línea de trabajo.
 - Cuatro huecos del traductor que tapó la prueba diferencial, y que hay que
   respetar al tocar `src/jsToLua.ts`:
   - un literal de función que pasa por `paren` **pierde los paréntesis**, y
