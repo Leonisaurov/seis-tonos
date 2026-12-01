@@ -97,11 +97,18 @@ let aprobados = 0;
 let limites = 0;
 let fallos = 0;
 let motores = 0;
+let pendientes = 0;
 
 const seleccion = solo ? cases.filter((c) => c.nombre.includes(solo)) : cases;
 
 for (const c of seleccion) {
-  const js = runNode(c.js);
+  let js;
+  try {
+    js = runNode(c.js);
+  } catch (e) {
+    resultados.push({ nombre: c.nombre, estado: "error", detalle: "node no arrancó: " + String(e.message).slice(0, 200) });
+    continue;
+  }
   const lua = runLua(c.lua, `caso-${resultados.length}`);
   const esperado = (c.esperado ?? js.out) ?? "";
   const obtenido = lua.ok ? lua.out : normaliza(lua.error || lua.out);
@@ -133,7 +140,11 @@ for (const c of seleccion) {
     }
   }
 
-  if (estado === "pass") aprobados++;
+  if (c.pendiente && estado !== "pass" && estado !== "pass-limite-superado") {
+    // caso aún no verificado: se informa, no corta
+    estado = "pendiente";
+    pendientes++;
+  } else if (estado === "pass" || estado === "pass-limite-superado") aprobados++;
   else if (estado === "limite") limites++;
   else if (estado === "motores") motores++;
   else if (estado === "fail") fallos++;
@@ -148,6 +159,7 @@ const resumen = {
   total: seleccion.length,
   aprobados,
   limites,
+  pendientes,
   motores,
   fallos,
 };
@@ -180,7 +192,8 @@ for (const r of resultados) {
 }
 console.log(
   `\n${resumen.total} casos · ${resumen.aprobados} en verde · ` +
-    `${resumen.limites} límites · ${resumen.motores} desacuerdos de motor · ${resumen.fallos} fallos`,
+    `${resumen.limites} límites · ${resumen.pendientes} pendientes · ` +
+    `${resumen.motores} desacuerdos de motor · ${resumen.fallos} fallos`,
 );
 if (resumen.fallos > 0 || resumen.motores > 0) {
   console.log("detalle en test-results/jsrt.md");

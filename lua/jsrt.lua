@@ -35,6 +35,50 @@
   · `Map`/`Set` → tabla con metatabla `J.MAPA` / `J.SETA`.
   LÍMITE: un arreglo con una propiedad llamada `n` colisiona con la longitud.
 
+  ---------------------------------------------------------------------------
+  CONVENIOS QUE USA EL LUA GENERADO (src/jsToLua.ts)
+  ---------------------------------------------------------------------------
+  · Llamada:  `f(J.despl(v))` expande; `J.arr(1, J.despl(v), 2)` aplana en el
+    literal; `J.ext(v)` es `[...v]` suelto. No hace falta J.args para llamar.
+  · `local ns = J.args(...)`  ->  ARREGLO JavaScript (índice 0..n-1). Para
+    recibir los valores sueltos, `J.argsMulti(...)`. `J.argsRest` es alias.
+  · `for (const x of it)`  ->  `for _, x in J.it(it)`: J.it devuelve una FUNCIÓN
+    (Lua sólo admite una función como iterador del `for`). Para encadenar
+    métodos se usa la tabla: `J.iterador(v):map(f)`, `:join(",")`.
+  · Propiedades: `J.prop/J.at/J.escribe/J.borra/J.pertenece/J.claves/J.rest/
+    J.restObj/J.extinto`. `J.extinto(dst, a, b)` copia varios orígenes
+    (`{...a, ...b}`) y un Map/Set no aporta nada, como en JS.
+  · Métodos: `J.met(o,"m")` devuelve la función CRUDa con el receptor como
+    primer argumento: `(J.met(s,"slice"))(s,1)`. Con `.` sobre la cadena vale
+    `"abc":slice(1)` porque el prelude amplía la metatabla de `string`; sobre
+    números y booleanos no hay atajo y hay que usar J.met.
+  · LÍMITE de sintaxis: los nombres que son palabras reservadas de Lua se
+    escriben entre corchetes — `(J.met(s,"repeat"))(s,2)` — porque `s:repeat(2)`
+    no compila. Lo mismo para `end`, `in`, `not`…
+  · Clases: `J.clase(base, ctor)` (base nil = J.OBJETO), `J.nuevo`, `J.super`,
+    `J.SUPER` (llamable y indexable: funciona desde el marco del constructor,
+    que `J.nuevo` empuja), `J.campo`, `J.campoEstatico`, `J.instanceOf`.
+  · Errores: `Error`, `TypeError`, `RangeError`, `SyntaxError`, `ReferenceError`,
+    `EvalError`, `URIError` son clases globales (también `J.Error`, …), así que
+    `J.nuevo(Error,"x")`, `e.name`, `e.message`, `e instanceof Error` y
+    `console.log(e)` («Error: x») se comportan como en JavaScript.
+    `J.errorAJS(v)` quita los prefijos `archivo:línea:` de Lua y saca el nombre;
+    si `v` es una cadena que no parece un error la devuelve tal cual, que es
+    justo lo que hace `throw "adios"`.
+  · Colecciones: `J.map`/`J.set` y sus métodos por `J.met` o con dos puntos
+    (`m:forEach(f)`, `m.size`). Iterar: `for _, v in J.it(mapa)`.
+  · Números: `J.String(n)`, `n` con `J.met(n,"toFixed")`, `J.Math` (incluidos
+    clz32/imul/fround con redondeo al par), `J.parseInt` respeta 0x/0b/0o,
+    `J.parseFloat` toma el prefijo numérico.
+  · `console.log/warn/error/info` formatea como `util.inspect` de Node. LÍMITE:
+    el corte a multilínea es un umbral de 71 caracteres; Node usa una heurística
+    que además depende del número y el tamaño de las entradas, así que para
+    contenedores largos el corte puede diferir (el contenido no).
+  · `J.cierra(f)` para `finally`, con `<close>`.
+  · Objetos: en una tabla SIN metatabla `J.escribe` guarda también la forma de
+    cadena de una clave numérica, para que `o[5]` y `o["5"]` coincidan aunque el
+    Lua generado indexee de una de las dos maneras.
+
   En el resto del archivo, cada función del contrato lleva encima su firma y un
   ejemplo de uso desde el Lua generado.
 ]]
@@ -185,13 +229,14 @@ local function cpLen(s)
   return #trozos(s) - 1
 end
 
+--- Subcadena en puntos de código, intervalo `[desde, hasta)` 0-based.
 local function cpSub(s, desde, hasta)
   local o = trozos(s)
   local n = #o - 1
-  if desde < 1 then desde = 1 end
-  if hasta > n + 1 then hasta = n + 1 end
+  if desde < 0 then desde = 0 end
+  if hasta > n then hasta = n end
   if hasta <= desde then return "" end
-  return string.sub(s, o[desde], o[hasta] - 1)
+  return string.sub(s, o[desde + 1], o[hasta + 1] - 1)
 end
 
 --- Punto de código en el índice 0-based `i`, o nil.
@@ -428,6 +473,14 @@ function J.str(v)
     if m == ARRA then return J._join(v, ",") end
     if m == MAPA then return "[object Map]" end
     if m == SETA then return "[object Set]" end
+    if m == ERROR_MT then return tostring(v) end
+    -- toString() de la clase, si la tiene (String(obj) usa toString en JavaScript)
+    local f = J.met(v, "toString")
+    if type(f) == "function" then
+      local r = f(v)
+      if type(r) == "string" then return r end
+      if type(r) == "number" then return numAstr(canon(r)) end
+    end
     return "[object Object]"
   end
   return tostring(v)
@@ -834,18 +887,34 @@ end
 --- Lua generado escribe `f(x, J.despl(v), y)`, la llamada correcta es
 --- `f(J.args(x, J.despl(v), y))`: devuelve los valores ya extendidos.
 function J.args(...)
+  -- `function f(...ns)` se traduce por `local ns = J.args(...)`: un arreglo de
+  -- JavaScript con índices desde 0 y los envoltorios de `J.despl` aplastados.
+  -- Para expandir en una llamada no hace falta: `f(J.despl(v))` ya se expande.
   local cnt = select("#", ...)
-  local out = {}
+  local llano, m = {}, 0
   for i = 1, cnt do
     local v = select(i, ...)
-    if getmetatable(v) == DESPL then
+    if type(v) == "table" and getmetatable(v) == DESPL then
       local items = J.iterador(rawget(v, "val"))
-      for k = 0, largo(items) - 1 do out[#out + 1] = rawget(items, k) end
+      for k = 0, largo(items) - 1 do
+        m = m + 1
+        llano[m] = rawget(items, k)
+      end
     else
-      out[#out + 1] = v
+      m = m + 1
+      llano[m] = v
     end
   end
-  return table.unpack(out, 1, #out)
+  return J.arr(table.unpack(llano, 1, m))
+end
+
+--- Los mismos argumentos, devueltos como valores sueltos para `f(J.argsMulti(...))`.
+function J.argsMulti(...)
+  local arr = J.args(...)
+  local n = largo(arr)
+  local out = {}
+  for i = 0, n - 1 do out[i + 1] = rawget(arr, i) end
+  return table.unpack(out, 1, n)
 end
 
 --- Igual que J.args pero devuelve una tabla 1-based con `n` (para guardarla).
@@ -929,9 +998,20 @@ function J.iterador(v)
   return J._lanzaTypeError(v .. " is not iterable")
 end
 
---- Alias que usa el traductor en `for (const x of …)`.
+--- Alias que usa el traductor en `for (const x of …)`: devuelve una FUNCIÓN de
+--- Lua, que es lo único que admite el `for` genérico; los índices van desde 0 y
+--- el valor es el segundo retorno. Para encadenar métodos (`:map`, `:join`) se
+--- usa `J.iterador(v)`, que da la tabla-array correspondiente (Lua no permite
+--- ponerle metatabla a una función, así que las dos cosas en un solo valor
+--- serían imposibles). Índices desde 0 y el valor como segundo retorno.
 function J.it(v)
-  return J.iterador(v)
+  local lista = J.iterador(v)
+  local n = largo(lista)
+  return function(_, i)
+    local j = (i == nil) and 0 or (i + 1)
+    if j >= n then return nil end
+    return j, rawget(lista, j)
+  end
 end
 
 -- ------------------------------------------------------------------ internos
@@ -942,19 +1022,27 @@ local function empuja(t, v)
   ponLargo(t, n + 1)
 end
 
---- Lista de valores de un varargs, con los envoltorios de `...` ya extendidos.
-local function desdeVarargs(...)
-  local r = J.arr()
+--- Lista 1-based con los envoltorios de `...` ya extendidos (la usan `Math.max`,
+--- `push`, `J.arr`, …).
+function J._varargs(...)
   local cnt = select("#", ...)
+  local out = {}
   for i = 1, cnt do
     local v = select(i, ...)
     if getmetatable(v) == DESPL then
       local items = J.iterador(rawget(v, "val"))
-      for k = 0, largo(items) - 1 do empuja(r, rawget(items, k)) end
+      for k = 0, largo(items) - 1 do out[#out + 1] = rawget(items, k) end
     else
-      empuja(r, v)
+      out[#out + 1] = v
     end
   end
+  return out
+end
+
+local function desdeVarargs(...)
+  local r = J.arr()
+  local vs = J._varargs(...)
+  for i = 1, #vs do empuja(r, vs[i]) end
   return r
 end
 
@@ -1169,6 +1257,94 @@ function MET_ARR.unshift(t, ...)
   return n + k
 end
 
+--- `flat([profundidad])`: aplana subarreglos (por índice, como JavaScript).
+function MET_ARR.flat(t, profundidad)
+  local d = (profundidad == nil) and 1 or enteroInf(profundidad)
+  local r = J.arr()
+  local function meter(x, nivel)
+    if nivel > 0 and type(x) == "table" and (getmetatable(x) == ARRA or J.esMapa(x) or J.esSet(x)) then
+      local items = J.iterador(x)
+      for i = 0, largo(items) - 1 do meter(rawget(items, i), nivel - 1) end
+    else
+      empuja(r, x)
+    end
+  end
+  local n = largo(t)
+  for i = 0, n - 1 do
+    if rawget(t, i) ~= nil then meter(rawget(t, i), d) end
+  end
+  return r
+end
+
+--- `flatMap(f)`: `map` + `flat(1)`.
+function MET_ARR.flatMap(t, fn, esto)
+  local m = MET_ARR.map(t, fn, esto)
+  return MET_ARR.flat(m, 1)
+end
+
+--- `copyWithin(destino, inicio[, hasta])`.
+function MET_ARR.copyWithin(t, destino, inicio, hasta)
+  local n = largo(t)
+  local function ent(v, pred)
+    if v == nil then return pred end
+    local x = enteroInf(v)
+    if x ~= x then return 0 end
+    if x < 0 then x = n + x end
+    if x < 0 then x = 0 elseif x > n then x = n end
+    return x
+  end
+  local d = ent(destino, 0)
+  local i = ent(inicio, d)
+  local f = (hasta == nil) and n or ent(hasta, n)
+  local cuenta = math.min(f - i, n - d)
+  if cuenta <= 0 then return t end
+  local copia = {}
+  for k = 0, cuenta - 1 do copia[k] = rawget(t, i + k) end
+  for k = 0, cuenta - 1 do
+    if copia[k] == nil then
+      rawset(t, tostring(d + k), nil)
+    else
+      rawset(t, d + k, copia[k])
+    end
+  end
+  return t
+end
+
+function MET_ARR.keys(t)
+  local r = J.arr()
+  for i = 0, largo(t) - 1 do empuja(r, i) end
+  return r
+end
+
+function MET_ARR.values(t)
+  local r = J.arr()
+  for i = 0, largo(t) - 1 do empuja(r, rawget(t, i)) end
+  return r
+end
+
+function MET_ARR.entries(t)
+  local r = J.arr()
+  for i = 0, largo(t) - 1 do empuja(r, J.arr(i, rawget(t, i))) end
+  return r
+end
+
+function MET_ARR.findLast(t, fn, esto)
+  local callback = (esto == nil) and fn or function(v, i, a) return fn(esto, v, i, a) end
+  for i = largo(t) - 1, 0, -1 do
+    local el = J.at(t, i)
+    if callback(el, i, t) == true then return el end
+  end
+  return nil
+end
+
+function MET_ARR.findLastIndex(t, fn, esto)
+  local callback = (esto == nil) and fn or function(v, i, a) return fn(esto, v, i, a) end
+  for i = largo(t) - 1, 0, -1 do
+    if callback(J.at(t, i), i, t) == true then return i end
+  end
+  return -1
+end
+
 function MET_ARR.concat(t, ...)
   local r = J.arr()
   for i = 0, largo(t) - 1 do empuja(r, rawget(t, i)) end
@@ -1238,13 +1414,6 @@ function MET_ARR.indexOf(t, buscado, desde)
   if i == INF then return -1 end
   if i < 0 then i = n + i; if i < 0 then i = 0 end end
   i = math.floor(i)
-  if buscado ~= buscado then
-    for k = i, n - 1 do
-      local v = rawget(t, k)
-      if v ~= nil and v ~= v then return k end
-    end
-    return -1
-  end
   for k = i, n - 1 do
     if J.eq(rawget(t, k), buscado) then return k end
   end
@@ -1559,7 +1728,16 @@ local function escribeClave(o, k, v)
 end
 
 OBJETO_MT = {
+  __index = function(o, k)
+    -- `o[3]` y `o["3"]` son la misma propiedad en JavaScript; aquí las claves
+    -- se guardan ya convertidas, así que sólo hace falta convertir la lectura.
+    if type(k) == "number" then
+      return rawget(o, numAstr(canon(k)))
+    end
+    return nil
+  end,
   __newindex = function(o, k, v)
+    if type(k) == "number" then k = numAstr(canon(k)) end
     if v == nil then
       rawset(o, k, nil)
       ordenQuita(o, k)
@@ -1579,24 +1757,32 @@ function J.obj(...)
   local o = setmetatable({}, OBJETO_MT)
   rawset(o, ORD, {})
   local i = 1
+  local function copiaFuente(v)
+    if getmetatable(v) == ARRA then
+      for idx = 0, largo(v) - 1 do
+        local kk = tostring(idx)
+        ordenAade(o, kk)
+        rawset(o, kk, rawget(v, idx))
+      end
+      return
+    end
+    for _, k in J.it(J.claves(v)) do
+      if type(k) ~= "number" then k = tostring(k) end
+      ordenAade(o, k)
+      rawset(o, k, rawget(v, k))
+    end
+  end
   if cnt == 1 then
     local v = select(1, ...)
     if type(v) == "table" then
-      for k, val in pairs(v) do
-        if k ~= ORD and k ~= "n" then
-          ordenAade(o, k)
-          rawset(o, k, val)
-        end
-      end
+      copiaFuente(v)
       return o
     end
   end
   if cnt % 2 == 1 then
     local v = select(1, ...)
     if type(v) == "table" then
-      for k, val in pairs(v) do
-        if k ~= ORD and k ~= "n" then ordenAade(o, k) rawset(o, k, val) end
-      end
+      copiaFuente(v)
       i = 2
     end
   end
@@ -1612,15 +1798,51 @@ function J.obj(...)
   return o
 end
 
---- `{ ...resto }` dentro de un literal de objeto.
-function J.extinto(dst, src)
+--- Claves internas de las tablas del prelude: no son propiedades de JavaScript.
+local function noInterna(k)
+  if k == "length" or k == "n" or k == ORD then return false end
+  return string.byte(k, 1) ~= 1 and string.byte(k, 1) ~= 2
+end
+
+--- `{ ...resto }` dentro de un literal de objeto: copia cada origen en orden.
+--- Acepta varios (`J.extinto(dst, a, b)` = `{...a, ...b}`). Un Map o un Set no
+--- aportan nada enumerable, una cadena aporta sus caracteres por índice y un
+--- arreglo sus elementos; los números y booleanos no aportan nada, igual que en
+--- JavaScript.
+function J.extinto(dst, ...)
   local o = dst
   if o == nil then o = J.obj() end
-  if type(src) == "table" then
-    for k, v in pairs(src) do
-      if k ~= ORD and k ~= "n" then
-        if rawget(o, k) == nil then ordenAade(o, k) end
-        rawset(o, k, v)
+  local cnt = select("#", ...)
+  for i = 1, cnt do
+    local src = select(i, ...)
+    if src ~= nil and src ~= NULO then
+      local mt = getmetatable(src)
+      if type(src) == "table" and (mt == MAPA or mt == SETA) then
+        -- sin propiedades propias enumerables
+      elseif type(src) == "table" then
+        if mt == ARRA then
+          local n = largo(src)
+          for j = 0, n - 1 do
+            local v = rawget(src, j)
+            if v ~= nil then J.escribe(o, j, v) end
+          end
+          for k, v in pairs(src) do
+            if type(k) == "string" and noInterna(k) and not esIndiceNum(k) then
+              J.escribe(o, k, v)
+            end
+          end
+        else
+          for _, k in J.it(J.claves(src)) do
+            local pr = primitivo(k, "string")
+            J.escribe(o, pr, J.prop(src, pr))
+          end
+        end
+      elseif type(src) == "string" then
+        local nn = utf8.len(src)
+        if nn == nil then nn = #src end
+        for j = 0, nn - 1 do
+          J.escribe(o, j, cpSub(src, j, j + 1))
+        end
       end
     end
   end
@@ -1743,7 +1965,26 @@ function J.escribe(o, i, v)
   if m == DESPL then
     return J.escribe(rawget(o, "val"), i, v)
   end
-  if m == MAPA or m == SETA or m == nil or m == OBJETO_MT then
+  if m == nil then
+    -- Tabla Lua cruda (el traductor emite `{}` para un objeto vacío): no hay
+    -- __index que convierta, así que la clave se guarda también en su forma de
+    -- JavaScript. `o[5]` y `o["5"]` son la misma propiedad en JS, y el código
+    -- generado usa indistintamente una y otra.
+    if type(i) == "number" then
+      local txt = numAstr(canon(i))
+      if v == nil then
+        rawset(o, i, nil)
+        rawset(o, txt, nil)
+      else
+        rawset(o, i, v)
+        rawset(o, txt, v)
+      end
+    else
+      rawset(o, i, v)
+    end
+    return v
+  end
+  if m == MAPA or m == SETA or m == OBJETO_MT then
     escribeClave(o, i, v)
     return v
   end
@@ -1754,6 +1995,19 @@ function J.escribe(o, i, v)
 end
 
 --- `delete o[k]` → siempre true en este modelo (nada no configurable).
+function J._borraCruda(o, k)
+  if type(k) == "number" then
+    local txt = numAstr(canon(k))
+    local habia = rawget(o, k) ~= nil or rawget(o, txt) ~= nil
+    rawset(o, k, nil)
+    rawset(o, txt, nil)
+    return habia
+  end
+  local habia = rawget(o, k) ~= nil
+  rawset(o, k, nil)
+  return habia
+end
+
 function J.borra(o, k)
   if o == nil or o == JNULO then return true end
   if type(o) ~= "table" then return true end
@@ -2009,7 +2263,10 @@ function J.nuevo(C, ...)
   local inst = setmetatable({}, C)
   local f = buscaEnClase(C, "constructor")
   if f ~= nil and f ~= ctorVacio then
+    -- con marco: así `super(...)` (J.SUPER) encuentra la clase que se construye
+    local mi = marcoPone(C, inst)
     local r = table.pack(pcall(f, inst, ...))
+    marcoQuita(mi)
     if not r[1] then error(r[2], 0) end
     local v = r[2]
     if esObjetoVal(v) then return v end
@@ -2121,11 +2378,13 @@ end
 -- ERRORES
 -- ================================================================================
 
-local ERROR_MT = {}
+ERROR_MT = {}
 
 function ERROR_MT.__index(e, k)
   if k == "message" then return rawget(e, "\1msg") or "" end
   if k == "name" then return rawget(e, "\1nom") or "Error" end
+  if k == "stack" then return J.str(e) .. "\n\9at <anonymous>" end
+  if k == "constructor" then return { name = rawget(e, "\1nom") or "Error" } end
   if k == "toString" then
     return function() return J.str(e) end
   end
@@ -2183,10 +2442,36 @@ end
 --- Valor de un `catch` a partir del error de Lua: quita el `archivo:línea: ` y
 --- saca el nombre (`TypeError`, `RangeError`, …) cuando el texto lo trae.
 function J.errorAJS(v)
-  if type(v) ~= "string" then return v end
+  if type(v) == "table" then
+    -- ya es un error (o un objeto lanzado con `J.lanza`): se devuelve tal cual
+    local mt = getmetatable(v)
+    if mt == ERROR or mt == ARRA then return v end
+    if rawget(v, "name") ~= nil and rawget(v, "message") ~= nil then return v end
+    -- un objeto de clase Error, TypeError, ... traducido: se toma la clase
+    local cls = rawget(v, "__clase")
+    if cls ~= nil then
+      local nm = rawget(cls, "name")
+      if nm ~= nil and nm ~= "Object" then return v end
+    end
+    return v
+  end
+  if type(v) ~= "string" then return errorJS("Error", J.str(v)) end
   local msg = v
-  local pref = msg:match("^([%w_%.%-]+:%d+:%d+: )")
-  if pref then msg = msg:sub(#pref + 1) end
+  -- El intérprete anteponen `chunk:línea:` o `chunk:línea:columna:` al error;
+  -- JavaScript no. Pueden venir varios prefijos apilados: se quitan todos.
+  local habiaPrefijo = false
+  while true do
+    local pref = string.match(msg, "^[^\n]-:%d+:?%d*: ")
+    if pref == nil then break end
+    habiaPrefijo = true
+    msg = string.sub(msg, #pref + 1)
+  end
+  -- `throw "adios"` en JavaScript llega al catch como la cadena exacta; sólo se
+  -- construye un Error si el texto viene marcado como tal (prefijo del
+  -- intérprete, o «TypeError: …» del propio prelude).
+  if not habiaPrefijo and not string.match(msg, "^%a[%a%d]*Error[:%s]") then
+    return v
+  end
   local nombre = "Error"
   local n = msg:match("^(%a+Error): ")
   if n and NOMBRES_ERROR[n] then
@@ -2202,6 +2487,101 @@ end
 --- Alias que emite el traductor en `catch (e)`.
 function J.pilaError(v)
   return J.errorAJS(v)
+end
+
+-- Clases de error: `new Error("x")`, `J.nuevo(TypeError, "x")`, `e instanceof
+-- Error`. Se emiten como clases normales, así que el Lua generado por
+-- `new Error(...)` —`J.nuevo(Error, …)`— funciona sin caso especial.
+local ErrorBase = J.clase(J.OBJETO, function(self, msg)
+  if msg ~= nil then self.message = J.str(msg) end
+end)
+ErrorBase.name = "Error"
+ErrorBase.message = ""
+function ErrorBase:toString()
+  local m = self.message
+  local n = self.name
+  if m == nil or m == "" then return n end
+  return n .. ": " .. m
+end
+function ErrorBase:valueOf() return J.str(self) end
+ErrorBase.stack = ""
+ErrorBase:fin()
+
+local CLASES_ERROR = { Error = ErrorBase }
+
+local function subError(nombre)
+  local C = J.clase(ErrorBase, function(self, msg)
+    if msg ~= nil then self.message = J.str(msg) end
+  end)
+  C.name = nombre
+  C:fin()
+  CLASES_ERROR[nombre] = C
+  return C
+end
+
+local TypeError_ = subError("TypeError")
+local RangeError_ = subError("RangeError")
+local SyntaxError_ = subError("SyntaxError")
+local ReferenceError_ = subError("ReferenceError")
+local EvalError_ = subError("EvalError")
+local URIError_ = subError("URIError")
+
+-- Un solo modo de fabricar errores: los del propio prelude usan la clase, así
+-- que `instanceof Error`, `.name`, `.message` y `String(e)` valen siempre.
+errorJS = function(nombre, msg)
+  local C = CLASES_ERROR[nombre]
+  if C == nil then
+    return setmetatable({ [ORD] = {}, ["\1nom"] = nombre, ["\1msg"] = msg }, ERROR_MT)
+  end
+  local e = J.nuevo(C, msg)
+  rawset(e, "stack", nombre .. ": " .. (msg or "") .. "\n\9at <anonymous>")
+  return e
+end
+
+--- `Array` como global: `Array.from(iterable)` y `Array.isArray(v)`. El
+--- traductor ya sabe que `from` es `J.iterador`, pero el Lua generado puede
+--- escribir `J.Array.from(...)` y tiene que funcionar igual.
+local matriz = {}
+function matriz.from(v, fn, esto)
+  local arr = J.iterador(v)
+  if fn == nil then return arr end
+  local r = J.arr()
+  for i = 0, largo(arr) - 1 do
+    local x = rawget(arr, i)
+    empuja(r, esto == nil and fn(x, i, arr) or fn(esto, x, i, arr))
+  end
+  return r
+end
+function matriz.of(...) return J.arr(...) end
+matriz.isArray = J.esArreglo
+J.Array = matriz
+_G.Array = matriz
+
+J.Error = ErrorBase
+J.TypeError = TypeError_
+J.RangeError = RangeError_
+J.SyntaxError = SyntaxError_
+J.ReferenceError = ReferenceError_
+J.EvalError = EvalError_
+J.URIError = URIError_
+for nombre, C in pairs(CLASES_ERROR) do
+  rawset(_G, nombre, C)
+end
+
+--- `J.esError(v)`: true para cualquier objeto Error (de clase o del prelude).
+function J.esError(v)
+  if type(v) ~= "table" then return false end
+  if getmetatable(v) == ERROR_MT then return true end
+  -- la cadena de clases: la metatabla de una instancia ES su clase
+  local cls = getmetatable(v)
+  local guardas = 0
+  while cls ~= nil and guardas < 32 do
+    guardas = guardas + 1
+    if CLASES_ERROR[rawget(cls, "name")] ~= nil then return true end
+    local info = CLASE[cls]
+    cls = info and info.base
+  end
+  return false
 end
 
 -- `J.cierra(f)`: objeto con `__close` para `try/finally`.
@@ -2232,7 +2612,7 @@ local function coleccionNueva(mt, inicial)
       if mt == MAPA then
         J._mapaPone(m, J.prop(e, 0), J.prop(e, 1))
       else
-        J._setAade(m, J.prop(e, 0))
+        J._setAade(m, e)
       end
     end
   end
@@ -2250,6 +2630,12 @@ end
 function J._tamano(m)
   return rawget(m, "\1cnt") or 0
 end
+
+-- Indexado directo de una colección: `m:forEach(f)`, `m.size`, `st:has(x)`.
+-- Devuelve lo mismo que J.met, que ya enlaza el receptor y maneja el convenio
+-- "el primer argumento es el receptor" de los métodos traducidos con dos puntos.
+MAPA.__index = function(t, k) return J.met(t, k) end
+SETA.__index = function(t, k) return J.met(t, k) end
 
 function J._mapaPone(m, k, v)
   local kk = normaliza(k)
@@ -2386,6 +2772,30 @@ MET_SETA.entries = function(t)
   return r
 end
 
+-- Puente para que el Lua generado pueda escribir también `"abc":slice(1)`.
+-- respeta la biblioteca `string` de Lua: lo que no es método de JavaScript
+-- sigue resolverse como hasta ahora.
+do
+  local smt = getmetatable("")
+  if smt ~= nil then
+    local original = smt.__index
+    smt.__index = function(s, k)
+      if k == "length" then return cpLen(s) end
+      local m = MET_STR[k]
+      if m ~= nil then
+        -- Se devuelve el método crudo, con el receptor como primer argumento:
+        -- así `"abc":slice(1)` (con dos puntos, que ya pasa el receptor) llega
+        -- como slice("abc", 1). Si se enlazara aquí, el receptor iría dos veces.
+        return m
+      end
+      if type(original) == "table" then
+        return rawget(original, k)
+      end
+      return nil
+    end
+  end
+end
+
 -- ================================================================================
 -- J.met: el método por el tipo del receptor
 -- ================================================================================
@@ -2505,6 +2915,8 @@ local function aMayus(s)
     local c = utf8.codepoint(trozo)
     if c >= 97 and c <= 122 then
       out[#out + 1] = string.char(c - 32)
+    elseif c == 0xDF then
+      out[#out + 1] = "SS"                -- ß → SS (como JavaScript)
     elseif MAYUS[c] then
       out[#out + 1] = utf8.char(MAYUS[c])
     elseif c >= 0xE0 and c <= 0xFE and c ~= 0xF7 and c ~= 0xDF then
@@ -2871,10 +3283,6 @@ local function reemplaza(s, pat, repl, todos)
       trozosOut[#trozosOut + 1] = s:sub(desde)
       break
     end
-    if a == b then
-      -- patrón vacío dentro del bucle (no ocurre: p ~= "")
-      break
-    end
   end
   return table.concat(trozosOut)
 end
@@ -2970,6 +3378,13 @@ local function insp(v, nivel, vistos)
   end
   if tk == "function" then return "[Function (anonymous)]" end
   if tk ~= "table" then return tostring(v) end
+  -- Un Error se muestra como en Node («TypeError: texto»), no como un objeto.
+  if J.esError ~= nil and J.esError(v) then
+    local nm = v.name
+    local ms = v.message
+    if ms == nil or ms == "" then return J.str(nm) end
+    return J.str(nm) .. ": " .. J.str(ms)
+  end
   if vistos[v] then return "[Circular]" end
   local m = getmetatable(v)
   if nivel > PROFUNDIDAD then
@@ -3310,11 +3725,12 @@ function mat.sign(v)
 end
 
 function mat.hypot(...)
-  local cnt = select("#", ...)
+  local vs = J._varargs(...)
+  local cnt = #vs
   local mayor = 0
   local v = {}
   for i = 1, cnt do
-    local x = fl(select(i, ...))
+    local x = fl(vs[i])
     if x ~= x then return NAN end
     x = x < 0 and -x or x
     if x == INF then return INF end
@@ -3338,12 +3754,13 @@ local function menorParaExtremos(a, b)
 end
 
 function mat.max(...)
-  local cnt = select("#", ...)
+  local vs = J._varargs(...)
+  local cnt = #vs
   if cnt == 0 then return -INF end
-  local res = J.num(select(1, ...))
+  local res = J.num(vs[1])
   if res ~= res then return NAN end
   for i = 2, cnt do
-    local x = J.num(select(i, ...))
+    local x = J.num(vs[i])
     if x ~= x then return NAN end
     if menorParaExtremos(res, x) then res = x end
   end
@@ -3351,12 +3768,13 @@ function mat.max(...)
 end
 
 function mat.min(...)
-  local cnt = select("#", ...)
+  local vs = J._varargs(...)
+  local cnt = #vs
   if cnt == 0 then return INF end
-  local res = J.num(select(1, ...))
+  local res = J.num(vs[1])
   if res ~= res then return NAN end
   for i = 2, cnt do
-    local x = J.num(select(i, ...))
+    local x = J.num(vs[i])
     if x ~= x then return NAN end
     if menorParaExtremos(x, res) then res = x end
   end
@@ -3373,6 +3791,68 @@ mat.INFINITY = INF
 mat.NEGATIVE_INFINITY = -INF
 mat.NaN = NAN
 mat.MAX_VALUE = 1.7976931348623157e+308
+--- Valor absoluto de un número. No se usa `math.abs`: el intérprete del
+--- proyecto sólo lo acepta con enteros («number expected, got number» con float).
+function J._absNum(x)
+  if x ~= x then return x end
+  if x < 0 then return -x end
+  if x == 0 then return 0 end          -- -0 pasa a 0, como Math.abs
+  return x
+end
+
+--- `Math.clz32`: ceros a la izquierda del entero de 32 bits sin signo.
+function mat.clz32(v)
+  local n = touint32(v)
+  if n == 0 then return 32 end
+  local c = 0
+  local mask = 1 << 31
+  while mask > 0 and (n & mask) == 0 do
+    c = c + 1
+    mask = mask >> 1
+  end
+  return c
+end
+
+--- `Math.imul`: producto entero de 32 bits con signo.
+function mat.imul(a, b)
+  return toint32(toint32(a) * toint32(b))
+end
+
+--- `Math.fround`: el float32 más cercano.
+function mat.fround(v)
+  local x = fl(v)
+  if x ~= x or x == INF or x == -INF or x == 0 then return x end
+  local neg = x < 0
+  local a = neg and -x or x
+  local e = math.floor(math.log(a) / math.log(2))
+  if e > 127 then return neg and -INF or INF end
+  if e < -126 then
+    -- subnormal: el quantum fijo es 2^-149
+    local q = a / 2 ^ -149
+    local ent = math.floor(q)
+    local frac = q - ent
+    if frac > 0.5 or (frac == 0.5 and ent % 2 ~= 0) then ent = ent + 1 end
+    local r = ent * 2 ^ -149
+    return neg and -r or r
+  end
+  local esc = 2 ^ (e - 23)
+  -- redondeo al par (IEEE 754 round-to-nearest-even), no medio-arriba
+  local q = a / esc
+  local ent = math.floor(q)
+  local frac = q - ent
+  if frac > 0.5 or (frac == 0.5 and ent % 2 ~= 0) then ent = ent + 1 end
+  local r = ent * esc
+  if r > 3.4028235677973366e+38 then return neg and -INF or INF end
+  return neg and -r or r
+end
+
+mat.SQRT2 = 1.4142135623730951
+mat.SQRT1_2 = 0.7071067811865476
+mat.LOG2E = 1.4426950408889634
+mat.LOG10E = 0.4342944819032518
+mat.LN2 = 0.6931471805599453
+mat.LN10 = 2.302585092994046
+
 mat.MIN_VALUE = 5e-324
 mat.EPSILON = 2.220446049250313e-16
 
@@ -3448,6 +3928,81 @@ NUMERO.toString = function(v, radix)
   local rev = {}
   for i = #s, 1, -1 do rev[#rev + 1] = s:sub(i, i) end
   return (neg and "-" or "") .. table.concat(rev)
+end
+
+-- `(123).toFixed` está más abajo; faltan las dos formas de exponente.
+local function expAjustado(a)
+  local e = math.floor(math.log(a) / math.log(10))
+  while a / (10 ^ e) >= 10 do e = e + 1 end
+  while e > -320 and a / (10 ^ e) < 1 do e = e - 1 end
+  return e
+end
+
+--- `Number.prototype.toExponential([digitos])` -> "1.23e-4".
+NUMERO.toExponential = function(v, digits)
+  local x = J.num(v)
+  if x ~= x then return "NaN" end
+  if x == INF then return "Infinity" end
+  if x == -INF then return "-Infinity" end
+  local neg = x < 0 or (x == 0 and 1 / x < 0)
+  local a = J._absNum(x)
+  if a == 0 then
+    local d = (digits == nil) and 0 or math.max(0, math.floor(enteroInf(digits)))
+    return (neg and "-0" or "0") .. (d > 0 and "." .. string.rep("0", d) or "") .. "e+0"
+  end
+  local e = expAjustado(a)
+  local m = a / (10 ^ e)
+  local d
+  if digits == nil then
+    d = 0
+    while d < 17 do
+      if tonumber(string.format("%." .. d .. "e", m)) == m then break end
+      d = d + 1
+    end
+  else
+    d = math.min(100, math.max(0, math.floor(enteroInf(digits))))
+  end
+  local mant, sign, ex = string.match(string.format("%." .. d .. "e", m), "^([%d%.]+)[eE]([%+%-])(%d+)$")
+  if mant == nil then return mant end
+  ex = tonumber(ex)
+  if tonumber(mant) >= 10 then
+    mant = string.format("%.0f", tonumber(mant) / 10)
+    ex = ex + 1
+  end
+  return (neg and "-" or "") .. mant .. "e" .. (e < 0 and "-" or "+") .. J._absNum(e)
+end
+
+--- `Number.prototype.toPrecision(n)`: n cifras significativas. Se formatea el
+-- valor absoluto con `%.n-1e` (la coma flotante de C ya redondea al doble más
+-- cercano, que es lo que hace V8) y luego se cambia de notación.
+NUMERO.toPrecision = function(v, n)
+  local x = J.num(v)
+  if x ~= x then return "NaN" end
+  if x == INF then return "Infinity" end
+  if x == -INF then return "-Infinity" end
+  if n == nil then return numAstr(canon(x)) end
+  local p = math.floor(enteroInf(n))
+  if p < 1 or p > 100 then
+    return J._lanzaRange("toPrecision() argument must be between 1 and 100")
+  end
+  if x == 0 then return "0." .. string.rep("0", p - 1) end
+  local negativos = x < 0 and "-" or ""
+  local txt = string.format("%." .. (p - 1) .. "e", J._absNum(x))
+  local mant, sg, ex = string.match(txt, "^([%d%.]+)[eE]([%+%-])(%d+)$")
+  if mant == nil then return txt end
+  local e = tonumber(sg == "-" and -tonumber(ex) or tonumber(ex))
+  local digitos = string.gsub(mant, "%.", "")
+  if e >= -6 and e < p then
+    if e >= 0 then
+      if #digitos <= e + 1 then
+        return negativos .. digitos .. string.rep("0", e + 1 - #digitos) ..
+          (p - 1 > e and "." .. string.rep("0", p - 1 - e) or "")
+      end
+      return negativos .. string.sub(digitos, 1, e + 1) .. "." .. string.sub(digitos, e + 2)
+    end
+    return negativos .. "0." .. string.rep("0", -e - 1) .. digitos
+  end
+  return negativos .. mant .. "e" .. (e < 0 and "-" or "+") .. J._absNum(e)
 end
 
 NUMERO.valueOf = function(v) return J.num(v) end
@@ -3556,10 +4111,21 @@ function J._parseInt(v, base)
     if r == 0 then r = 10 end
   end
   if r < 2 or r > 36 then return NAN end
-  if r == 16 then
-    if s:sub(1, 2):lower() == "0x" then s = s:sub(3) end
-  elseif r == 10 then
-    if s:sub(1, 2):lower() == "0x" then return NAN end
+  local pre = s:sub(1, 2):lower()
+  if base == nil or (type(base) == "number" and math.floor(base or 0) == 0) then
+    -- sin base explícita (o base 0) mandan los prefijos 0x, 0b y 0o
+    if pre == "0x" then
+      r = 16
+      s = s:sub(3)
+    elseif pre == "0b" then
+      r = 2
+      s = s:sub(3)
+    elseif pre == "0o" then
+      r = 8
+      s = s:sub(3)
+    end
+  elseif r == 16 and pre == "0x" then
+    s = s:sub(3)
   end
   if r == 2 then
     if s:sub(1, 2):lower() == "0b" then s = s:sub(3) end
@@ -3585,8 +4151,39 @@ function J._parseInt(v, base)
   return canon(sign * acc)
 end
 
+--- `parseFloat`: toma el prefijo numérico más largo, como JavaScript (los
+--- caracteres que sobran se ignoran; si no hay prefijo, NaN).
 function J._parseFloat(v)
-  return J.num(J.str(v))
+  local s = recortaJS(J.str(v), "izq")
+  local i = 1
+  local sign = ""
+  if s:sub(1, 1) == "+" or s:sub(1, 1) == "-" then
+    sign = s:sub(1, 1)
+    i = 2
+  end
+  if s:sub(i, i + 7) == "Infinity" then
+    return (sign == "-") and -INF or INF
+  end
+  local ini = i
+  while i <= #s and s:byte(i) >= 48 and s:byte(i) <= 57 do i = i + 1 end
+  local hayEnt = i > ini
+  local hayFrac = false
+  if s:sub(i, i) == "." then
+    hayFrac = true
+    i = i + 1
+    local f = i
+    while i <= #s and s:byte(i) >= 48 and s:byte(i) <= 57 do i = i + 1 end
+    if i > f then hayEnt = true end
+  end
+  if not hayEnt then return NAN end
+  if s:sub(i, i) == "e" or s:sub(i, i) == "E" then
+    local j = i + 1
+    if s:sub(j, j) == "+" or s:sub(j, j) == "-" then j = j + 1 end
+    local d = j
+    while j <= #s and s:byte(j) >= 48 and s:byte(j) <= 57 do j = j + 1 end
+    if j > d then i = j end
+  end
+  return J.num(sign .. s:sub(ini, i - 1))
 end
 
 J.parseInt = J._parseInt
@@ -3722,7 +4319,8 @@ local function escJson(s)
 end
 
 local function serializa(v, vistos, sangria, nuevaLinea, tab, tabulada)
-  if v == nil or v == NULO then return nil end
+  if v == NULO then return "null" end   -- JSON.stringify(null) es "null"
+  if v == nil then return nil end       -- undefined (y las funciones) desaparecen
   local tk = type(v)
   if tk == "boolean" then return v and "true" or "false" end
   if tk == "number" then
@@ -3737,6 +4335,7 @@ local function serializa(v, vistos, sangria, nuevaLinea, tab, tabulada)
   vistos[v] = true
   local r
   local sangra2 = sangria .. tab
+  local sepSangria = (nuevaLinea == "") and "" or " "   -- «"a":1» sin sangría, «"a": 1» con ella
   if getmetatable(v) == ARRA then
     local partes = {}
     for i = 0, largo(v) - 1 do
@@ -3757,7 +4356,7 @@ local function serializa(v, vistos, sangria, nuevaLinea, tab, tabulada)
       local k = rawget(ks, i)
       local s = serializa(J.prop(v, k), vistos, sangra2, nuevaLinea, tab, tabulada)
       if s ~= nil then
-        partes[#partes + 1] = escJson(J.str(k)) .. ":" .. nuevaLinea .. sangra2 .. s
+        partes[#partes + 1] = escJson(J.str(k)) .. ":" .. sepSangria .. s
       end
     end
     if #partes == 0 then
@@ -3929,42 +4528,59 @@ function json.parse(texto)
         i = i + 1
         return table.concat(out)
       elseif c == 92 then
+        local p = i
         i = i + 1
         local e = string.sub(s, i, i)
-        if e == "n" then out[#out + 1] = "\n"
-        elseif e == "t" then out[#out + 1] = "\t"
-        elseif e == "r" then out[#out + 1] = "\r"
-        elseif e == "b" then out[#out + 1] = "\b"
-        elseif e == "f" then out[#out + 1] = "\f"
-        elseif e == '"' then out[#out + 1] = '"'
-        elseif e == "\\" then out[#out + 1] = "\\"
-        elseif e == "/" then out[#out + 1] = "/"
+        if e == "n" then
+          out[#out + 1] = "\n"
+          i = p + 2
+        elseif e == "t" then
+          out[#out + 1] = "\t"
+          i = p + 2
+        elseif e == "r" then
+          out[#out + 1] = "\r"
+          i = p + 2
+        elseif e == "b" then
+          out[#out + 1] = "\b"
+          i = p + 2
+        elseif e == "f" then
+          out[#out + 1] = "\f"
+          i = p + 2
+        elseif e == '"' then
+          out[#out + 1] = '"'
+          i = p + 2
+        elseif e == "\\" then
+          out[#out + 1] = "\\"
+          i = p + 2
+        elseif e == "/" then
+          out[#out + 1] = "/"
+          i = p + 2
         elseif e == "u" then
-          local hex = string.sub(s, i + 1, i + 4)
+          local hex = string.sub(s, p + 2, p + 5)
           local cp = tonumber(hex, 16)
-          if cp == nil then return errorEscape(texto, i + 1) end
+          if cp == nil or #hex < 4 then return errorEscape(texto, p + 2) end
           if cp >= 0xD800 and cp <= 0xDBFF then
-            -- sustituto alto: pide el bajo (UTF-16 como en JavaScript)
-            if string.sub(s, i + 5, i + 6) == "\\u" then
-              local bajo = tonumber(string.sub(s, i + 7, i + 10), 16)
-              if bajo and bajo >= 0xDC00 and bajo <= 0xDFFF then
-                cp = 0x10000 + (cp - 0xD800) * 0x400 + (bajo - 0xDC00)
-                i = i + 10
-              else
-                return errorEmpotrado(texto, i + 7)
-              end
-            else
-              return errorEmpotrado(texto, i + 6)
+            -- sustituto alto: hace falta el bajo (UTF-16, como en JavaScript)
+            if string.sub(s, p + 6, p + 7) ~= "\\u" then
+              return errorEmpotrado(texto, p + 6)
             end
+            local hb = string.sub(s, p + 8, p + 11)
+            local bajo = tonumber(hb, 16)
+            if bajo == nil or bajo < 0xDC00 or bajo > 0xDFFF then
+              return errorEmpotrado(texto, p + 8)
+            end
+            cp = 0x10000 + (cp - 0xD800) * 0x400 + (bajo - 0xDC00)
+            out[#out + 1] = utf8.char(cp)
+            i = p + 12
           elseif cp >= 0xDC00 and cp <= 0xDFFF then
-            return errorEmpotrado(texto, i + 1)
+            return errorEmpotrado(texto, p + 2)
+          else
+            out[#out + 1] = utf8.char(cp)
+            i = p + 6
           end
-          out[#out + 1] = utf8.char(cp)
-          i = i + 4
         else
           return errorEscape(texto, i)
         end
-        i = i + 1
       elseif c < 32 then
         return errorJSfallo(texto, i)
       else
@@ -4079,3 +4695,55 @@ _G.null = NULO
 -- carga con `dofile`), y un `return` tendría que ser la última sentencia del
 -- bloque. El prelude se usa a través del global `J`.
 
+
+-- ================================================================================
+-- ALIADOS DE CONVENIENCIA
+-- ================================================================================
+-- El traductor puede escribir cualquiera de los dos nombres; los que no están en
+-- el contrato explícito existen por si `emit.ts` los prefiere en inglés.
+J.typeof = J.tipoDe
+J.throw = J.lanza
+J.new = J.nuevo
+J.newArray = J.arr
+J.newObject = J.obj
+J.get = J.prop
+J.put = J.escribe
+J.delete = J.borra
+J.inOp = J.pertenece
+J.keys = J.claves
+J.instanceof = J.instanceOf
+J.eqeq = J.eq
+J.eqeqeq = J.strictEq
+J.ne = function(a, b) return not J.eq(a, b) end
+J.neq = function(a, b) return not J.strictEq(a, b) end
+
+--- `i++` y `--i` sobre una ranura de contenedor: devuelven el valor de la
+--- expresión y dejan el contenedor actualizado. Para un local de Lua el
+--- traductor necesita dos sentencias (`v = J.preInc(v)` basta para `++v`;
+--- `i++` sobre un local se escribe `local _ = i; i = J.inc(i)`).
+function J.postInc(o, k)
+  local v = J.prop(o, k)
+  J.escribe(o, k, J.add(v, 1))
+  return v
+end
+
+function J.preInc(o, k)
+  local v = J.add(J.prop(o, k), 1)
+  J.escribe(o, k, v)
+  return v
+end
+
+function J.postDec(o, k)
+  local v = J.prop(o, k)
+  J.escribe(o, k, J.sub(v, 1))
+  return v
+end
+
+function J.preDec(o, k)
+  local v = J.sub(J.prop(o, k), 1)
+  J.escribe(o, k, v)
+  return v
+end
+
+-- El traductor escribe `J.argsRest(...)` para `const ns = [...args]`.
+J.argsRest = J.args

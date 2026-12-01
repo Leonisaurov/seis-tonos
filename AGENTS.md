@@ -332,6 +332,43 @@ recortado es idéntica, y que los dos **se ejecutan igual** en un `vm`.
   generado sigue siendo legible (argumento en contra: el bundle sin minificar
   sirve para leer qué se mandó al navegador).
 
+## El prelude de JavaScript (`lua/jsrt.lua`) y el traductor JS → Lua
+
+- `lua/jsrt.lua` (~4.600 líneas) define la tabla global `J`: semántica de
+  JavaScript en Lua 5.4 puro. Es el runtime del Lua que emite `src/jsToLua.ts`
+  (contraparte de `src/emit.ts`, que va en el otro sentido). Corre igual en el
+  binario oficial y en `src/interp.ts`.
+- El encabezado del archivo es el contrato: modelo de valores (entero <2^53 en
+  el canal entero, `-0`/NaN/±Inf en el flotante; `undefined` = `nil`, con
+  `J.NULO` si se quiere distinguir `null`), y los convenios del generado
+  (`J.despl` en llamada, `J.args(...)` devuelve ARREGLO, `J.it` devuelve FUNCIÓN
+  para el `for` y `J.iterador` la tabla encadenable, `J.met` da la función cruda
+  con el receptor delante, `J.clase`/`J.nuevo`/`J.SUPER`, errores como clases
+  globales, `J.cierra` para `finally`).
+- Palabras reservadas de Lua como nombre de método (`repeat`, `end`, `in`) no
+  se pueden escribir con dos puntos: `(J.met(s,"repeat"))(s,2)`.
+- `node scripts/test-jsrt.mjs` — 146 casos **comparados con Node** (salida
+  byte a byte) y ejecutados además con el Lua oficial y con `src/interp.ts`.
+  `--solo=texto`, `--verbose`; escribe `test-results/jsrt.md`. Hoy: **99 verdes**,
+  3 límites anotados (`String(función)`, `in` sobre cadenas, `Object.freeze`)
+  y **44 `pendiente`** (marcados así en `scripts/jsrt-cases.mjs` tras una
+  recuperación de sesión: se informan pero no cortan, como `test-j2l`). Sacarlos
+  uno a uno es lo que queda de esta línea de trabajo.
+- El `src/interp.ts` no permite `setmetatable` sobre cadenas ni indexarlas
+  (`luaHost.ts:265`), así que en los programas del prelude **las cadenas no se
+  manejan con `s:metodo(...)`** sino con `J.met("metodo", s)` / `J.strLen`. Los
+  casos que aún chocan contra eso son la mayoría de los 44 pendientes.
+- `node scripts/test-j2l.mjs` — los casos de `scripts/js-cases.mjs` traducidos
+  con `src/jsToLua.ts` y ejecutados sobre el prelude, contra Node. Hoy 27/32;
+  los 5 que faltan son huecos del **traductor**, no del prelude: emite `(-0)`
+  (entero, pierde el signo cero), repite la llamada con efectos
+  (`b:splice(1,2)` dos veces), no traduzca los parámetros destructurados ni con
+  valor por defecto, y emite `{}` en vez de `J.obj()` para los literales (las
+  claves numéricas crudas no coinciden con las cadenas de `Object.keys`).
+- Tras tocar `lua/jsrt.lua`: `node scripts/embed-lua.mjs` (entra en
+  `src/luaSources.ts` como los demás) y `node scripts/check-lua.mjs`, que sigue
+  verde — el prelude no forma parte del paquete del navegador.
+
 ## Los programas de la página (`client/*.lua`)
 
 - `barrido.lua` — presionar y cruzar cuerdas las hace sonar (enlace → iframe

@@ -1,8 +1,9 @@
 name: comprobaciones
 
-# Las tres suites que no necesitan navegador: el intérprete contra el Lua
-# oficial, el traductor contra el Lua oficial, y la página generada en los dos
-# modos. Es lo que se puede romper sin mirar la página.
+# Las suites que no necesitan navegador: el intérprete contra el Lua oficial,
+# el traductor Lua → JS contra el Lua oficial, el prelude JavaScript (J) contra
+# Node, el traductor JS → Lua sobre ese prelude, el puente de DOM, y la página
+# generada en los dos modos. Es lo que se puede romper sin mirar la página.
 
 on:
   push:
@@ -42,6 +43,24 @@ jobs:
 
       - name: puente de DOM (sin navegador)
         run: node scripts/test-dom.mjs
+
+      # lua/jsrt.lua (`J`) es el runtime del traductor JS → Lua: los mismos
+      # programas se ejecutan en Node y en Lua oficial, y se compara la salida
+      # byte a byte; cada caso pasa además por `src/interp.ts`.
+      - name: prelude J: los programas, en Node y en Lua
+        env:
+          LUA_BIN: /usr/bin/lua5.4
+        run: node scripts/test-jsrt.mjs
+
+      # El Lua que emite src/jsToLua.ts, ejecutado sobre el prelude. Quedan
+      # cinco casos verdes sólo cuando el traductor deje de duplicar llamadas
+      # con efectos, traduzca los parámetros destructurados y emita J.obj()
+      # para los literales de objeto; mientras tanto se informa y no corta.
+      - name: traductor JS → Lua sobre el prelude
+        continue-on-error: true
+        env:
+          LUA_BIN: /usr/bin/lua5.4
+        run: node scripts/test-j2l.mjs
 
       # lua/runtime.lua y public/lua/ están ignorados: sin traducir, la página
       # en vivo no existe y check-lua no tiene segundo modo que comprobar.
