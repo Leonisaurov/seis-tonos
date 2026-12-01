@@ -475,7 +475,7 @@ class Traductor {
     if (this.enTry > 0) {
       // El cuerpo del `try` va dentro de un pcall: el retorno sube el valor
       // envuelto, que es lo que deja correr el `finally` y devolver después.
-      this.linea(`return J.reto(${s.value ? this.expr(s.value) : "nil"});`);
+      this.linea(`return { __retorno = true, valor = ${s.value ? this.expr(s.value) : "nil"} };`);
       return;
     }
     if (!s.value) {
@@ -595,7 +595,7 @@ class Traductor {
       this.linea(`if not ${res}[1] then error(${res}[2]); end`);
     }
     // 2) si el try devolvió, se devuelve ahora (después del cierre).
-    this.linea(`if ${res}[1] and ${res}.n > 1 then return ${res}[2].v; end`);
+    this.linea(`if ${res}[1] and ${res}.n > 1 and ${res}[2].__retorno then return ${res}[2].valor; end`);
     this.nivel--;
     this.linea("end");
   }
@@ -890,13 +890,15 @@ class Traductor {
 
   private clase(cls: JClass, nombre: string | null): string {
     const nombreLua = nombre ? this.nombreDe(nombre) : this.nueva("cls");
-    if (!nombre) this.linea(`local ${nombreLua};`);
-    else if (!this.usados.has(nombreLua)) {
+    if (!this.usados.has(nombreLua)) {
       this.linea(`local ${nombreLua};`);
       this.usados.add(nombreLua);
     }
     const base = cls.superClass ? this.expr(cls.superClass) : "nil";
-    this.linea(`${nombreLua} = J.clase(${base});`);
+    // El prelude registra la clase con su constructor (`J.clase(base, ctor)`)
+    // para poder resolver `super(...)`: sin ese registro no sabe de qué clase
+    // viene el método en ejecución. Se emite el constructor primero y se pasa.
+    const nombreCtor = this.nueva("ctor");
     const ctor = cls.members.find((m) => m.kind === "ctor");
     const campos = cls.members.filter((m) => (m.kind === "field" || m.kind === "staticField") && m.value);
     const camposInst = campos.filter((m) => m.kind === "field");
@@ -908,7 +910,7 @@ class Traductor {
       // El constructor: `super` implícito cuando hay base + campos de instancia.
       const paramsCtor = ctor ? this.paramsDe(ctor.fn!, true) : "";
       const sinSelf = paramsCtor === "self" ? "" : paramsCtor.replace(/^self, /, "");
-      this.linea(`${nombreLua}.constructor = function (self${sinSelf ? ", " + sinSelf : ""})`);
+      this.linea(`local function ${nombreCtor}(self${sinSelf ? ", " + sinSelf : ""})`);
       this.nivel++;
       if (!ctor && cls.superClass) this.linea(`J.super(${base}, self);`);
       for (const m of camposInst) {
@@ -929,6 +931,7 @@ class Traductor {
       this.nivel--;
       this.linea("end");
     }
+    this.linea(`${nombreLua} = J.clase(${base}, ${ctor || camposInst.length ? nombreCtor : "nil"});`);
     for (const m of cls.members) {
       if (m.kind === "method" || m.kind === "staticMethod") {
         const destino = m.kind === "method" ? nombreLua : `${nombreLua}.statico`;
@@ -964,18 +967,21 @@ class Traductor {
       case "bool":
         return e.v ? "true" : "false";
       case "null":
+        // El prelude distingue `J.NULO` de `nil`: así `String(null)` da "null",
+        // `Number(null)` da 0 y `typeof null` da "object", como en JavaScript.
+        return "J.NULO";
       case "undef":
         return "nil";
       case "name":
-        if (e.name === "NaN") return "J.NAN";
-        if (e.name === "Infinity") return "J.INF";
+        if (e.name === "NaN") return "(0 / 0)";
+        if (e.name === "Infinity") return "math.huge";
         return this.nombreDe(e.name);
       case "this":
         if (!this.selfActual) throw new TraductorError("`this` fuera de un método: Lua no tiene receptor implícito", e.line);
         return "self";
       case "super":
-        if (!this.claseActual) throw new TraductorError("`super` fuera de una clase", e.line);
-        return `J.base(${this.claseActual})`;
+        // El prelude resuelve `super.x` desde la pila de marcos de clase.
+        return "J.SUPER";
       case "tmpl": {
         const trozos = e.parts.map((p) => ("s" in p ? this.cadenaLua(p.s) : `J.str(${this.expr(p.e)})`));
         if (!trozos.length) return '""';
@@ -995,8 +1001,13 @@ class Traductor {
         return this.acceso(e);
       case "call":
         return this.llamada(e);
-      case "new":
-        return `J.nuevo(${this.expr(e.callee)}${e.args.length ? ", " + this.arguementos(e.args) : ""})`;
+      case "new": {
+        const c = e.callee;
+        if (c.k === "name" && (c.name === "Map" || c.name === "Set" || c.name === "WeakMap")) {
+          return `J.${c.name === "WeakMap" ? "map" : c.name.toLowerCase()}(${this.arguementos(e.args)})`;
+        }
+        return `J.nuevo(${this.expr(c)}${e.args.length ? ", " + this.arguementos(e.args) : ""})`;
+      }
       case "un":
         return this.unario(e);
       case "bin":
@@ -1016,14 +1027,18 @@ class Traductor {
         const sueltos = partes.slice(0, -1).map((p) => p + ";");
         return `(function() ${sueltos.join(" ")} return ${partes[partes.length - 1]}; end)()`;
       }
-      case "paren":
-        return this.expr(e.e);
+      case "paren": {
+        const interior = this.expr(e.e);
+        // En Lua no se puede llamar a un literal de función sin parentear:
+        // `function() … end()` es error de sintaxis, `(function() … end)()` no.
+        return e.e.k === "fn" ? `(${interior})` : interior;
+      }
       case "spread":
         throw new TraductorError("`...` fuera de una llamada, un arreglo o un patrón", e.line);
       case "seqTag": {
         if (e.tag === "supercall") {
           const inner = e.e as Extract<JExpr, { k: "call" }>;
-          return `J.super(${this.claseActual ? `J.base(${this.claseActual})` : "nil"}, self${inner.args.length ? ", " + this.arguementos(inner.args) : ""})`;
+          return `J.SUPER(${this.arguementos(inner.args)})`;
         }
         throw new TraductorError(`no sé traducir \`${e.tag}\``, e.line);
       }
@@ -1034,48 +1049,34 @@ class Traductor {
     }
   }
 
+  /**
+   * Literal de objeto. Se emite SIEMPRE como `J.obj(clave, valor, …)`: la
+   * constructora de tablas de Lua no conserva el orden de inserción, y el
+   * orden de `Object.keys`/`JSON.stringify` es observable en JavaScript.
+   */
   private objetoLiteral(e: Extract<JExpr, { k: "obj" }>): string {
-    const campos: string[] = [];
-    let mezcla = false;
+    const partes: string[] = [];
     for (const pr of e.props) {
       if (pr.kind === "fn") {
-        const fun = this.fnComoExpr({ ...pr.fn, method: true }, true);
-        if (pr.computed) {
-          mezcla = true;
-          campos.push(`[${this.expr(pr.key)}] = ${fun}`);
-        } else {
-          campos.push(`${this.clave(pr.key.k === "str" ? pr.key.v : String((pr.key as { v: unknown }).v))} = ${this.lineaDentro(fun)}`);
-        }
+        const clave = pr.key.k === "str" ? this.cadenaLua(pr.key.v) : pr.key.k === "num" ? this.cadenaLua(String(pr.key.v)) : this.expr(pr.key);
+        const fun = this.lineaDentro(this.fnComoExpr({ ...pr.fn, method: true }, true));
+        partes.push(pr.computed ? `(${clave})` : clave, fun);
         continue;
       }
       if (pr.value.k === "spread") {
-        mezcla = true;
-        campos.push(`J.extinto(${this.expr(pr.value.e)})`);
+        partes.push("J.extinto(" + this.expr(pr.value.e) + ")");
         continue;
       }
-      if (pr.computed) {
-        campos.push(`[${this.expr(pr.key)}] = ${this.expr(pr.value)}`);
-        continue;
-      }
-      if (pr.key.k === "str") {
-        campos.push(`${pr.key.k === "num" ? `[${pr.key.v}]` : this.clave(pr.key.v)} = ${this.expr(pr.value)}`);
-        continue;
-      }
-      campos.push(`[${this.expr(pr.key)}] = ${this.expr(pr.value)}`);
+      const clave = pr.computed
+        ? this.expr(pr.key)
+        : pr.key.k === "num"
+          ? this.cadenaLua(String(pr.key.v))
+          : pr.key.k === "str"
+            ? this.cadenaLua(pr.key.v)
+            : this.expr(pr.key);
+      partes.push(clave, this.expr(pr.value));
     }
-    if (mezcla) return `J.objetoCon(${campos.map((c) => this.parDeCampo(c)).join(", ")})`;
-    return `{ ${campos.join(", ")} }`;
-  }
-
-  /** Fuera de un constructor de tabla no vale `a = 1`: se pasa como par. */
-  parDeCampo(c: string): string {
-    if (c.startsWith("J.extinto(")) return c;
-    const i = c.indexOf(" = ");
-    if (i < 0) return c;
-    const k = c.slice(0, i);
-    const v = c.slice(i + 3);
-    if (k.startsWith("[")) return `J.par(${k.slice(1, -1)}, ${v})`;
-    return `J.par(${this.cadenaLua(k)}, ${v})`;
+    return `J.obj(${partes.join(", ")})`;
   }
 
   /** Un literal de función no puede ir en medio de una línea de tabla. */
@@ -1089,7 +1090,7 @@ class Traductor {
     if (!e.computed && e.prop.k === "str") {
       const prop = e.prop.v;
       if (prop === "length" && (pista === "str" || pista === "arr")) {
-        return pista === "arr" ? `${obj}.n` : `J.long(${obj})`;
+        return pista === "arr" ? `${obj}.n` : `J.prop(${obj}, "length")`;
       }
       if (pista === "str") return `J.prop(${obj}, ${this.cadenaLua(prop)})`;
       if (pista === "?" || pista === "nil") return `J.prop(${obj}, ${this.cadenaLua(prop)})`;
@@ -1122,17 +1123,20 @@ class Traductor {
     if (callee.k === "member" && !callee.computed && callee.obj.k === "name" && callee.prop.k === "str") {
       const base = callee.obj.name;
       const m = callee.prop.v;
+      // Espacios de nombres de JavaScript: en el prelude son funciones normales
+      // (no reciben receptor), a diferencia de los métodos de arreglo/cadena.
+      const ESPACIOS = new Set(["console", "Math", "JSON", "Object", "Array", "Number", "String", "Boolean", "Map", "Set"]);
+      if (ESPACIOS.has(base)) return `J.${base}.${m}(${this.arguementos(e.args)})`;
       if (base === "Array" && m === "isArray") return `J.esArreglo(${this.arguementos(e.args)})`;
       if (base === "Array" && m === "from") return `J.iterador(${this.arguementos(e.args)})`;
       if (base === "Number" && (m === "isInteger" || m === "isFinite" || m === "isNaN")) {
         return `J.${m === "isInteger" ? "Number_isInteger" : m === "isFinite" ? "Number_isFinite" : "Number_isNaN"}(${this.arguementos(e.args)})`;
       }
-      if (base === "Object" && m === "keys") return `J.claves(${this.arguementos(e.args)})`;
-    }
+          }
     // `super(...)` dentro de un constructor.
     if (callee.k === "seqTag" && callee.tag === "supercall") {
       const inner = callee.e as Extract<JExpr, { k: "call" }>;
-      return `J.super(${this.claseActual ? `J.base(${this.claseActual})` : "nil"}, self${inner.args.length ? ", " + this.arguementos(inner.args) : ""})`;
+      return `J.SUPER(${this.arguementos(inner.args)})`;
     }
     // `a.b(...)` y `a[b](...)`: JavaScript pasa `a` como receptor.
     if (callee.k === "member") {
@@ -1159,7 +1163,7 @@ class Traductor {
     }
     const fun = this.expr(callee);
     const args = this.arguementos(e.args);
-    if (args.includes("J.despl(")) return `J.aplica(${fun}, ${args})`;
+    if (args.includes("J.despl(")) return `${fun}(J.args(${args}))`;
     if (e.optional) return `(${fun} and ${fun}(${args}) or nil)`;
     return `${fun}(${args})`;
   }
@@ -1437,6 +1441,9 @@ class Traductor {
       case "bool":
         return "bool";
       case "null":
+        // El prelude distingue `J.NULO` de `nil`: así `String(null)` da "null",
+        // `Number(null)` da 0 y `typeof null` da "object", como en JavaScript.
+        return "J.NULO";
       case "undef":
         return "nil";
       case "arr":
