@@ -16,9 +16,11 @@ y el sitio se abrió.
 Que esté escrita en Lua no significa que la página no pueda llevar JavaScript: los
 programas de la página se escriben también en Lua (`client/*.lua`) y se **traducen a
 JavaScript** en el build (`src/emit.ts`). Así el guqin suena al barrerlo con el dedo, la
-partitura se reproduce sola y las teclas `1`–`7` tocan las cuerdas. La versión sin
-JavaScript sigue existiendo y es la que se publica por defecto: se apaga con
-`SEIS_TONOS_STATIC=1`.
+partitura se reproduce sola y las teclas `1`–`7` tocan las cuerdas. La versión **sin**
+JavaScript sigue existiendo y es idéntica byte a byte salvo los cinco sitios que preguntan
+si el paquete está activo: se apaga con `SEIS_TONOS_STATIC=1` en el build (o
+`node scripts/publish-pages.mjs --static`, que es justo lo que comprueba `check-lua.mjs` en
+cada una de las tres páginas).
 
 - Gráfico de los seis contornos, con el color ligado a la altura de la voz.
 - Guqin de siete cuerdas dibujado con Lua y tocable: 49 puntos, cada uno su WAV, en su propia página.
