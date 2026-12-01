@@ -38,6 +38,11 @@ src/emit.ts        traductor de Lua a JavaScript
 src/domLib.ts      puente de DOM, temporizadores, audio y localStorage
 src/boot.ts        arranca los programas traducidos en el navegador
 
+src/jsLexer.ts     analizador léxico de JavaScript (ASI, división vs regex)
+src/jsParser.ts    analizador sintáctico de JavaScript, AST propio
+src/jsToLua.ts     traductor de JavaScript a Lua (el camino inverso)
+lua/jsrt.lua       el prelude `J`: la semántica de JavaScript en Lua 5.4 puro
+
 scripts/           generación y comprobaciones
 site/              el entregable: HTML, WAV y el paquete traducido
 public/audio/      los 67 WAV
@@ -49,6 +54,16 @@ ejecutando el Lua y deja en `site/` exactamente lo que se sirve. `src/luaSources
 un archivo **generado** que copia el texto de `lua/*.lua` para que esos scripts corran
 sin sistema de archivos; si editas un `.lua`, vuelve a ejecutar `npm run embed`. Lo
 mismo `lua/runtime.lua` y `public/lua/page.js`, que produce `npm run client`.
+
+Y hay **dos traductores**, no uno. `src/emit.ts` va de Lua a JavaScript (es el
+que produce el paquete de la página); `src/jsToLua.ts` va de JavaScript a Lua, sobre
+el prelude `lua/jsrt.lua`, para que un proyecto escrito en JavaScript pueda pasarse a
+Lua y trabajarse desde ahí. Los dos se niegan ante lo que no saben traducir exacto:
+`emit.ts` rechaza `<close>` y `coroutine`, y el inverso rechaza `async`, `function*`,
+`import`, regex o `this` fuera de método, siempre con la línea y una salida sugerida.
+La prueba del inverso (`npm run test:j2l`) ejecuta cada caso con Node y el Lua
+traducido con el **binario oficial** de Lua 5.4, y compara byte a byte: eso comprueba
+a la vez la semántica y que el generado sea Lua estándar.
 
 El paquete del navegador es **un archivo**: `scripts/bundle.mjs` enlaza los 18
 módulos (el motor copiado y el Lua traducido) en `public/lua/page.js`, un script
@@ -91,7 +106,11 @@ npm run site:js    # con el Lua traducido
 npm run test:lua   # 156 casos diferenciales contra el Lua 5.4 oficial
 npm run test:js    # los mismos casos, traducidos a JavaScript
 npm run test:dom   # el puente de DOM contra un DOM de juguete, sin navegador
+npm run test:jsrt  # el prelude `J`: los mismos programas, en Node y en Lua
+npm run test:j2l   # 32 casos JS → Lua (rechazos comprobados + salida idéntica)
 npm run test:page  # Chromium real, con gestos que el navegador acepta
+npm run check      # todas las suites sin navegador (~13 s)
+npm run check:rapida  # sólo la página, en los dos modos
 ```
 
 `test:lua` y `test:js` comparan la salida con el binario de Lua 5.4 oficial; hacen
@@ -107,10 +126,15 @@ en el dedo de alguien. Los topes están a ~5× sobre lo medido.
 comprobar que el barrido suena, porque el navegador solo deja reproducir audio tras
 un gesto verdadero.
 
-`npm run check` falla si la versión estática lleva una etiqueta `<script>`, si la
+`npm run check` corre las cinco suites de arriba y luego la página. En la página
+falla si la versión estática lleva una etiqueta `<script>`, si la
 versión en vivo lleva más de una, si faltan los seis tonos o los doce contornos, si
 el paquete traducido pasa de su presupuesto, o si las dos variantes dejan de ser
 **la misma página** fuera de los cinco sitios que preguntan a `client.enabled()`.
+Comprueba también el presupuesto del paquete (un archivo, con gzip medido), que el
+enlazado no deje `import`/`export` sueltos, y que los nombres de paso de
+`.github/workflows` no rompan el YAML con un dos puntos sin comillas —error que sube
+a GitHub y falla en 0 s, sin log.
 
 Dos trabajos de GitHub Actions hacen todo eso en cada push: `comprobaciones.yml`
 (sin navegador) y `pagina-en-navegador.yml` (Chromium instalado en el runner).
