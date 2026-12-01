@@ -75,6 +75,10 @@ Pages) o no ejecutando `node scripts/build-client.mjs`.
 - `node scripts/audit.mjs` mide la página en un Chromium real por CDP
   (desbordes, recortes, contraste AA) en cuatro anchos. Necesita un navegador
   arrancado a mano en el puerto 9222; no usa Playwright.
+- Un `name:` de paso de Actions con `: ` sin comillas rompe el trabajo **antes**
+  de arrancar: GitHub lo marca como fallo del archivo de workflow, en 0 s y sin
+  log. Cayó `comprobaciones.yml` una vez. `check-lua.mjs` lo comprueba (12 nombres)
+  porque el proyecto no trae analizador YAML y Python no está en el runner.
 - Repositorio: https://github.com/Leonisaurov/seis-tonos (rama `main`).
 - Web publicada: https://leonisaurov.github.io/seis-tonos/ (rama `gh-pages`).
   Se genera con `node scripts/build-site.mjs`, que renderiza la página con Lua

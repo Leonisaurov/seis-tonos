@@ -296,6 +296,34 @@ if (!failures) {
   }
 }
 
+// ------------------------------------------------------- los trabajos de CI
+
+// Un `name:` de paso con «: » sin comillas no parece YAML roto a simple vista,
+// pero lo es: `name: prelude J: los programas, en Node` se lee como un mapa
+// anidado y GitHub no llega ni a arrancar el trabajo (falla en 0 s y sin log).
+// Pasó en `comprobaciones.yml`. El proyecto no trae analizador YAML —no depende
+// de nada—, así que se caza el patrón concreto que mordió.
+{
+  const dir = path.join(root, ".github", "workflows");
+  let revisados = 0;
+  if (fs.existsSync(dir)) {
+    for (const archivo of fs.readdirSync(dir).filter((a) => /\.ya?ml$/.test(a))) {
+      const lineas = fs.readFileSync(path.join(dir, archivo), "utf8").split("\n");
+      lineas.forEach((l, i) => {
+        const m = l.match(/^\s*-\s+(name|if):\s+(\S.*)$/);
+        if (!m) return;
+        revisados++;
+        const valor = m[2].trim();
+        const citado = value => value[0] === '"' || value[0] === "'";
+        if (!citado(valor) && /:\s/.test(valor)) {
+          fail(`${archivo}:${i + 1}: «${m[1]}» con dos puntos sin comillas, que en YAML abre un mapa: ${valor}`);
+        }
+      });
+    }
+  }
+  if (revisados) console.log(`  ✓ ${revisados} nombres de paso de CI sin dos puntos libres`);
+}
+
 if (failures) {
   console.error(`\n${failures} problem(s) found.`);
   process.exit(1);
