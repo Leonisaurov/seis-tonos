@@ -43,8 +43,10 @@ jobs:
       - name: puente de DOM (sin navegador)
         run: node scripts/test-dom.mjs
 
+      # lua/runtime.lua y public/lua/ están ignorados: sin traducir, la página
+      # en vivo no existe y check-lua no tiene segundo modo que comprobar.
+      - name: traducir los programas de la página
+        run: node scripts/build-client.mjs
+
       - name: la página en los dos modos
         run: node scripts/check-lua.mjs
-
-      - name: el paquete traducido, en su sitio
-        run: node scripts/build-client.mjs
