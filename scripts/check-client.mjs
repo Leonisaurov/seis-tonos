@@ -7,11 +7,12 @@
  * así que los eventos sintéticos de `dispatchEvent` valen para ver la lógica
  * pero no para oír nada.
  *
- * Comprueba cuatro cosas:
+ * Comprueba cinco cosas:
  *   1. que los tres programas arrancan sin error;
  *   2. que el barrido hace sonar cada cuerda que se cruza (lo imposible sin JS);
  *   3. que el mando "Sonar" recorre la pieza enfocando nota por nota y sonando;
- *   4. que las teclas 1-7 tocan las cuerdas al aire.
+ *   4. que las teclas 1-7 tocan las cuerdas al aire;
+ *   5. que el barrido funciona en la maqueta vertical, con eventos táctiles.
  *
  * Uso: node scripts/check-client.mjs [url]
  * Requiere Chromium escuchando en CDP_PORT (9231 por defecto) y el sitio
@@ -260,6 +261,70 @@ prueba(
   estadoTeclas.letrero.includes("5") && estadoTeclas.pistas.some((p) => p.startsWith("qin-5-")),
   `letrero «${estadoTeclas.letrero}», suena ${estadoTeclas.pistas.join(" ")} o ${"qin-3-4.wav"}`,
 );
+
+// ------------------------------------------- 5. el barrido con el dedo (móvil)
+
+// La maqueta vertical es la que se usa de verdad en un teléfono: el arrastre
+// táctico no es un ratón simulado, y el navegador puede decidir que lo que
+// empieza en una cuerda es un desplazamiento de la página.
+await cdp.send("Emulation.setDeviceMetricsOverride", {
+  width: 390,
+  height: 844,
+  deviceScaleFactor: 2,
+  mobile: true,
+});
+await wait(500);
+await llevar(".qin-narrow");
+
+const y0 = await evaluate(cdp, `window.scrollY`);
+const dedos = [];
+for (let s = 1; s <= 7; s++) {
+  const c = await centro(`.qin-narrow .qin-hit.qs${s}.qp4`);
+  if (c) dedos.push(c);
+}
+
+if (dedos.length === 7) {
+  const tocado = new Set();
+  const marcadas = [];
+  const touch = (type, x, y) =>
+    cdp.send("Input.dispatchTouchEvent", { type, touchPoints: [{ x: Math.round(x), y: Math.round(y) }] });
+
+  await touch("touchStart", dedos[0].x, dedos[0].y);
+  await wait(90);
+  const alPulsar = await marcas();
+
+  for (let i = 1; i < 7; i++) {
+    // Pasos cortos: si el dedo salta, el navegador lo lee como un gesto de
+    // desplazamiento y mueve la página debajo de las coordenadas.
+    const desde = dedos[i - 1];
+    const hasta = dedos[i];
+    for (let k = 1; k <= 4; k++) {
+      const t = k / 4;
+      await touch("touchMove", desde.x + (hasta.x - desde.x) * t, desde.y + (hasta.y - desde.y) * t);
+    }
+    await wait(110);
+    const [listas, zonas] = await Promise.all([pistas(), marcas()]);
+    for (const p of listas) tocado.add(p);
+    marcadas.push(zonas.length);
+  }
+
+  await touch("touchEnd", dedos[6].x, dedos[6].y);
+  await wait(420);
+  const despues = await marcas();
+  const y1 = await evaluate(cdp, `window.scrollY`);
+
+  prueba(
+    "barrido táctil (390 px)",
+    alPulsar.length === 1 && tocado.size >= 6 && despues.length === 0 && Math.abs(y1 - y0) < 4,
+    `${tocado.size} cuerdas distintas con un dedo (${[...tocado].slice(0, 3).join(" ")}…), ` +
+      `hasta ${Math.max(...marcadas)} zonas marcadas, ${despues.length} al soltar, ` +
+      `desplazamiento ${Math.round(y1 - y0)} px`,
+  );
+} else {
+  prueba("barrido táctil (390 px)", false, `la maqueta vertical sólo dio ${dedos.length} de 7 cuerdas`);
+}
+
+await cdp.send("Emulation.clearDeviceMetricsOverride");
 
 // ---------------------------------------------------------- informe
 

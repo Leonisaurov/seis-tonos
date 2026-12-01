@@ -4,7 +4,8 @@ import { Interpreter } from "../src/interp.ts";
 
 /**
  * Genera de una vez todo el audio de la página y lo deja en public/audio.
- * El Worker solo sirve archivos estáticos: nunca sintetiza por petición.
+ * El sitio se sirve estático: los WAV son archivos, nunca se sintetizan al
+ * pedir la página (eso tardaba 5 s y cortaba la petición).
  *
  * Uso: node scripts/build-audio.mjs
  */

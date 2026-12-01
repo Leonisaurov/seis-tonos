@@ -1,0 +1,50 @@
+name: comprobaciones
+
+# Las tres suites que no necesitan navegador: el intérprete contra el Lua
+# oficial, el traductor contra el Lua oficial, y la página generada en los dos
+# modos. Es lo que se puede romper sin mirar la página.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  lua:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Lua 5.4 de referencia
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends lua5.4
+          lua5.4 -v
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: intérprete (walk-AST) contra Lua oficial
+        env:
+          LUA_BIN: /usr/bin/lua5.4
+        run: node scripts/test-lua.mjs
+
+      - name: traductor Lua → JS contra Lua oficial
+        env:
+          LUA_BIN: /usr/bin/lua5.4
+        run: node scripts/test-js.mjs
+
+      - name: puente de DOM (sin navegador)
+        run: node scripts/test-dom.mjs
+
+      - name: la página en los dos modos
+        run: node scripts/check-lua.mjs
+
+      - name: el paquete traducido, en su sitio
+        run: node scripts/build-client.mjs

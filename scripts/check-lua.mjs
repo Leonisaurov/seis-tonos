@@ -188,7 +188,62 @@ if (!failures) {
     if (!/traducidos a JavaScript/.test(liveHtml)) {
       fail("el pie de página no cuenta de dónde sale el JavaScript");
     }
-    console.log(`  ✓ paquete traducido en vivo: 1 <script>, hash ${hash}, 3 mandos`);
+    console.log(`  \u2713 paquete traducido en vivo: 1 <script>, hash ${hash}, 3 mandos`);
+
+    // ------------------------------------------------- presupuesto del paquete
+    //
+    // Son 18 archivos que el navegador pide uno detrás de otro: si el paquete
+    // crece sin control, la página tarda más en arrancar y nadie se entera.
+    const paquetes = [];
+    (function recorrer(dir, dentro) {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (e.isDirectory()) recorrer(path.join(dir, e.name), `${dentro}${e.name}/`);
+        else if (e.name.endsWith(".js")) paquetes.push(`${dentro}${e.name}`);
+      }
+    })(pkgDir, "");
+    const bytes = paquetes.reduce((t, f) => t + fs.statSync(path.join(pkgDir, f)).size, 0);
+    const TOPE_BYTES = 260_000;
+    const TOPE_ARCHIVOS = 24;
+    if (bytes > TOPE_BYTES) {
+      fail(`el paquete traducido pesa ${(bytes / 1024).toFixed(1)} KiB (tope ${TOPE_BYTES / 1000} KB): `
+        + "si es de verdad, sube TOPE_BYTES en check-lua.mjs y dilo en el commit");
+    }
+    if (paquetes.length > TOPE_ARCHIVOS) {
+      fail(`${paquetes.length} archivos JS (tope ${TOPE_ARCHIVOS}): cada uno es una petición más`);
+    }
+    console.log(`  ✓ presupuesto: ${paquetes.length} archivos, ${(bytes / 1024).toFixed(1)} KiB sin comprimir`);
+
+    // ------------------------------------------- ¿la misma página en los dos modos?
+    //
+    // Apagar el JavaScript no puede cambiar la página: solo los cinco sitios que
+    // preguntan `client.enabled()`. Esta prueba es la que evita que alguien añada
+    // un sexto sitio dependiente de JS y la versión estática se quede atrás.
+    const SOLO_CON_JS = [
+      [/<script[^>]*><\/script>/g, ""], // client.head()
+      [/\/\* -{6,} lo que s[oó]lo existe con los programas[\s\S]*?(?=<\/style>)/g, ""], // client.css()
+      [/\s<button type="button" class="pplay"[^>]*>Sonar<\/button>/g, ""], // partitura
+      [/<p class="qin-tip">[\s\S]*?<\/p>/g, ""], // aviso de teclas
+      [/<p><strong>Seis tonos del canton.s.<\/strong>[^<]*<\/p>/, "PIE"], // client.summary()
+    ];
+    const normalizar = (html) => {
+      let s = html;
+      for (const [re, destino] of SOLO_CON_JS) s = s.replace(re, destino);
+      // El hueco que deja client.css() al no escribir nada no es una diferencia
+      // de página: se colapsan los espacios antes de comparar.
+      return s.replace(/\s+/g, " ");
+    };
+    const sinJs = normalizar(staticHtml);
+    const conJs = normalizar(liveHtml);
+    if (sinJs !== conJs) {
+      let i = 0;
+      while (i < sinJs.length && sinJs[i] === conJs[i]) i++;
+      const recorte = (s) => JSON.stringify(s.slice(Math.max(0, i - 40), i + 80));
+      fail(`las dos páginas no son la misma: diferencia en el carácter ${i}\n`
+        + `      estática: ${recorte(sinJs)}\n      en vivo:   ${recorte(conJs)}\n`
+        + "      o bien es un cambio con sentido (añádelo a SOLO_CON_JS), o el modo estático se quedó atrás");
+    } else {
+      console.log(`  ✓ la versión estática y la viva son la misma página (5 sitios con permiso de diferir)`);
+    }
   }
 }
 

@@ -63,7 +63,7 @@ export class LuaHost {
   /**
    * Presupuesto de tiempo real POR EJECUCIÓN: un chunk en el servidor, o un
    * manejador de evento en la página. Un bucle sin fin debe dar un error
-   * legible de Lua, no un 502 del Worker ni una pestaña colgada.
+   * legible de Lua, no un corte de la plataforma ni una pestaña colgada.
    *
    * No puede medirse desde que se creó el host: en el navegador el host vive
    * lo que vive la página, y un límite acumulado cortaría los programas al

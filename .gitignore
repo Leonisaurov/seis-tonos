@@ -1,5 +1,4 @@
 node_modules/
-.wrangler/
 dist/
 .DS_Store
 *.log
@@ -12,3 +11,6 @@ site/
 # Generado por scripts/build-client.mjs (el paquete JS de la página)
 public/lua/
 lua/runtime.lua
+
+# worktree temporal de la rama gh-pages (scripts/publish-pages.mjs)
+.gh-pages/

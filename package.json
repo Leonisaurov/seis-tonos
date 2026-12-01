@@ -4,24 +4,26 @@
   "private": true,
   "description": "Los seis tonos del cantonés en una página escrita enteramente en Lua.",
   "type": "module",
+  "license": "MIT",
   "engines": {
     "node": ">=22.18"
   },
+  "packageManager": "pnpm@12.21.0",
   "scripts": {
-    "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
+    "dev": "node scripts/build-site.mjs --js && node scripts/serve.mjs",
+    "serve": "node scripts/serve.mjs",
     "check": "node scripts/check-lua.mjs",
     "embed": "node scripts/embed-lua.mjs",
     "audio": "node scripts/build-audio.mjs",
     "client": "node scripts/build-client.mjs",
     "test:lua": "node scripts/test-lua.mjs",
     "test:js": "node scripts/test-js.mjs",
-    "test:page": "CDP_PORT=${CDP_PORT:-9231} node scripts/check-client.mjs",
+    "test:dom": "node scripts/test-dom.mjs",
+    "test:page": "node scripts/check-client.mjs",
     "site": "node scripts/build-site.mjs",
     "site:js": "node scripts/build-client.mjs && node scripts/embed-lua.mjs && node scripts/build-site.mjs --js",
+    "publish": "node scripts/publish-pages.mjs",
+    "publish:static": "node scripts/publish-pages.mjs --static",
     "build": "node scripts/build-audio.mjs && node scripts/build-client.mjs && node scripts/check-lua.mjs && node scripts/embed-lua.mjs"
-  },
-  "devDependencies": {
-    "wrangler": "^4.0.0"
   }
 }

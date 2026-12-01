@@ -26,7 +26,7 @@ const rtDir = path.join(outDir, "rt");
 const appDir = path.join(outDir, "app");
 
 const ENTRIES = ["boot.ts", "domLib.ts", "luaHost.ts"];
-const FORBIDDEN = ["parser", "interp", "worker", "luaSources", "emit"];
+const FORBIDDEN = ["parser", "interp", "worker", "luaSources", "emit"];  // "worker" ya no existe: si vuelve, tampoco viaja
 
 /** `./x.ts` → `./x.js` en el texto ya despojado de tipos. */
 function rewrite(code) {

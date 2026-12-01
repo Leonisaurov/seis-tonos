@@ -1,13 +1,14 @@
 # Seis tonos del cantonés
 
 Una página que enseña los seis tonos del cantonés y que está escrita **entera en Lua**.
-El intérprete de `src/` corre `lua/page.lua` en el servidor y devuelve el HTML ya montado.
+El intérprete de `src/` ejecuta `lua/page.lua` y escribe el HTML; el resultado son
+archivos estáticos que se pueden servir en cualquier sitio.
 
 Que esté escrita en Lua no significa que la página no pueda llevar JavaScript: los
 programas de la página se escriben también en Lua (`client/*.lua`) y se **traducen a
 JavaScript** en el build (`src/emit.ts`). Así el guqin suena al barrerlo con el dedo, la
-partitura se reproduce sola y las teclas `1`–`7` tocan las cuerdas. La versión estática
-—sin una línea de JavaScript— sigue existiendo y es la que se publica: se apaga con
+partitura se reproduce sola y las teclas `1`–`7` tocan las cuerdas. La versión sin
+JavaScript sigue existiendo y es la que se publica por defecto: se apaga con
 `SEIS_TONOS_STATIC=1`.
 
 - Gráfico de los seis contornos, con el color ligado a la altura de la voz.
@@ -36,17 +37,18 @@ src/interp.ts      intérprete de árbol sobre el host, con dofile y corrutinas
 src/emit.ts        traductor de Lua a JavaScript
 src/domLib.ts      puente de DOM, temporizadores, audio y localStorage
 src/boot.ts        arranca los programas traducidos en el navegador
-src/worker.ts      atiende la petición y ejecuta page.render()
 
-scripts/           utilidades de comprobación y de generación
-public/audio/      los 67 WAV ya generados
+scripts/           generación y comprobaciones
+site/              el entregable: HTML, WAV y el paquete traducido
+public/audio/      los 67 WAV
 public/lua/        el paquete traducido (generado, no se guarda en git)
 ```
 
-`src/luaSources.ts` es un archivo **generado**: copia el texto de `lua/*.lua` para
-que el Worker no necesite sistema de archivos. Si editas un `.lua`, vuelve a
-ejecutar `npm run embed`. Lo mismo `lua/runtime.lua` y `public/lua/`, que produce
-`npm run client`.
+No hay servidor propio: **no hace falta**. `scripts/build-site.mjs` renderiza la página
+ejecutando el Lua y deja en `site/` exactamente lo que se sirve. `src/luaSources.ts` es
+un archivo **generado** que copia el texto de `lua/*.lua` para que esos scripts corran
+sin sistema de archivos; si editas un `.lua`, vuelve a ejecutar `npm run embed`. Lo
+mismo `lua/runtime.lua` y `public/lua/`, que produce `npm run client`.
 
 ## Empezar
 
@@ -54,8 +56,8 @@ Necesitas Node 22.18 o superior (los scripts importan `src/*.ts` directamente, y
 requiere que Node sepa quitar los tipos).
 
 ```bash
-npm install
-npm run dev        # servidor local en http://localhost:8787
+pnpm install
+npm run dev        # genera site/ y lo sirve en http://127.0.0.1:8123/
 ```
 
 Otros comandos:
@@ -65,55 +67,61 @@ npm run check      # analiza los Lua y comprueba el HTML en los dos modos
 npm run embed      # regenera src/luaSources.ts desde lua/
 npm run audio      # reescribe public/audio/*.wav (unos 5 min)
 npm run client     # traduce client/*.lua a public/lua/
+npm run serve      # sirve site/ sin regenerarlo
 ```
 
-Para mirar la página en un navegador de verdad:
+Para generar las dos variantes a mano:
 
 ```bash
-npm run site:js                                    # o npm run site, sin JavaScript
-python3 -m http.server 8123 -d site
+npm run site       # sin JavaScript
+npm run site:js    # con el Lua traducido
 ```
 
 ## Probar
 
 ```bash
-npm run test:lua   # 142 casos diferenciales contra el Lua 5.4 oficial
+npm run test:lua   # 151 casos diferenciales contra el Lua 5.4 oficial
 npm run test:js    # los mismos casos, traducidos a JavaScript
+npm run test:dom   # el puente de DOM contra un DOM de juguete, sin navegador
 npm run test:page  # Chromium real, con gestos que el navegador acepta
 ```
 
 `test:lua` y `test:js` comparan la salida con el binario de Lua 5.4 oficial; hacen
-falta compilado (`cd ~/.cache/lua/lua-5.4.7 && make linux`). `test:page` necesita un
-Chromium arrancado con `--remote-debugging-port=9231` y el sitio servido en `8123`:
-es el único modo de comprobar que el barrido suena, porque el navegador solo deja
-reproducir audio tras un gesto verdadero.
+falta compilado (`cd ~/.cache/lua/lua-5.4.7 && make linux`) o con `LUA_BIN=/usr/bin/lua5.4`.
+`test:dom` no necesita nada más: monta un DOM pequeño y le pasa los programas de
+`client/` traducidos.
+
+`test:page` es el único que necesita un navegador: un Chromium con
+`--remote-debugging-port=9231` y el sitio servido en `8123`. Es la única forma de
+comprobar que el barrido suena, porque el navegador solo deja reproducir audio tras
+un gesto verdadero.
 
 `npm run check` falla si la versión estática lleva una etiqueta `<script>`, si la
-versión en vivo lleva más de una, si faltan los seis tonos o los doce contornos, o
-si algún gráfico sale incompleto.
+versión en vivo lleva más de una, si faltan los seis tonos o los doce contornos, si
+el paquete traducido pasa de su presupuesto, o si las dos variantes dejan de ser
+**la misma página** fuera de los cinco sitios que preguntan a `client.enabled()`.
+
+Dos trabajos de GitHub Actions hacen todo eso en cada push: `comprobaciones.yml`
+(sin navegador) y `pagina-en-navegador.yml` (Chromium instalado en el runner).
 
 ## Publicar
 
-En GitHub Pages (la variante estática, que es la que vive en la rama `gh-pages`):
-
 ```bash
-npm run site       # escribe site/ con index.html sin JavaScript
+npm run publish          # genera site/ con el Lua traducido y lo sube a gh-pages
+npm run publish:static   # la variante sin JavaScript
 ```
 
-Luego se sube el contenido de `site/` a la rama `gh-pages`. Las rutas de audio son
+El script usa un worktree en `.gh-pages/` (ignorado) para no tocar el árbol de
+trabajo, y empuja la rama `gh-pages`, que es lo que sirve
+<https://leonisaurov.github.io/seis-tonos/>. Las rutas de audio y del paquete son
 relativas porque Pages sirve el sitio bajo `/seis-tonos/`.
 
-En Cloudflare Workers:
+Para otro alojamiento estático basta con copiar `site/` a donde quieras: Netlify,
+Caddy, `python3 -m http.server`, un cubo de S3. No hay nada que ejecutar.
 
-```bash
-npx wrangler deploy
-```
+## Licencia
 
-Los archivos de `public/` se sirven como estáticos y `src/worker.ts` atiende la
-página. No hay variables de entorno ni secretos, salvo `SEIS_TONOS_STATIC=1` si se
-quiere la versión sin JavaScript. **Ojo:** montar la página cuesta ~100 ms de CPU y
-el plan gratuito corta a 10 ms por invocación, así que el Worker necesita el plan
-de pago (o servir el HTML ya generado desde `public/`).
+MIT, en `LICENSE`.
 
 ## Notas
 

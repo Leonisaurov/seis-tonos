@@ -5,7 +5,10 @@ freecode reads this file before every change. Add anything it should always reme
 ## Qué es
 
 Página de los seis tonos del cantonés, escrita entera en Lua. Un intérprete en
-`src/` ejecuta `lua/page.lua` en el servidor; el navegador no recibe JavaScript.
+`src/` ejecuta `lua/page.lua` y **escribe el HTML en el build**: el resultado es
+`site/`, archivos estáticos para cualquier alojamiento. No hay Worker ni servidor
+propio: se quitó porque no hacía falta (y porque renderizar cuesta ~100 ms de CPU,
+muy por encima de los 10 ms que da el plan gratuito de Cloudflare).
 
 **Con opción.** La premisa es que *todo lo escrito* es Lua, no que la página no
 pueda llevar JS. Los programas de la página se escriben en Lua (`client/*.lua`)
@@ -16,23 +19,38 @@ Pages) o no ejecutando `node scripts/build-client.mjs`.
 ## Cosas que hay que recordar
 
 - Tras editar cualquier `.lua`: `node scripts/embed-lua.mjs` (regenera
-  `src/luaSources.ts`, que es el texto que usa el Worker).
+  `src/luaSources.ts`, el texto que usan los scripts del build).
 - `node scripts/check-lua.mjs` valida el HTML en los **dos modos**: la página
   estática sin `<script>`, y la que lleva el JS traducido con una sola etiqueta
   de módulo; en ambas, seis filas de tono y doce contornos (gráfico de escritorio
   y de móvil).
 - Los WAV de `public/audio/` los produce `node scripts/build-audio.mjs`; no se
-  sintetizan en cada petición porque eso tardaba 5 s y el Worker devolvía 502.
+  sintetizan al pedir la página porque eso tardaba 5 s y cortaba la petición.
 - El intérprete es Lua 5.4 completo (trece librerías, `goto`, `<const>`,
   `<close>`, corrutinas que suspenden a través de `pcall`). Los enteros son
   `bigint` y los flotantes `number`; las cadenas son bytes UTF-8.
-- Las pruebas diferenciales son `node scripts/test-lua.mjs` (133 casos contra
-  el Lua 5.4 oficial). Hoy pasan todos. `node scripts/test-js.mjs` hace lo mismo
-  con el código **traducido a JS** (130 casos idénticos a la referencia).
+- Las pruebas diferenciales son `node scripts/test-lua.mjs` (151 casos contra
+  el Lua 5.4 oficial; `LUA_BIN` si el binario está en otro sitio). Hoy pasan
+  todas, con 10 casos marcados `skip` que sólo ejecuta el traductor.
+  `node scripts/test-js.mjs` hace lo mismo con el código **traducido a JS**
+  (139 casos idénticos a la referencia) y `node scripts/test-dom.mjs` prueba el
+  puente de DOM contra un DOM de juguete, sin navegador, pasándole los
+  `client/*.lua` de verdad.
 - `node scripts/build-client.mjs` traduce `client/*.lua` a JS y deja el paquete
   en `public/lua/`, más el generado `lua/runtime.lua`. Tras cambiar cualquier
   `src/*.ts` o `client/*.lua` hay que rerenderizar: `node scripts/build-site.mjs
   --js` (o `npm run site:js`).
+- `node scripts/check-lua.mjs` tiene dos comprobaciones que ya han mordido:
+  el **presupuesto** del paquete (tope de bytes y de archivos: cada `.js` es una
+  petición más) y la **equivalencia** de los dos modos, que normaliza los cinco
+  sitios con permiso de diferir y exige que el resto del documento sea idéntico
+  byte a byte. Si alguien añade un sexto sitio dependiente de JS, falla.
+- `node scripts/serve.mjs` sirve `site/` (Node no trae servidor de archivos y no
+  hace falta un paquete). `node scripts/publish-pages.mjs` genera y empuja a la
+  rama `gh-pages` usando un worktree en `.gh-pages/`.
+- Licencia MIT en `LICENSE`. Dos trabajos de Actions: `comprobaciones.yml` (las
+  tres suites sin navegador) y `pagina-en-navegador.yml` (Chromium del runner con
+  `@puppeteer/browsers`, `--mute-audio`, y `check-client.mjs`).
 - El intérprete: `rawset` agranda la parte array empujando y debe limpiar el
   hash (una clave guardada antes de que el array llegara hasta ella queda
   duplicada y `pairs` no termina) y arrastrar del hash las claves que
@@ -43,6 +61,11 @@ Pages) o no ejecutando `node scripts/build-client.mjs`.
 - Audio: `lua/audio.lua` genera los 25 WAV (contornos, palabras, cinco
   alturas en bucle, guqin y una pieza de 12 s). `public/audio/hold-N.wav` está
   calculado con un número entero de ciclos para que el bucle no tenga costura.
+- Números: un decimal que no cabe en int64 **se vuelve flotante** (`9223372036854775808`
+  es `9.2233720368548e+18`), pero un hexadecimal **da la vuelta** (`0xffffffffffffffff`
+  es -1, `0x10000000000000000` es 0). Los bordes de `math.tointeger` se comparan en
+  bigint: `Number(MAX_INT)` redondea a 2^63 y confunde. `tonumber` no protesta
+  nunca: con nil, booleano, tabla o función devuelve nil, como Lua.
 - `node scripts/audit.mjs` mide la página en un Chromium real por CDP
   (desbordes, recortes, contraste AA) en cuatro anchos. Necesita un navegador
   arrancado a mano en el puerto 9222; no usa Playwright.
@@ -156,7 +179,7 @@ traduce a `const` y escribir en uno da el error de Lua (`H.constAssign`).
 ### El puente de DOM (`src/domLib.ts`)
 
 Tablas globales: `dom` (`query`, `all`, `create`, `body`, `point`, `on`, `ready`,
-`active`, `selection`, `log`), cada elemento envuelto (`el:attr`, `el:closest`,
+`active`, `hidden`, `selection`, `log`), cada elemento envuelto (`el:attr`, `el:closest`,
 `el:all`, `el:query`, `el:addClass`, `el:class`, `el:style`, `el:on`, `el:focus`,
 `el:click`, `el:scroll`, `el:box`, `el:dataset`), `timer` (`after`, `every`,
 `clear`), `sound` (`play`, `stop`, `playing`, `volume`: la misma pila de `Audio`
@@ -172,18 +195,26 @@ con los WAV existentes), `store` (localStorage) y `win`/`ventana`.
 ### Comprobaciones
 
 - `node scripts/test-js.mjs` — los mismos casos de `lua-cases.mjs`, traducidos y
-  ejecutados con `LuaHost`, comparados con el Lua 5.4 oficial: **130/130** con
+  ejecutados con `LuaHost`, comparados con el Lua 5.4 oficial: **139/139** con
   salida idéntica (más 12 rechazos esperados: `coroutine`, `load`, `goto`,
   `<close>`). Al comparar se normalizan las direcciones `0x…` de `tostring`.
+- `node scripts/test-dom.mjs` — DOM de juguete (elementos, burbujeo de eventos,
+  reloj falso, `Audio`, `localStorage`) e instala el puente de verdad sobre un
+  `LuaHost`. Corre los `client/*.lua` traducidos: el barrido de 7 cuerdas y el
+  botón Sonar se comprueban aquí sin abrir navegador. El motor de selectores es un
+  subconjunto (compuestos y descendientes) y **dice** cuando un selector no lo
+  entiende, en vez de fallar en silencio.
 - `node scripts/check-lua.mjs` — comprueba los dos modos: la versión estática sin
   una `<script>`, y la versión en vivo con **una sola** etiqueta de módulo
   apuntando a `lua/page.js?v=hash`, sin JS en línea ni manejadores `on*=`, con
   todos los archivos del paquete en disco y los tres mandos de reproducción.
 - `node scripts/check-client.mjs` — Chromium real por CDP con **entradas de
   confianza** (el navegador solo deja sonar tras un gesto): arranque, barrido de
-  7 cuerdas, reproducción de la pieza y teclas. Escribe `test-results/client.md`.
-  Necesita el sitio servido: `node scripts/build-site.mjs --js` y
-  `python3 -m http.server 8123 -d site`.
+  7 cuerdas, reproducción de la pieza, teclas y el **barrido táctil en la maqueta
+  vertical** (`Emulation.setDeviceMetricsOverride` a 390 px e
+  `Input.dispatchTouchEvent`, que es como se usa de verdad). Escribe
+  `test-results/client.md`. Necesita el sitio servido: `node scripts/build-site.mjs
+  --js && node scripts/serve.mjs`.
 
 ### Cosas que se rompieron y cómo se arreglaron
 
@@ -206,10 +237,14 @@ con los WAV existentes), `store` (localStorage) y `win`/`ventana`.
   sigue sonando como siempre, y sin JS la página hace exactamente lo de antes.
 - `partitura.lua` — botón «Sonar» por pieza: enfoca nota por nota a 700 ms. El
   «sígueme» no se reescribe: es el CSS que ya existía (`:focus`, `.sn:focus +
-  .sn`, `.sn:focus ~ .sn`, `fin`). Escapa para. El botón sólo se dibuja si
-  `client.enabled()` (`lua/partitura.lua`).
+  .sn`, `.sn:focus ~ .sn`, `fin`). Escapa para. Se para también al ocultar la
+  pestaña (`visibilitychange` + `dom.hidden()`), porque un temporizador seguiría
+  sonando en otra app. El botón sólo se dibuja si `client.enabled()`
+  (`lua/partitura.lua`).
 - `teclas.lua` — `1`–`7` son las cuerdas al aire, `q`/`w` suben y bajan el punto;
   escribe en `.qin-estado`, que `lua/qin.lua` dibuja sólo cuando el paquete existe.
+  El punto elegido se guarda en `store` (localStorage) y se recupera al abrir: es
+  lo que destapó el error de `tonumber(nil)`.
 - La llave es `lua/client.lua`: `enabled()`, `head()` (la única `<script>` del
   documento), `css()` (lo que no tiene sentido en la versión estática) y
   `summary()` (el pie de página dice de dónde sale el JS).
@@ -218,10 +253,14 @@ con los WAV existentes), `store` (localStorage) y `win`/`ventana`.
 
 - El remote `origin` desaparece: `git remote add origin
   https://github.com/Leonisaurov/seis-tonos.git`.
+- `public/lua/` y `lua/runtime.lua` son generados y están ignorados: sin
+  `node scripts/build-client.mjs` la página sale en modo estático y `check-lua`
+  no comprueba el paquete.
 - Los WAV grandes se pierden del árbol de trabajo: `node scripts/build-audio.mjs`
   los regenera todos (unos 5 min). Lánzalo en `tmux`, no con `&`.
 - El binario de Lua se pierde: `cd ~/.cache/lua/lua-5.4.7 && make linux`
-  (la variante `linux-readline` falla en esta imagen).
+  (la variante `linux-readline` falla en esta imagen), o `LUA_BIN=/usr/bin/lua5.4`
+  con el paquete de apt.
 - Chromium: arrancarlo en tmux en el puerto 9231 y usar `CDP_PORT=9231`.
 - El shell corta a los 90 s: las pruebas de sonido largas van en tmux con el
   resultado a un archivo.

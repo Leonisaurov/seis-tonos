@@ -1,0 +1,60 @@
+name: página en un navegador
+
+# Los programas de la página sólo se pueden probar de verdad en un navegador
+# con entradas de confianza: el audio no suena si el gesto no es real. Este
+# trabajo monta Chromium, sirve el sitio generado y lanza check-client.mjs.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  navegador:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: generar el paquete y el sitio
+        run: |
+          node scripts/build-client.mjs
+          node scripts/embed-lua.mjs
+          node scripts/build-site.mjs --js
+
+      - name: instalar Chromium
+        run: |
+          npx --yes @puppeteer/browsers install chrome@stable --path /tmp/chrome | tail -1
+          CHROME=$(find /tmp/chrome -type f -name chrome -perm -u+x | head -1)
+          echo "CHROME=$CHROME" >> "$GITHUB_ENV"
+          "$CHROME" --version
+
+      - name: arrancar Chromium y el servidor
+        run: |
+          "$CHROME" --headless=new --no-sandbox --disable-gpu --mute-audio \
+            --remote-debugging-port=9231 about:blank > /tmp/chrome.log 2>&1 &
+          python3 -m http.server 8123 -d site > /tmp/http.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:9231/json/version > /dev/null && break
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:8123/ > /dev/null
+
+      - name: probar los programas en la página
+        env:
+          CDP_PORT: "9231"
+        run: node scripts/check-client.mjs http://127.0.0.1:8123/
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: informe-del-navegador
+          path: test-results/client.md
