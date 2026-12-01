@@ -162,6 +162,11 @@ línea 2]], [==[con ]] dentro]==])`),
   t("constante <const>", `local x <const> = 5 print(x)`),
   t("close atributo", `do local x <close> = setmetatable({}, {__close=function() print("cerrado") end}) end`),
   t("next sobre tabla vacía", `print(next({}))`),
+  // Regresión: al rellenar el hueco de la parte array (t[1] después de t[3])
+  // la clave 3 quedaba duplicada en el hash y `pairs` no terminaba nunca. Con
+  // la tabla ya contigua el borde de # está definido y el recuento de pairs
+  // no depende del orden de iteración.
+  t("pairs tras rellenar hueco", `local t={} t[3]="c" t[1]="a" t[2]="b" local n=0 for k in pairs(t) do n=n+1 end print(n, #t)`),
   t("string con ceros", `local s="a\\0b" print(#s, string.byte(s,2))`),
 
   // ------------------------------------------------------------ el propio sitio

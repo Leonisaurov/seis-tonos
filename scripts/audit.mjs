@@ -22,11 +22,22 @@ const probe = `(() => {
     problems.push(\`desborde horizontal: \${document.documentElement.scrollWidth} > \${vw}\`);
   }
 
-  // 2. algo que se salga de la ventana
+  // 2. algo que se salga de la ventana. Se perdona lo que vive dentro de un
+  //    contenedor desplazable (overflow-x auto/scroll): ahí el contenido
+  //    sobrante se alcanza deslizando, que es como funciona una partitura
+  //    larga en un móvil.
+  const scrollable = (el) => {
+    for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+      const cs = getComputedStyle(p);
+      if ((cs.overflowX === "auto" || cs.overflowX === "scroll") && p.scrollWidth > p.clientWidth + 1) return true;
+    }
+    return false;
+  };
   for (const el of document.querySelectorAll("body *")) {
     const r = el.getBoundingClientRect();
     if (r.width === 0 || r.height === 0) continue;
     if (r.right > vw + 1.5 || r.left < -1.5) {
+      if (scrollable(el)) continue;
       const id = el.className && typeof el.className === "string" ? "." + el.className.split(" ")[0] : el.tagName;
       problems.push(\`fuera de la ventana: \${id} [\${round(r.left)}, \${round(r.right)}] vs 0..\${vw}\`);
     }

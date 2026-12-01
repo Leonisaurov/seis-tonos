@@ -64,7 +64,7 @@ if (!failures) {
     if (unused.length) fail(`WAV sin usar en el documento: ${unused.join(", ")}`);
 
     // --- el guqin ----------------------------------------------------
-    const hits = [...html.matchAll(/class="qin-hit"[^>]*href="audio\/(qin-(\d+)-(\d+))\.wav"/g)];
+    const hits = [...html.matchAll(/class="qin-hit[^"]*"[^>]*href="audio\/(qin-(\d+)-(\d+))\.wav"/g)];
     if (hits.length !== 98) fail(`se esperaban 98 zonas táctiles (49 por maqueta), hay ${hits.length}`);
     const pairs = new Set(hits.map((m) => `${m[2]}-${m[3]}`));
     if (pairs.size !== 49) fail(`se esperaban 49 notas distintas en el guqin, hay ${pairs.size}`);

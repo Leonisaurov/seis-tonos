@@ -368,8 +368,8 @@ local function oneString(g, i)
       fmt(a.x), fmt(a.y), fmt(b.x), fmt(b.y), fmt(widthOf(i) + 2),
       g.vertical and "2.2" or "0", g.vertical and "0" or "2.8"),
     string.format(
-      '<line x1="%s" y1="%s" x2="%s" y2="%s" stroke="url(#qinString-%s)" stroke-width="%s" stroke-linecap="round" />',
-      fmt(a.x), fmt(a.y), fmt(b.x), fmt(b.y), g.vertical and "narrow" or "wide",
+      '<line class="qstr qs%d" x1="%s" y1="%s" x2="%s" y2="%s" stroke="url(#qinString-%s)" stroke-width="%s" stroke-linecap="round" />',
+      i, fmt(a.x), fmt(a.y), fmt(b.x), fmt(b.y), g.vertical and "narrow" or "wide",
       fmt(widthOf(i))),
   }, "\n")
 end
@@ -411,12 +411,12 @@ local function keys(g)
         dx, dy = across, along
       end
       out[#out + 1] = string.format([[
-<a class="qin-hit" href="audio/qin-%d-%d.wav" target="qin-%d-%d"
+<a class="qin-hit qs%d qp%d" href="audio/qin-%d-%d.wav" target="qin-%d-%d"
    style="left:%.4f%%;top:%.4f%%;width:%.4f%%;height:%.4f%%"
    aria-label="Cuerda %d, %s, punto %d de %d">
   <span class="qin-dot" aria-hidden="true"></span>
 </a>]],
-        s, p, s, p,
+        s, p, s, p, s, p,
         pt.x / g.w * 100, pt.y / g.h * 100, dx / g.w * 100, dy / g.h * 100,
         s, esc(qin.strings[s].name), p, qin.spots)
     end

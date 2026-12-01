@@ -135,7 +135,23 @@ export class LuaTable {
           return;
         }
         if (idx === this.arr.length) {
-          if (value !== null) this.arr.push(value);
+          if (value !== null) {
+            this.arr.push(value);
+            // La clave puede llevar en el hash desde antes de que la parte
+            // array llegara hasta aquí (t[3] primero, t[1] y t[2] después).
+            // Si no se quita, queda duplicada y `next` vuelve a entregarla
+            // después del array: el bucle `pairs` no termina nunca.
+            this.hash.delete(k);
+            // Y arrastra del hash las claves que continúan la secuencia: es
+            // lo que consigue el rehash del Lua oficial al crecer la parte
+            // array. Sin esto, # de una tabla ya contigua se queda corto.
+            let next = k + 1n;
+            while (this.hash.has(next)) {
+              this.arr.push(this.hash.get(next) as LuaValue);
+              this.hash.delete(next);
+              next += 1n;
+            }
+          }
           return;
         }
       }

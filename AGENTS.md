@@ -18,8 +18,14 @@ Página de los seis tonos del cantonés, escrita entera en Lua. Un intérprete e
 - El intérprete es Lua 5.4 completo (trece librerías, `goto`, `<const>`,
   `<close>`, corrutinas que suspenden a través de `pcall`). Los enteros son
   `bigint` y los flotantes `number`; las cadenas son bytes UTF-8.
-- Las pruebas diferenciales son `node scripts/test-lua.mjs` (132 casos contra
+- Las pruebas diferenciales son `node scripts/test-lua.mjs` (133 casos contra
   el Lua 5.4 oficial). Hoy pasan todos.
+- El intérprete: `rawset` agranda la parte array empujando y debe limpiar el
+  hash (una clave guardada antes de que el array llegara hasta ella queda
+  duplicada y `pairs` no termina) y arrastrar del hash las claves que
+  continúan la secuencia (sin eso, el `#` de una tabla contigua se queda
+  corto). Regresión: "pairs tras rellenar hueco". Con huecos, el borde de `#`
+  es indefinido en el manual; aquí se define como contiguo.
 - Los colores del gráfico son `--p1` … `--p5` (grave a agudo). No existe `--p6`.
 - Audio: `lua/audio.lua` genera los 25 WAV (contornos, palabras, cinco
   alturas en bucle, guqin y una pieza de 12 s). `public/audio/hold-N.wav` está
@@ -66,6 +72,23 @@ Página de los seis tonos del cantonés, escrita entera en Lua. Un intérprete e
   `test-results/qin.{json,md}`.
 - Las zonas táctiles llevan `min-width/min-height` (24 px, 32 px en móvil)
   porque el dibujo se encoge en tableta y quedaban por debajo del dedo.
+
+## La partitura (`lua/partitura.lua`)
+
+- Tres piezas cortas para cuerdas al aire (escalera, niebla, ronda). Cada nota
+  es un enlace al MISMO marco oculto que el guqin: pulsar la partitura suena
+  igual que pulsar la cuerda.
+- El "sígueme" es CSS puro, sin JavaScript: el enlace pulsado conserva
+  `:focus` y brilla; la nota siguiente late (`.sn:focus + .sn` es genérico;
+  desde el guqin, Lua genera reglas por repetición
+  `body:has(.qs-S:focus) .o-k + .sn`); la cola pendiente se apaga con
+  `.sn:focus ~ .sn`; y por cada par de notas consecutivas late en el
+  instrumento el punto exacto donde va la siguiente.
+- La tira de notas se desplaza en horizontal en móvil: `.piece-block` lleva
+  `min-width: 0` o el grid la estira y el scroll no llega nunca.
+- Para probar foco por CDP hace falta `Page.bringToFront`: sin él
+  `activeElement` apunta bien pero `:focus` no casa y los estilos parecen
+  rotos cuando no lo están.
 
 ## Cosas que se rompen al reiniciar el entorno
 

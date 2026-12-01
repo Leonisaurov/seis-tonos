@@ -6,6 +6,7 @@
 local data = dofile("data.lua")
 local chart = dofile("chart.lua")
 local qin = dofile("qin.lua")
+local partitura = dofile("partitura.lua")
 
 local page = {}
 
@@ -1124,10 +1125,14 @@ function page.listen()
 
     '<h3 class="guqin-title">Toca el guqin</h3>',
     '<p class="guqin-lede">Siete cuerdas y siete puntos en cada una. Pulsa cualquier punto y la cuerda suena ahí mismo: cerca del puente sale más brillante y corta, hacia el centro más redonda y larga. Puedes dejar varias sonando; volver a pulsar la misma la reinicia.</p>',
+
+    partitura.render(),
+    '<p class="listen-note">Tres piezas para cuerdas al aire. Pulsa sus notas aquí arriba o tócalas en las cuerdas: la nota que suenas brilla, la siguiente late para decirte por dónde vas y en el instrumento late el punto exacto donde hay que pulsar. Cada nota lleva una rayita que marca en qué punto de la cuerda suena mejor.</p>',
+
     qin.svg("wide"),
     qin.svg("narrow"),
     qin.frames(),
-    '<p class="listen-note">El guqin es la cítara clásica de siete cuerdas. Aquí no hace falta JavaScript: cada punto es un enlace que carga su nota en un reproductor oculto, y el navegador la toca solo. La afinación es la de siempre, sol2 la2 do3 re3 mi3 sol3 la3, y la página entera la genera Lua.</p>',
+    '<p class="listen-note">El guqin es la cítara clásica de siete cuerdas. Aquí no hace falta JavaScript: cada punto es un enlace que carga su nota en un reproductor oculto, y el navegador la toca solo; la partitura funciona igual. La afinación es la de siempre, sol2 la2 do3 re3 mi3 sol3 la3, y la página entera la genera Lua.</p>',
 
     '</section>',
   }, "\n")
@@ -1212,6 +1217,7 @@ function page.render()
     page.head(),
     '<style>',
     page.styles(),
+    partitura.css(),
     '</style>',
     '</head>',
     '<body>',
