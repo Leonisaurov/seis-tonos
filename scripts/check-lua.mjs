@@ -54,10 +54,30 @@ if (!failures) {
     const wavs = fs.existsSync(audioDir)
       ? fs.readdirSync(audioDir).filter((f) => f.endsWith(".wav"))
       : [];
-    const srcs = [...html.matchAll(/src="(?:\/|)?audio\/([^"]+)\.wav"/g)].map((m) => `${m[1]}.wav`);
+    // Vale tanto `src` (reproductores) como `href` (los puntos del guqin).
+    const srcs = [...html.matchAll(/(?:src|href)="(?:\/|)?audio\/([^"]+)\.wav"/g)].map((m) => `${m[1]}.wav`);
     const missing = [...new Set(srcs)].filter((f) => !wavs.includes(f));
     if (missing.length) fail(`audio referenciado y ausente: ${missing.join(", ")}`);
-    if (new Set(srcs).size !== 24) fail(`se esperaban 24 pistas distintas, hay ${new Set(srcs).size}`);
+    if (new Set(srcs).size !== 67) fail(`se esperaban 67 pistas distintas, hay ${new Set(srcs).size}`);
+    // Todas las pistas tienen que estar referenciadas: nada de restos.
+    const unused = wavs.filter((f) => !srcs.includes(f));
+    if (unused.length) fail(`WAV sin usar en el documento: ${unused.join(", ")}`);
+
+    // --- el guqin ----------------------------------------------------
+    const hits = [...html.matchAll(/class="qin-hit"[^>]*href="audio\/(qin-(\d+)-(\d+))\.wav"/g)];
+    if (hits.length !== 98) fail(`se esperaban 98 zonas táctiles (49 por maqueta), hay ${hits.length}`);
+    const pairs = new Set(hits.map((m) => `${m[2]}-${m[3]}`));
+    if (pairs.size !== 49) fail(`se esperaban 49 notas distintas en el guqin, hay ${pairs.size}`);
+    for (let s = 1; s <= 7; s++) {
+      for (let p = 1; p <= 7; p++) {
+        if (!pairs.has(`${s}-${p}`)) fail(`falta la cuerda ${s} punto ${p}`);
+      }
+    }
+    const frames = (html.match(/<iframe name="qin-\d+-\d+"/g) || []).length;
+    if (frames !== 49) fail(`se esperaban 49 marcos de audio, hay ${frames}`);
+    if (!/href="audio\/qin-1-1\.wav" target="qin-1-1"/.test(html)) {
+      fail("cada punto debe apuntar a su propio marco");
+    }
 
     // Cada WAV tiene que ser PCM de 16 bits a 22,05 kHz y sonar.
     for (const name of wavs) {

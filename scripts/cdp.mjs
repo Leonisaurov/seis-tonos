@@ -77,8 +77,11 @@ export async function settle(cdp, quiet = 450) {
 }
 
 /** Abre una página con un tamaño de ventana concreto. */
-export async function openPage(url, { width = 1280, height = 900, scale = 2, mobile = false } = {}) {
-  const cdp = await CDP.attach();
+export async function openPage(
+  url,
+  { width = 1280, height = 900, scale = 2, mobile = false, port } = {},
+) {
+  const cdp = await CDP.attach(port ?? Number(process.env.CDP_PORT ?? 9222));
   await cdp.send("Page.enable");
   // Sin caché: cada medición tiene que ver el HTML recién servido.
   await cdp.send("Network.enable");

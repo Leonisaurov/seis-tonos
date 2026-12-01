@@ -3,7 +3,7 @@ Analiza los WAV y detecta clics, cortes de bucle y silencios mal puestos.
 Uso: python3 scripts/check-audio.py
 
 Hay dos clases de archivo:
-  · de un tiro (tonos, palabras, guqin): empiezan y acaban exactamente en cero;
+  · de un tiro (tonos, palabras, guqin, cuerdas del qin): empiezan y acaban en cero;
   · en bucle (hold-N, pieza): no hace falta que acaben en cero, pero el salto
     al repetir tiene que ser del tamaño de un paso normal de la onda.
 """
@@ -11,7 +11,7 @@ import wave, struct, math, sys, os, glob
 
 DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "public", "audio")
 LOOPING = {"pieza.wav", "hold-1.wav", "hold-2.wav", "hold-3.wav", "hold-4.wav", "hold-5.wav"}
-EXPECTED = 24
+EXPECTED = 67
 problems = []
 
 
@@ -66,11 +66,11 @@ if len(files) != EXPECTED:
     problems.append(f"hay {len(files)} WAV, se esperaban {EXPECTED}")
 
 print(f"{len(files)} archivos\n")
-print(f"{'archivo':14} {'dur':>6} {'pico':>6}  tipo")
+print(f"{'archivo':16} {'dur':>6} {'pico':>6}  tipo")
 for f in files:
     info = analyse(f)
     tag = "bucle" if f in LOOPING else "un tiro"
-    print(f"{info['name']:14} {info['dur']:5.2f}s {info['peak']:6.2f}  {tag}")
+    print(f"{info['name']:16} {info['dur']:5.2f}s {info['peak']:6.2f}  {tag}")
 
 print()
 if problems:

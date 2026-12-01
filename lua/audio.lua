@@ -29,6 +29,10 @@ local RATE = 22050
 local LEVELS = { 110, 131, 165, 196, 220 }
 local NOTE_NAMES = { "la2", "do3", "mi3", "sol3", "la3" }
 
+-- Las siete cuerdas al aire del guqin, de la más grave a la más aguda. Es la
+-- afinación tradicional: cinco notas y la octava de las dos primeras.
+local OPEN_STRINGS = { 98, 110, 131, 147, 165, 196, 220 }
+
 local B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
 -- ---------------------------------------------------------------- bytes
@@ -285,7 +289,7 @@ local function stringVoice(from, to, seconds, opts)
   local ring = opts.warmth or 0.002
   local mid = (from + to) * 0.5
   -- Cuánto tarda en caer 60 dB: es el largo de la nota.
-  local t60 = opts.decay or 4.5
+  local t60 = (opts.decay or 4.5) * (1 - 0.35 * (opts.pos or 0.5))
   local damp = math.exp(-6.9078 / (mid * t60))
   local slide = opts.slide or 0
   local vib = opts.vib or 0
@@ -297,6 +301,10 @@ local function stringVoice(from, to, seconds, opts)
   local aBright = opts.aBright or 0.55
   local aDark = opts.aDark or 0.09
   local filt = 0
+
+  -- Posición de la pulsación: cerca del puente suena más brillante y dura
+  -- menos; hacia el centro, más redondo y más largo.
+  local pos = opts.pos or 0.5
 
   for i = 1, n do
     local t = (i - 1) / RATE
@@ -335,7 +343,7 @@ local function stringVoice(from, to, seconds, opts)
       env = 0.5 + 0.5 * math.cos(math.pi * (t - relStart) / rel)
     end
 
-    local a = aBright + (aDark - aBright) * u
+    local a = (aBright + (aDark - aBright) * u) * (1 - 0.45 * pos) + 0.45 * pos * aBright
     filt = filt + a * (y - filt)
     out[i] = filt * env
 
@@ -544,6 +552,35 @@ function audio.pluck(tone)
 end
 
 --[[
+  Una cuerda del guqin, pulsada en una de las siete posiciones. `string` va
+  de 1 (la más grave) a 7 (la más aguda) y `spot` de 1 (junto a la cejilla,
+  redondo y largo) a 7 (junto al puente, brillante y corto). Cada
+  combinación tiene su propio archivo: el instrumento suena distinto en cada
+  punto, como el de verdad.
+]]
+function audio.string(str, spot)
+  local open = OPEN_STRINGS[str] or OPEN_STRINGS[1]
+  local spotRatio = (spot or 4) / 8
+  -- Cerca del puente hay más armónicos y menos cuerpo; el tono también sube
+  -- un poco porque la cuerda se acorta.
+  local lift = 1 + 0.012 * (spotRatio - 0.5)
+  return wavBytes(stringVoice(open * lift, open * lift, 3.2, {
+    bright = 0.95,
+    warmth = 0.08,
+    decay = 6.5,
+    slide = 0,
+    vib = 0.0025,
+    aBright = 0.30 + 0.62 * spotRatio,
+    aDark = 0.06 + 0.10 * spotRatio,
+    pos = spotRatio,
+    body = 300 + 120 * (1 - spotRatio),
+    bodyGain = 0.45,
+    room = 0.20,
+    gain = 0.60,
+  }))
+end
+
+--[[
   La melodía: los seis tonos en orden, uno cada 1,9 s, cada uno con su cola
   sonando por encima del siguiente, sobre un bordón de la. La mezcla es
   circular, así que el bucle es la misma frase que respira: no hay corte.
@@ -619,5 +656,6 @@ end
 audio.rate = RATE
 audio.levels = LEVELS
 audio.names = NOTE_NAMES
+audio.strings = OPEN_STRINGS
 
 return audio

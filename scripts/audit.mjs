@@ -57,7 +57,7 @@ const probe = `(() => {
   }
 
   // 5. solapamientos dentro de una misma rejilla
-  const grids = [".holds", ".guqin", ".words", ".tones", ".piece"];
+  const grids = [".holds", ".words", ".tones", ".piece"];
   const overlaps = [];
   for (const sel of grids) {
     const parent = document.querySelector(sel);
@@ -73,6 +73,35 @@ const probe = `(() => {
     }
   }
   if (overlaps.length) problems.push("solapamientos: " + overlaps.join("; "));
+
+  // 5b. el guqin: las zonas táctiles caen dentro del dibujo y no se pisan
+  for (const holder of document.querySelectorAll(".qin")) {
+    if (!holder.offsetParent && getComputedStyle(holder).display === "none") continue;
+    const keys = holder.querySelector(".qin-keys");
+    const draw = holder.querySelector(".qin-svg");
+    if (!keys || !draw) {
+      problems.push("guqin sin dibujo o sin zonas táctiles");
+      continue;
+    }
+    const kb = keys.getBoundingClientRect();
+    const hits = [...keys.querySelectorAll(".qin-hit")].map((el) => ({
+      r: el.getBoundingClientRect(),
+      label: el.getAttribute("aria-label"),
+    }));
+    if (hits.length !== 49) problems.push(\`guqin con \${hits.length} zonas táctiles\`);
+    for (const h of hits) {
+      if (h.r.width < 22 || h.r.height < 22) {
+        problems.push(\`zona táctil pequeña (\${round(h.r.width)}x\${round(h.r.height)}px): \${h.label}\`);
+        break;
+      }
+      if (h.r.left < kb.left - 1 || h.r.right > kb.right + 1 ||
+          h.r.top < kb.top - 1 || h.r.bottom > kb.bottom + 1) {
+        problems.push(\`zona táctil fuera del dibujo: \${h.label}\`);
+        break;
+      }
+    }
+    if (draw.getBoundingClientRect().width < 200) problems.push("el guqin se ve demasiado pequeño");
+  }
 
   // 6. contraste del texto principal (aproximado)
   const parse = (c) => (c.match(/[\\d.]+/g) || []).map(Number);
@@ -103,7 +132,8 @@ const probe = `(() => {
     counts: {
       audio: document.querySelectorAll("audio").length,
       holds: document.querySelectorAll(".hold").length,
-      guqin: document.querySelectorAll(".guqin-row").length,
+      qin: document.querySelectorAll(".qin-hit").length,
+      qinFrames: document.querySelectorAll(".qin-frames iframe").length,
       words: document.querySelectorAll(".word").length,
       navLinks: document.querySelectorAll(".nav a").length,
     },
@@ -111,7 +141,8 @@ const probe = `(() => {
       piece: box(document.querySelector(".piece")),
       people: null,
       hold: box(document.querySelector(".hold")),
-      guqinRow: box(document.querySelector(".guqin-row")),
+      qin: box(document.querySelector(".qin-wide")),
+      qinNarrow: box(document.querySelector(".qin-narrow")),
       listen: box(document.querySelector("#escucha")),
     },
     page: { height: document.documentElement.scrollHeight, width: vw },
@@ -133,7 +164,9 @@ for (const [label, opts] of [
   console.log(`\n=== ${label} ===`);
   console.log("  recuentos:", JSON.stringify(report.counts));
   console.log("  página:", JSON.stringify(report.page));
-  console.log("  alto de #escucha:", report.boxes.listen.h, " guqin fila:", report.boxes.guqinRow.h);
+  console.log("  alto de #escucha:", report.boxes.listen.h,
+    " qin ancho:", report.boxes.qin.w, "x", report.boxes.qin.h,
+    " qin vertical:", report.boxes.qinNarrow.w, "x", report.boxes.qinNarrow.h);
   if (report.problems.length === 0) console.log("  sin problemas de maquetación");
   else for (const p of report.problems) console.log("  ✗", p);
   await cdp.close();

@@ -41,17 +41,26 @@ for (let i = 1n; i <= 6n; i++) {
   const tone = interp.index(tones, i);
   jobs.push([`tone-${i}.wav`, method(audio, "wav"), tone]);
   jobs.push([`word-${i}.wav`, method(audio, "word"), tone]);
-  jobs.push([`guqin-${i}.wav`, method(audio, "pluck"), tone]);
   if (i <= BigInt(HOLD_LEVELS)) {
     jobs.push([`hold-${i}.wav`, method(audio, "sustain"), interp.index(tone, "start")]);
   }
 }
+// El guqin: siete cuerdas por siete puntos de pulsación, que es lo único que
+// suena en la página. Los viejos `guqin-N.wav` de la lista ya no se usan.
+const STRINGS = 7;
+const SPOTS = 7;
+for (let c = 1n; c <= BigInt(STRINGS); c++) {
+  for (let p = 1n; p <= BigInt(SPOTS); p++) {
+    jobs.push([`qin-${c}-${p}.wav`, method(audio, "string"), c, p]);
+  }
+}
+
 jobs.push(["pieza.wav", method(audio, "piece"), tones]);
 
 let total = 0;
-for (const [name, fn, arg] of jobs) {
+for (const [name, fn, ...args] of jobs) {
   const t0 = Date.now();
-  const bytes = call(fn, [arg]);
+  const bytes = call(fn, args);
   fs.writeFileSync(path.join(outDir, name), Buffer.from(bytes, "binary"));
   total += bytes.length;
   console.log(`  ${name.padEnd(13)} ${String(bytes.length).padStart(7)} bytes  ${Date.now() - t0} ms`);

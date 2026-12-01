@@ -5,6 +5,7 @@
 
 local data = dofile("data.lua")
 local chart = dofile("chart.lua")
+local qin = dofile("qin.lua")
 
 local page = {}
 
@@ -69,6 +70,27 @@ function page.styles()
   --p5: #bf5a3a;
   --focus: #bf5a3a;
   --shadow: 0 1px 0 rgba(18,22,15,.04), 0 24px 48px -32px rgba(18,22,15,.35);
+  --qin-wood-1: #6d4a2f;
+  --qin-wood-2: #54341f;
+  --qin-wood-3: #452a18;
+  --qin-wood-4: #33200f;
+  --qin-top-1: #a8794a;
+  --qin-top-2: #7a4f2c;
+  --qin-edge: #2a180d;
+  --qin-grain: #2a180d;
+  --qin-bridge: #24150c;
+  --qin-hui: #e8d3ae;
+  --qin-str-1: #d8c9a6;
+  --qin-str-2: #fdf3d9;
+  --qin-shadow: #140c06;
+  --qin-dot: rgba(255, 246, 224, .62);
+  --qin-dot-hot: #fff3cf;
+  --qin-glow: rgba(255, 236, 190, .34);
+  --qin-label: #f2e3c4;
+  --qin-sheen: #c79a67;
+  --qin-side: #2e1a0e;
+  --qin-crack: #1d1008;
+  --qin-hole: #170c05;
   --display: "Bricolage Grotesque", "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
   --sans: "Instrument Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
 }
@@ -89,6 +111,27 @@ function page.styles()
     --p5: #e58b69;
     --focus: #e58b69;
     --shadow: 0 0 0 1px rgba(255,255,255,.02), 0 30px 60px -40px rgba(0,0,0,.9);
+    --qin-wood-1: #7b5535;
+    --qin-wood-2: #5d3d24;
+    --qin-wood-3: #4b301b;
+    --qin-wood-4: #381f10;
+    --qin-top-1: #b98a58;
+    --qin-top-2: #86593a;
+    --qin-edge: #1a0f07;
+    --qin-grain: #1d1109;
+    --qin-bridge: #180d06;
+    --qin-hui: #f0dcb8;
+    --qin-str-1: #e2d3ae;
+    --qin-str-2: #fff8e2;
+    --qin-shadow: #000;
+    --qin-dot: rgba(255, 248, 230, .62);
+    --qin-dot-hot: #fff6dd;
+    --qin-glow: rgba(255, 240, 205, .36);
+    --qin-label: #f6e8ca;
+    --qin-sheen: #d3a674;
+    --qin-side: #24140a;
+    --qin-crack: #150b05;
+    --qin-hole: #0d0603;
   }
 }
 
@@ -527,54 +570,137 @@ h1.hero-title em {
   height: 30px;
 }
 
-/* --- el guqin --- */
+/* --- el guqin, que se toca --- */
 
 .guqin-title {
-  margin: 34px 0 0;
+  margin: 38px 0 0;
   font-family: var(--display);
   font-size: clamp(19px, 2.2vw, 24px);
   font-weight: 600;
   letter-spacing: -.01em;
 }
-.guqin-title + .guqin {
-  margin-top: 12px;
-}
-.guqin {
-  margin-top: 14px;
-  border: 1px solid var(--rule);
-  border-radius: 10px;
-  overflow: hidden;
-  background: var(--surface);
-}
-.guqin-row {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 4px 16px;
-  padding: 11px 16px;
-  border-top: 1px solid var(--rule);
-}
-.guqin-row:first-child { border-top: 0; }
-.guqin-row .g-num {
-  font-family: var(--display);
-  font-size: 17px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  min-width: 1.4rem;
-}
-.guqin-row .g-txt {
-  font-size: 14px;
+.guqin-lede {
+  margin: 6px 0 0;
+  font-size: 15px;
   color: var(--ink-2);
-  min-width: 0;
+  max-width: 56ch;
 }
-.guqin-row .g-txt b {
-  font-weight: 500;
-  color: var(--ink);
+.qin {
+  position: relative;
+  margin-top: 14px;
+  padding: 10px 8px;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
 }
-.guqin-row audio {
+.qin-svg {
   display: block;
-  width: 150px;
-  height: 30px;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+/* Los nombres de las cuerdas quedan a la izquierda del instrumento, sobre el
+   fondo de la página, así que usan los colores del texto. */
+.qin-svg .qin-name {
+  font-family: var(--sans);
+  font-size: 12.5px;
+  font-weight: 600;
+  fill: var(--ink-2);
+  letter-spacing: .01em;
+}
+.qin-svg .qin-hz {
+  font-weight: 400;
+  font-size: 11px;
+  fill: var(--muted);
+}
+
+/* Las zonas táctiles viven encima del dibujo, no dentro: un SVG no puede
+   contener un iframe. */
+.qin-keys {
+  position: absolute;
+  inset: 10px 8px;
+  pointer-events: none;
+}
+.qin-hit {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  /* Nunca por debajo de lo que acierta un dedo, aunque el dibujo se encoja. */
+  min-width: 24px;
+  min-height: 24px;
+  display: grid;
+  place-items: center;
+  pointer-events: auto;
+  text-decoration: none;
+  border-radius: 50%;
+  -webkit-tap-highlight-color: transparent;
+}
+.qin-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--qin-dot);
+  box-shadow: 0 0 0 1.5px rgba(0, 0, 0, .35), inset 0 0 0 1px rgba(255, 255, 255, .5);
+  transition: transform .12s ease, box-shadow .18s ease, background .18s ease;
+}
+.qin-hit:hover .qin-dot,
+.qin-hit:focus-visible .qin-dot {
+  background: var(--qin-dot-hot);
+  box-shadow: 0 0 0 6px var(--qin-glow);
+  transform: scale(1.15);
+}
+.qin-hit:active .qin-dot {
+  transform: scale(1.4);
+  box-shadow: 0 0 0 9px var(--qin-glow);
+}
+.qin-hit:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.qin-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  padding: 10px 2px 2px;
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.qin-chip {
+  padding: 2px 6px;
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  background: var(--paper);
+}
+.qin-chip b { color: var(--ink-2); font-weight: 600; }
+
+.qin-narrow { display: none; }
+@media (max-width: 720px) {
+  .qin-wide { display: none; }
+  .qin-narrow { display: block; }
+  .qin-dot { width: 18px; height: 18px; }
+  .qin-hit { min-width: 32px; min-height: 32px; }
+}
+
+/* El altavoz del instrumento: marcos diminutos y transparentes, pero
+   presentes. No se ocultan con `display:none` porque el navegador deja de
+   cargarlos, y entonces no sonarían. */
+.qin-frames {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+.qin-frames iframe {
+  width: 1px;
+  height: 1px;
+  border: 0;
+  display: block;
 }
 
 .listen-note {
@@ -587,13 +713,6 @@ h1.hero-title em {
 @media (max-width: 720px) {
   .piece { grid-template-columns: minmax(0, 1fr); }
   .piece audio { width: 100%; }
-  .guqin-row {
-    grid-template-columns: auto minmax(0, 1fr);
-    grid-template-areas: "num txt" "audio audio";
-  }
-  .guqin-row .g-num { grid-area: num; }
-  .guqin-row .g-txt { grid-area: txt; }
-  .guqin-row audio { grid-area: audio; width: 100%; margin-top: 4px; }
 }
 
 /* ---------- familias ---------- */
@@ -983,16 +1102,6 @@ function page.listen()
 ]], pitchColor(level), level, NOTE[level], HZ[level], table.concat(rungs, ""), level, level)
   end
 
-  local strings = map(data.tones, function(t)
-    return string.format([[
-<div class="guqin-row">
-  <span class="g-num" style="color:%s">%d</span>
-  <span class="g-txt"><b>%s</b> · %s</span>
-  <audio controls preload="none" src="audio/guqin-%d.wav" aria-label="Tono %d con guqin"></audio>
-</div>
-]], pitchColor(t.start), t.tone, esc(t.jyut), esc(t.name), t.tone, t.tone)
-  end)
-
   return table.concat({
     '<section class="wrap listen" id="escucha">',
     '<div class="listen-head">',
@@ -1013,11 +1122,12 @@ function page.listen()
     '</div>',
     '<p class="listen-note">Las cinco alturas son la escala pentatónica de la menor (la2, do3, mi3, sol3, la3). Cada una se repite sin fin y sin costura: puedes dejarla sonando y cantar por encima. La 3 y la 5 son las que más cuesta separar de oído.</p>',
 
-    '<h3 class="guqin-title">Guqin, cuerda a cuerda</h3>',
-    '<div class="guqin">',
-    table.concat(strings, "\n"),
-    '</div>',
-    '<p class="listen-note">El guqin, la cítara clásica de siete cuerdas, toca los mismos contornos con cuerda pulsada: el sonido nace del roce de la uña y se apaga solo, sin que nada lo corte. La altura es la misma que en los tonos de arriba; solo cambia el timbre.</p>',
+    '<h3 class="guqin-title">Toca el guqin</h3>',
+    '<p class="guqin-lede">Siete cuerdas y siete puntos en cada una. Pulsa cualquier punto y la cuerda suena ahí mismo: cerca del puente sale más brillante y corta, hacia el centro más redonda y larga. Puedes dejar varias sonando; volver a pulsar la misma la reinicia.</p>',
+    qin.svg("wide"),
+    qin.svg("narrow"),
+    qin.frames(),
+    '<p class="listen-note">El guqin es la cítara clásica de siete cuerdas. Aquí no hace falta JavaScript: cada punto es un enlace que carga su nota en un reproductor oculto, y el navegador la toca solo. La afinación es la de siempre, sol2 la2 do3 re3 mi3 sol3 la3, y la página entera la genera Lua.</p>',
 
     '</section>',
   }, "\n")
