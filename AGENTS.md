@@ -260,6 +260,78 @@ hacen nada) y `win`/`ventana`.
 - Node no despoja los tipos de un método llamado `declare` (lo confunde con el
   modificador de TS): en `emit.ts` se llama `bindName`.
 
+## El analizador JavaScript (`src/jsLexer.ts`, `src/jsParser.ts`)
+
+Es la pieza que faltaba para el camino inverso: **JavaScript → Lua**. Con él un
+proyecto escrito en JavaScript puede pasar a Lua y trabajar desde ahí.
+
+- `jsLexer.ts`: tokeniza con las dos cosas que un `replace` no puede hacer sin
+  romper nada — el **ASI** (cada token lleva `nl`: si delante hubo salto de
+  línea) y la decisión **división o regex** (depende del token anterior; tras
+  `}` se decide por división, documentado). Los literales de plantilla se
+  tokenizan enteros, con las expresiones `${…}` anidadas por recursión: una
+  plantilla dentro de otra no lo engaña.
+- `jsParser.ts`: AST propio (no ESTree), con las decisiones del lenguaje ya
+  resueltas: ASI, `case`/`default`, patrones de desestructuración, `?.`,
+  detección de `this`/`arguments` por función (el traductor los necesita antes
+  de decidir si puede). `for (a in b)` se parsea con el flag `sinIn`, porque si
+  no el `in` se come el resto.
+- El AST usa `k:` como el de `parser.ts`, y los campos son los mínimos.
+
+## El traductor JavaScript → Lua (`src/jsToLua.ts`)
+
+`node scripts/test-j2l.mjs` es la prueba: cada caso de `scripts/js-cases.mjs` se
+ejecuta con **Node** y el Lua traducido se ejecuta con el **binario de Lua 5.4
+oficial** (no con `src/interp.ts`), y se compara la salida byte a byte. Eso
+prueba dos cosas a la vez: que la semántica coincide y que el generado es Lua
+estándar.
+
+- Todo lo aritmético pasa por el prelude (`lua/jsrt.lua`, tabla global `J`):
+  `J.add` (concatena si alguno es cadena), `J.div` (siempre flotante), `J.mod`
+  (fmod con el signo del dividendo), `J.str` (formato de número de JavaScript,
+  con `-0` y el exponente `e+21`), `J.t` (verdad de JS: `0` y `""` son
+  falsos). En Lua `if (x)` no puede ser `if x`, y `6/3` no es `2`.
+- Arreglos de JavaScript = tablas Lua **indexadas desde 0** con campo `n`: así
+  `a[0]` se traduce sin desplazar y el Lua generado sigue pareciendo JavaScript.
+- `null` y `undefined` se juntan en `nil`: es un límite del modelo, documentado
+  arriba en «Problemas conocidos», no un descuido que tapar.
+- Se niega (con línea y salida sugerida) lo que no tiene traducción exacta:
+  `import`/`export`, `async`/`await`, `function*`/`yield`, regex, `this` fuera de
+  método, `arguments`, accesores `get`/`set`, plantillas etiquetadas, `with`,
+  `eval`, `debugger`, y `break`/`continue` dentro del cuerpo de un `try`.
+- Tres detalles del Lua generado que hay que respetar si se toca el emisor:
+  - **Una sentencia que empieza por `(` se funde con la anterior** (Lua no exige
+    `;`): `dofile("x")\n(f)(a)` es una llamada a lo que devolvió `dofile`. El
+    emisor pone un `;` delante en `linea()`.
+  - `continue` sale como etiqueta **al final del cuerpo** del bucle (`::cN::`), y
+    `break` como `break` salvo cuando tiene etiqueta. La regla de Lua que lo
+    permite: una etiqueta al final de un bloque está fuera del ámbito de los
+    locales del bloque (comprobado contra el binario).
+  - `switch` con caída de caso se emite con el dispatch `if/elseif … goto` y una
+    etiqueta por caso, en orden de aparición; los locales del `switch` se
+    declaran antes del dispatch, porque en JavaScript comparten un único ámbito
+    entre casos y Lua rechazaría el salto si no.
+- `for (let i = …)` necesita **una binding nueva por iteración** (tres closures
+  sobre `i` dan 0,1,2 en JS y 3,3,3 en un Lua ingenuo): el emisor copia el
+  contador al entrar en el cuerpo y el `update` mueve el de fuera.
+
+## El minificador (`scripts/minify.mjs`)
+
+Hecho sobre el lexer, no sobre expresiones regulares. No renombra (eso pide
+ámbitos y, si se equivoca, el programa deja de ser el mismo). Quita comentarios
+y espacios donde es demostrablemente inocuo, reescribe números a la forma más
+corta que round-trea y elige la comilla que menos escapes cuesta. Antes de
+escribir comprueba dos cosas: que la **secuencia de tokens** del original y del
+recortado es idéntica, y que los dos **se ejecutan igual** en un `vm`.
+
+- 182,5 KiB → **116,3 KiB** (−36,3 %) y 42,3 → **29,7 KiB** con gzip (−29,7 %).
+- Verificado en Chromium con el paquete minificado servido: las cinco pruebas de
+  `check-client.mjs` pasan con los mismos pasos de Lua (103/175/159/97/376).
+- Todavía no es el default: `SEIS_TONOS_MINIFY=1 node scripts/build-client.mjs`
+  lo activa en el build. Para hacerlo fijo hay que decidir si el archivo
+  generado sigue siendo legible (argumento en contra: el bundle sin minificar
+  sirve para leer qué se mandó al navegador).
+
 ## Los programas de la página (`client/*.lua`)
 
 - `barrido.lua` — presionar y cruzar cuerdas las hace sonar (enlace → iframe
@@ -279,6 +351,29 @@ hacen nada) y `win`/`ventana`.
 - La llave es `lua/client.lua`: `enabled()`, `head()` (la única `<script>` del
   documento), `css()` (lo que no tiene sentido en la versión estática) y
   `summary()` (el pie de página dice de dónde sale el JS).
+
+## Problemas conocidos de la página (documentados, no volver a proponer)
+
+Están aquí para que consten. **No se arreglan y no se vuelven a mencionar** al
+usuario: quien los lea los trata como aceptados, salvo que él pida lo contrario.
+
+- **El reparto pesa 9,2 MB y el audio no tiene presupuesto.** `check-lua` topa el
+  bundle (1 archivo, 200 KB) pero nada topa `public/audio/`: 67 WAV y 8,9 MB, que
+  es lo único grande de la página. Se sabe y se deja.
+- **`store` no está probado en un navegador real.** Los doce casos de
+  `test-dom.mjs` lo cubren con un `localStorage` de juguete; `check-client.mjs`
+  nunca recarga la página, así que la persistencia del punto entre sesiones sóla
+  vista en DOM falso.
+- **`publish-pages.mjs` no exige el audio.** Comprueba `site/index.html` y que
+  haya una sola `<script>`, pero si `public/audio/` está vacío publica una página
+  que se ve perfecta y suena a silencio (67 peticiones 404).
+- **Falta `og:image`.** `site/index.html` no tiene ninguna: el enlace compartido
+  sale sin imagen. Hay `scripts/shoot.mjs` y Chromium por CDP, pero la captura no
+  se ha hecho.
+- **Nunca se ha probado en un móvil de verdad.** Todo el trabajo táctil es
+  emulación (`Emulation.setDeviceMetricsOverride` + `Input.dispatchTouchEvent`):
+  cubre el gesto, no Safari iOS con su autoplay, ni el `touch-action` de Chrome
+  Android bajo el dedo, ni la inercia al desplazar la partitura horizontal.
 
 ## Cosas que se rompen al reiniciar el entorno
 

@@ -276,7 +276,10 @@ function pesoGzip(buf) {
 fs.rmSync(outDir, { recursive: true, force: true });
 fs.mkdirSync(outDir, { recursive: true });
 const destino = path.join(outDir, "page.js");
-fs.writeFileSync(destino, code);
+// Con SEIS_TONOS_MINIFY=1 el paquete sale además sin espacios ni comentarios,
+// recortado con el lexer propio (scripts/minify.mjs), que comprueba que los
+// tokens salen idénticos y que el archivo se ejecuta igual en un vm.
+const minificado = process.env.SEIS_TONOS_MINIFY === "1";
 
 const bytes = Buffer.byteLength(code);
 const { bytes: gzip, quien: gzipPor } = pesoGzip(Buffer.from(code));
@@ -328,4 +331,11 @@ console.log(`  ${order.length} módulos enlazados en un archivo: ${kiB(rtBytes)}
 console.log(`  public/lua/page.js ${bytes} bytes (${kiB(bytes)}) · ${gzip} bytes (${kiB(gzip)}) con ${gzipPor}`);
 console.log(`  peticiones del paquete: ${requestsAntes} → ${peticiones} (${requestsAntes - peticiones} evitadas)`);
 console.log(`  hash ${digest} (va en lua/page.js?v=${digest})`);
+if (minificado) {
+  const { minificar } = await import("./minify.mjs");
+  const recortado = minificar(code);
+  fs.writeFileSync(destino, recortado);
+  const ahora = Buffer.byteLength(recortado);
+  console.log(`  minificado: ${bytes} → ${ahora} bytes (${kiB(ahora)}, -${(100 * (1 - ahora / bytes)).toFixed(1)}%)`);
+}
 console.log("  lua/runtime.lua escrito (recuerda: node scripts/embed-lua.mjs && node scripts/build-site.mjs --js)");
