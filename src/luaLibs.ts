@@ -196,7 +196,11 @@ export function installOS(I: Interpreter): LuaTable {
     const sec = field("sec", 0);
     const days = daysFromCivil(year, month, day);
     const seconds = days * 86400 + hour * 3600 + min * 60 + sec;
-    return [intVal(BigInt(seconds))];
+    // El Lua oficial usa mktime: los campos son hora LOCAL, no UTC. Aplicamos
+    // el desfase de la zona en ese instante (via timestamp, sin la trampa del
+    // 1900 de new Date(año, ...) con años 0-99).
+    const offset = new Date(seconds * 1000).getTimezoneOffset() * 60;
+    return [intVal(BigInt(seconds + offset))];
   });
 
   put("clock", () => [(Date.now() - I.clockStart) / 1000]);
