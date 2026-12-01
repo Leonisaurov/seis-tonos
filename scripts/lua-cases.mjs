@@ -35,6 +35,10 @@ línea 2]], [==[con ]] dentro]==])`),
   t("for con límite flotante", `for i=1,2.5 do print(i) end`),
   t("goto", `for i=1,3 do if i==2 then goto continue end print(i) ::continue:: end`),
   t("goto hacia atrás", `local n=0 ::top:: n=n+1 if n<3 then goto top end print(n)`),
+  t("goto fuera de dos bucles", `local n = 0 for i = 1, 3 do for j = 1, 3 do n = n + 1 if n > 4 then goto fin end end end ::fin:: print(n, "fuera")`),
+  t("goto a mitad de bloque", `for i = 1, 4 do local x = i * 2 if i == 3 then goto sal end x = x + 1 ::sal:: print(x) end`),
+  t("goto con locales vivos", `local s = "" for i = 1, 4 do if i == 2 then goto skip end s = s .. i ::skip:: end print(s)`),
+  t("goto dentro de while", `local i = 0 while i < 5 do i = i + 1 if i == 2 then goto sigue end if i == 4 then goto sigue end print(i) ::sigue:: end`),
   t("anidamiento de bucles", `for i=1,2 do for j=1,2 do if j==2 then break end print(i,j) end end`),
 
   // ------------------------------------------------------------ funciones
@@ -187,6 +191,11 @@ línea 2]], [==[con ]] dentro]==])`),
   t("tonumber numérico", `print(tonumber(4), tonumber(" 12 "), tonumber("1e3"), tonumber("0x10"), tonumber("-8"), tonumber("+8"), tonumber("18446744073709551615"), tonumber("-9223372036854775808"))`),
   t("tonumber con base fuera de rango", `print(pcall(tonumber, "1", 1), pcall(tonumber, "1", 37))`, { compareError: false }),
   t("tonumber con base y sin cadena", `print(pcall(tonumber, 4, 10))`, { compareError: false }),
+
+  // El salto que entra en el ámbito de un local no lo acepta ni Lua: lo que
+  // hace el traductor es negarse con la línea, no emitir un bloque JS que
+  // escondería el local. Va marcado `skip` porque la referencia ni compila.
+  t("goto que cruza un local (rechazo esperado)", `for i=1,3 do if i==2 then goto sal end local y = i ::sal:: print(y) end`, { skip: true }),
 
   // ------------------------------------------- sólo el traductor a JavaScript
   /*

@@ -9,9 +9,18 @@
  *
  * Qué se traduce y qué no:
  *
- * - Se traduce el lenguaje entero salvo `goto`, `::etiqueta::`,
- *   `repeat ... until` y los atributos `<const>`/`<close>`. El traductor se
- *   niega con un mensaje claro: no emite nada aproximado.
+ * - Se traduce el lenguaje entero, `repeat ... until` y `<const>` incluidos,
+ *   salvo el atributo `<close>`. El traductor se niega con un mensaje claro
+ *   cuando no hay traducción exacta: no emite nada aproximado.
+ * - `goto` y `::etiqueta::` salen en las tres formas que tienen traducción
+ *   directa a JavaScript: etiqueta al final del bloque (bloque etiquetado y
+ *   `break`, que es el `::continue::` de siempre), salto hacia atrás
+ *   (`LBL: for(;;) { ... break; }` con `continue LBL`) y salto hacia delante a
+ *   una etiqueta del medio, que envuelve sólo la región atravesada y exige que
+ *   no declare locales: es la misma condición que pone Lua, un salto no puede
+ *   entrar en el ámbito de un local. Dos etiquetas objetivo en un mismo bloque, o
+ *   saltos mezclados hacia delante y hacia atrás a la misma, se rechazan con su
+ *   línea y una salida sugerida.
  * - La semántica de los valores es la del servidor, compartida por
  *   `luaHost.ts` (enteros `bigint`, flotantes `number`, cadenas de bytes,
  *   tablas con parte array y hash, metamétodos, `nil` = `null`). No hay dos
@@ -92,6 +101,57 @@ export interface EmitOptions {
   chunkName?: string;
 }
 
+/** Bloque de sentencias durante el análisis de `goto`. */
+interface Bloque {
+  lista: Stat[];
+  etiquetas: Map<string, number>;
+  padre: Bloque | null;
+  /** En qué sentencia del padre está este bloque (-1 en el cuerpo de la función). */
+  indiceEnPadre: number;
+}
+
+/**
+ * Envoltorio JS de la región de un bloque que un `goto` atraviesa.
+ *
+ *  · `end`   — la etiqueta es lo último del bloque: se etiqueta el bloque entero
+ *    y el salto es `break` (el `::continue::` de toda la vida);
+ *  · `again` — el salto va hacia atrás: la región [etiqueta, final] se mete en
+ *    un `for(;;)` etiquetado y el salto es `continue`;
+ *  · `skip`  — el salto va hacia delante a una etiqueta del medio: se etiqueta
+ *    sólo la región [salto, etiqueta), que no puede declarar locales.
+ */
+interface Plan {
+  nombre: string;
+  js: string;
+  /** Índice de la etiqueta en el bloque. */
+  idx: number;
+  /** Índice desde el que hay que envolver (`skip`). */
+  desde: number;
+  modo: "again" | "end" | "skip";
+}
+
+/** Los cuerpos de sentencias que el análisis tiene que recorrer (sin bajar a
+ *  las funciones anidadas, donde una etiqueta no es visible). */
+function cuerposDe(s: Stat): Stat[][] {
+  switch (s.k) {
+    case "do":
+      return [s.body];
+    case "while":
+      return [s.body];
+    case "repeat":
+      return [s.body];
+    case "if":
+      return [...s.branches.map((b) => b.body), ...(s.orelse ? [s.orelse] : [])];
+    case "fornum":
+    case "forin":
+      return [s.body];
+    default:
+      // `funcdecl` NO: su cuerpo es una función, y una etiqueta no es visible
+      // a través de un `function` ni en Lua ni aquí.
+      return [];
+  }
+}
+
 class Translator {
   private lines: string[] = [];
   private ind = 0;
@@ -103,6 +163,23 @@ class Translator {
   private consts = new Set<string>();
 
   private fns: FnCtx[] = [];
+
+  /** A qué envoltorio salta cada `goto` concreto. */
+  private saltos = new Map<Stat, { js: string; modo: "again" | "end" }>();
+  /** Objetivos de `goto` por bloque, calculados en el análisis. */
+  private objetivos = new Map<Stat[], { nombre: string; idx: number; saltos: Stat[] }[]>();
+  /** Plan de envoltorios ya calculado para un bloque. */
+  private planes = new Map<Stat[], Plan>();
+  /**
+   * Etiquetas de los bucles que emitimos. Un `break` de Lua tiene que cerrar su
+   * bucle, no el `for(;;)` sintético que metimos para un `goto`, así que todos
+   * los bucles van etiquetados y el `break` dice siempre cuál cierra.
+   */
+  private bucles: string[] = [];
+  private contadorDeEtiquetas = 0;
+  /** Orden de recorrido del AST: sirve para saber si un salto es hacia atrás. */
+  private ordinales = new Map<Stat, number>();
+  private ordinal = 0;
 
   // ------------------------------------------------------------- emisión
 
@@ -155,22 +232,217 @@ class Translator {
     else this.emit("H.tick();");
   }
 
+  /**
+   * Recorre el cuerpo de una función buscando `goto` y etiquetas, y anota por
+   * qué bloque de cada salto hay que envolver. Se llama antes de emitir: para
+   * escribir `LBL: {` hay que saberlo de antemano.
+   *
+   * No baja a las funciones anidadas: una etiqueta no es visible a través de un
+   * `function`, así que cada cuerpo se analiza solo.
+   */
+  private analizar(lista: Stat[], cadena: Bloque[] = [], indiceEnPadre = -1): void {
+    const bloque: Bloque = {
+      lista,
+      etiquetas: new Map(),
+      padre: cadena[cadena.length - 1] ?? null,
+      indiceEnPadre,
+    };
+    lista.forEach((s, i) => {
+      if (s.k === "label") bloque.etiquetas.set(s.name, i);
+    });
+    const dentro = [...cadena, bloque];
+    for (const s of lista) {
+      if (s.k === "goto") {
+        let b: Bloque | null = bloque;
+        let destino: Bloque | null = null;
+        let idx = -1;
+        while (b) {
+          const i = b.etiquetas.get(s.label);
+          if (i !== undefined) {
+            destino = b;
+            idx = i;
+            break;
+          }
+          b = b.padre;
+        }
+        if (destino === null) {
+          throw new EmitError(`no hay una etiqueta '${s.label}' visible`, s.line);
+        }
+        // ¿El salto va hacia atrás? Se mira el índice que tiene, dentro del
+        // bloque de la etiqueta, la sentencia que lo contiene: un `goto` casi
+        // siempre está metido dentro de un `if` o de un bucle del mismo bloque.
+        let ancestro: Bloque | null = bloque;
+        const desde = ancestro === destino ? lista.indexOf(s) : this.bajoBloque(ancestro, destino);
+        const previos = this.objetivos.get(destino.lista) ?? [];
+        const previo = previos.find((o) => o.nombre === s.label);
+        const salto = { stat: s, despues: desde > idx, desde };
+        if (previo) previo.saltos.push(salto);
+        else this.objetivos.set(destino.lista, [{ nombre: s.label, idx, saltos: [salto] }]);
+        continue;
+      }
+      const cuerpos = cuerposDe(s);
+      if (cuerpos.length === 1) this.analizar(cuerpos[0], dentro, lista.indexOf(s));
+      else cuerpos.forEach((cuerpo, i) => this.analizar(cuerpo, dentro, lista.indexOf(s) + i / 4));
+    }
+  }
+
+  /**
+   * Envoltorios JS para un bloque con etiquetas objetivo. Lua permite saltar a
+   * cualquier etiqueta visible; JS no tiene `goto`, pero las dos posiciones que
+   * se usan de verdad sí tienen traducción exacta:
+   *
+   *   · etiqueta al FINAL del bloque  ->  `LBL: { ... }` y el salto es `break LBL`;
+   *   · etiqueta al PRINCIPIO          ->  `LBL: for (;;) { ... break; }` y el
+   *     salto es `continue LBL`, que es el bucle a mano de toda la vida.
+   *
+   * Cualquier otra posición se rechaza con nombre y línea: el traductor no
+   * inventa una aproximación que se parezca pero no signifique lo mismo.
+   */
+  /** Índice, dentro de `destino`, del bloque propio que lo contiene. */
+  private bajoBloque(b: Bloque, destino: Bloque): number {
+    let actual: Bloque | null = b;
+    while (actual && actual.padre !== destino) actual = actual.padre;
+    return actual ? actual.indiceEnPadre : -1;
+  }
+
+  private planDe(lista: Stat[]): Plan | null {
+    const guardado = this.planes.get(lista);
+    if (guardado !== undefined) return guardado;
+    const objetivos = this.objetivos.get(lista);
+    let plan: Plan | null = null;
+    for (const objetivo of objetivos ?? []) {
+      const haciaAdelante = objetivo.saltos.some((salto) => !salto.despues);
+      const haciaAtras = objetivo.saltos.some((salto) => salto.despues);
+      const alFinal = lista.slice(objetivo.idx + 1).every((x) => x.k === "label");
+      if (haciaAdelante && haciaAtras) {
+        throw new EmitError(
+          `la etiqueta '${objetivo.nombre}' recibe saltos hacia delante y hacia atrás`,
+          (lista[objetivo.idx] as { line?: number }).line ?? 0,
+        );
+      }
+      // ¿Hacia delante a una etiqueta del medio? Sólo se puede si la región
+      // atravesada no declara locales: envolverla en un bloque JS los escondería
+      // del código que viene después de la etiqueta, que en Lua sí los ve.
+      const desde = Math.min(...objetivo.saltos.map((salto) => salto.desde));
+      if (haciaAdelante && !alFinal) {
+        const region = lista.slice(desde, objetivo.idx);
+        if (region.some((x) => x.k === "local")) {
+          throw new EmitError(
+            `el salto a '${objetivo.nombre}' cruza un local de la región (${region
+              .filter((x) => x.k === "local")
+              .map((x) => (x as { names: string[] }).names[0])
+              .join(", ")}): sácalo de en medio o mueve la etiqueta al final del bloque`,
+            (lista[objetivo.idx] as { line?: number }).line ?? 0,
+          );
+        }
+      }
+      const modo: Plan["modo"] = alFinal && !haciaAtras ? "end" : haciaAdelante ? "skip" : "again";
+      if (plan !== null) {
+        throw new EmitError(
+          `el bloque tiene dos etiquetas objetivo de 'goto' ('${plan.nombre}' y '${objetivo.nombre}'): ` +
+            "el traductor sólo sabe envolver una región",
+          (lista[objetivo.idx] as { line?: number }).line ?? 0,
+        );
+      }
+      plan = {
+        nombre: objetivo.nombre,
+        js: this.etiqueta(modo === "end" ? "fin" : modo === "skip" ? "salto" : "vez"),
+        idx: objetivo.idx,
+        desde,
+        modo,
+      };
+      for (const salto of objetivo.saltos) this.saltos.set(salto.stat, { js: plan.js, modo: plan.modo });
+    }
+    this.planes.set(lista, plan);
+    return plan;
+  }
+
+  private etiqueta(prefijo: string): string {
+    return `_$${prefijo}${this.contadorDeEtiquetas++}`;
+  }
+
+  /**
+   * Escribe una lista de sentencias con su envoltura de `goto`, si la tiene.
+   *
+   *   · `end`   — la etiqueta es lo último del bloque: se envuelve todo en un
+   *     bloque etiquetado y el salto es `break`, que es exactamente «salir del
+   *     bloque por donde tocaba» (el `::continue::` al final de un bucle);
+   *   · `again` — la etiqueta está antes del salto: se envuelve la REGIÓN que va
+   *     de la etiqueta al final del bloque en un `for(;;)` etiquetado, el salto
+   *     es `continue` y llegar al final de la región es `break`. Lo que hay
+   *     delante de la etiqueta no se repite nunca, igual que en Lua.
+   *
+   * El ámbito de Lua se abre dentro de la envoltura: los locales de la región se
+   * renuean en cada vuelta y los de antes de la etiqueta viven fuera.
+   */
+  private stats(lista: Stat[]): void {
+    this.openScope();
+    this.statsConAmbito(lista);
+    this.closeScope();
+  }
+
+  /** Lo mismo, con el ámbito de Lua ya abierto por quien llama. */
+  private statsConAmbito(lista: Stat[]): void {
+    const plan = this.planDe(lista);
+    const comida = (x: Stat) => x.k === "label" && x.name === plan?.nombre;
+    if (!plan) {
+      for (const s of lista) this.stat(s);
+      return;
+    }
+    if (plan.modo === "end") {
+      this.emit(`${plan.js}: {`);
+      this.ind++;
+      for (const s of lista) if (!comida(s)) this.stat(s);
+      this.ind--;
+      this.emit("}");
+      return;
+    }
+    if (plan.modo === "skip") {
+      // Todo el bloque comparte ámbito; sólo la región atravesada va envuelta.
+      for (const s of lista.slice(0, plan.desde)) this.stat(s);
+      this.emit(`${plan.js}: {`);
+      this.ind++;
+      for (const s of lista.slice(plan.desde, plan.idx)) this.stat(s);
+      this.ind--;
+      this.emit("}");
+      for (const s of lista.slice(plan.idx)) if (!comida(s)) this.stat(s);
+      return;
+    }
+    // `again`: lo de antes de la etiqueta vive en el ámbito del bloque; la
+    // región, en uno nuevo que renace en cada vuelta.
+    for (const s of lista.slice(0, plan.idx)) this.stat(s);
+    this.emit(`${plan.js}: for (;;) {`);
+    this.ind++;
+    this.emit("H.tick();");
+    this.openScope();
+    for (const s of lista.slice(plan.idx)) if (!comida(s)) this.stat(s);
+    this.closeScope();
+    // Sin salto, la región se acabó: se sale del bucle sintético.
+    this.emit("break;");
+    this.ind--;
+    this.emit("}");
+  }
+
+  /**
+   * Bloque de Lua entre llaves. Con `goto` de por medio hay que abrir el
+   * ámbito dentro de la envoltura, así que `stats()` se encarga de las llaves
+   * cuando hay bucle sintético y aquí sólo se añaden las del bloque exterior.
+   */
   private block(list: Stat[]): void {
     this.emit("{");
     this.ind++;
-    this.openScope();
-    for (const s of list) this.stat(s);
-    this.closeScope();
+    this.stats(list);
     this.ind--;
     this.emit("}");
   }
 
   /** Cuerpo del chunk (o de una función) como lista de líneas JS. */
   program(stats: Stat[]): string {
+    this.analizar(stats);
     this.openScope();
     this.fns.push({ params: 0, temps: 0, ident: 0, name: "chunk" });
     this.emit("const _$t = [];");
-    for (const s of stats) this.stat(s);
+    this.stats(stats);
     this.fns.pop();
     this.closeScope();
     return this.lines.join("\n");
@@ -268,7 +540,7 @@ class Translator {
         this.ind++;
         this.emit("H.tick();");
         this.openScope();
-        for (const inner of s.body) this.stat(inner);
+        this.statsConAmbito(s.body);
         this.emit(`if (H.truthy(${this.expr(s.cond)})) break;`);
         this.closeScope();
         this.ind--;
@@ -305,7 +577,7 @@ class Translator {
         this.openScope();
         const id = this.bindName(s.name);
         this.emit(`const ${id} = ${st}.i;`);
-        for (const inner of s.body) this.stat(inner);
+        this.statsConAmbito(s.body);
         this.closeScope();
         this.ind--;
         this.emit("}");
@@ -337,7 +609,7 @@ class Translator {
         names.forEach((id, i) => {
           this.emit(`const ${id} = ${i === 0 ? first : `${rets}[${i}] ?? null`};`);
         });
-        for (const inner of s.body) this.stat(inner);
+        this.statsConAmbito(s.body);
         this.closeScope();
         this.ind--;
         this.emit("}");
@@ -374,8 +646,13 @@ class Translator {
         this.guard(s);
         this.emit("break;");
         return;
-      case "goto":
-        throw new EmitError(`goto '${s.label}' no se puede traducir`, s.line);
+      case "goto": {
+        this.guard(s);
+        const destino = this.saltos.get(s);
+        if (!destino) throw new EmitError(`no hay una etiqueta '${s.label}' visible`, s.line);
+        this.emit(destino.modo === "again" ? `continue ${destino.js};` : `break ${destino.js};`);
+        return;
+      }
       case "label":
         throw new EmitError(`la etiqueta '${s.name}' no se puede traducir`, s.line);
     }
@@ -534,6 +811,7 @@ class Translator {
     const body: string[] = [];
     this.lines = body;
     this.ind = 0;
+    this.analizar(f.body);
     this.openScope();
     this.fns.push({ params: f.params.length, temps: 0, ident: 0, name });
     this.emit("const _$t = [];");
@@ -541,7 +819,7 @@ class Translator {
       const id = this.bindName(p);
       this.emit(`const ${id} = _$a[${i}] ?? null;`);
     });
-    for (const s of f.body) this.stat(s);
+    this.stats(f.body);
     this.fns.pop();
     this.closeScope();
     this.lines = savedLines;
