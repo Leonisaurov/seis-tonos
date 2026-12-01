@@ -92,6 +92,12 @@ export class LuaThread {
   started = false;
   /** Error que mató al hilo, si murió por error. */
   error: LuaValue = null;
+  /** Murió por error y aún no se han corrido sus `<close>` (ver `LuaHost.aplaza`). */
+  muere = false;
+  /** Cierres aplazados, ya en orden de cierre (del interior al exterior). */
+  closing: LuaValue[] = [];
+  /** Llamadas protegidas vivas en este hilo (`pcall`, `xpcall`): ahí sí se cierra. */
+  pcalls = 0;
 
   constructor(id: number, fn: LuaValue = null, parent: LuaThread | null = null) {
     this.id = id;

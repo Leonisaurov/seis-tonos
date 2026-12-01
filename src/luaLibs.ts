@@ -505,13 +505,24 @@ export function installCoroutine(I: LuaHost): LuaTable {
       kind: "native",
       name: "coroutine.wrap",
       native: function* (inner: LuaValue[]) {
+        // `luaB_auxwrap` escribe `luaL_where(L, 1)` delante, y eso sólo añade
+        // algo si quien llama es código Lua (una C no tiene línea).
+        const desdeC = I.enC;
         const res = yield* resumeThread(I, thread, inner);
         if (res[0] === false) {
-          // `luaB_auxwrap` propaga el error CON el valor original (una tabla si
-          // el cuerpo hizo `error({t=1})`) y sin tocar la posición que ya
-          // traía: la que añade es la del llamador, y eso lo hace `atError`.
-          const valor = res[1] ?? null;
-          const err = new LuaError(I.toStr(valor));
+          let valor = res[1] ?? null;
+          // `luaB_auxwrap` sí llama a `lua_closethread` (a diferencia de
+          // `coroutine.resume`): lo aplazado corre ya, y si un cierre falla su
+          // error sustituye al de muerte. Manda el valor original (una tabla si
+          // el cuerpo hizo `error({t=1})`) y la posición sólo va ante cadena.
+          if (thread.muere || thread.closing.length) {
+            const fallo = I.drenar(thread, valor);
+            if (fallo !== null) valor = fallo;
+            thread.muere = false;
+            thread.error = null;
+          }
+          if (typeof valor === "string" && !desdeC) valor = I.errorPrefix() + valor;
+          const err = new LuaError(typeof valor === "string" ? valor : I.toStr(valor));
           err.value = valor;
           err.atPosition = true;
           throw err;
@@ -522,11 +533,12 @@ export function installCoroutine(I: LuaHost): LuaTable {
     return [wrapped];
   });
 
-  // `coroutine.close` de 5.4: se puede cerrar un hilo muerto o suspendido; con
-  // uno en curso o normal da `cannot close a %s coroutine`. Cerrar un hilo
-  // suspendido corre sus `__close` pendientes (con nil como error en vuelo) y
-  // devuelve `false + mensaje` si alguno falla. Con un cuerpo traducido eso es
-  // `gen.return()`, que entra en los `finally` que dejó abiertos.
+  // `coroutine.close`, con los tres casos de `luaE_resetthread` medidos contra el
+  // binario (y escritos en AGENTS), corriendo «dentro» del hilo cerrado:
+  //   · suspendido → corre sus `<close>` con nil como error en vuelo;
+  //   · muerto por error → corre los aplazados con el mensaje de muerte y da
+  //     `(false, mensaje)`: aridad 2, y ése es el del último `__close` que falló;
+  //   · ya reiniciado → `(true)`: aridad 1.
   put("close", (args) => {
     const thread = args[0];
     if (!isThread(thread)) typeArgError(1, "coroutine.close", "thread", thread, I);
@@ -534,20 +546,38 @@ export function installCoroutine(I: LuaHost): LuaTable {
     if (thread.status === "running") throw new LuaError("cannot close a normal coroutine");
     const gen = thread.gen;
     thread.gen = null;
+    const muri = thread.muere;
+    const muerte = thread.error;
+    thread.muere = false;
+    thread.error = null;
     thread.status = "dead";
-    if (gen === null) return [true];
+    thread.pcalls = 0;
     const linea = I.currentLine;
+    const anterior = I.current;
+    I.current = thread;
     try {
-      const r = gen.return(null);
-      if (!r.done) {
-        // Un `__close` que cede mientras se cierra: `luaD_callnoyield` lo
-        // prohíbe, y ese es el error que da el binario.
-        return [false, "attempt to yield across a C-call boundary"];
+      if (gen !== null) {
+        // Suspendido: sus `<close>` vivos siguen en los marcos del generador, y
+        // `gen.return(null)` entra por sus `finally`.
+        try {
+          const r = gen.return(null);
+          if (!r.done) {
+            // Un `__close` que cede mientras se cierra: `luaD_callnoyield` lo
+            // prohíbe, y ese es el error que da el binario.
+            return [false, "attempt to yield across a C-call boundary"];
+          }
+        } catch (err) {
+          return [false, I.errorValue(err)];
+        }
+        const resto = thread.closing.length ? I.drenar(thread, null) : null;
+        return resto === null ? [true] : [false, resto];
       }
-      return [true];
-    } catch (err) {
-      return [false, I.errorValue(err)];
+      // Muerto: la lista que el error dejó pendiente es lo que hay que correr.
+      const fallo = thread.closing.length || muri ? I.drenar(thread, muri ? muerte : null) : null;
+      if (muri) return [false, fallo === null ? muerte : fallo];
+      return fallo === null ? [true] : [false, fallo];
     } finally {
+      I.current = anterior;
       I.currentLine = linea;
     }
   });
@@ -580,7 +610,13 @@ function* resumeThread(I: LuaHost, thread: LuaThread, args: LuaValue[]): Generat
   } catch (err) {
     thread.status = "dead";
     thread.gen = null;
-    return [false, I.errorValue(err)];
+    // Murió sin frontera protegida por encima, así que no se cerró nada: los
+    // `<close>` que atravesó quedan pendientes aquí, con este mensaje, hasta
+    // `coroutine.close` (regla de `lua_resume`, ver `LuaHost.aplaza`).
+    const valor = I.errorValue(err);
+    thread.error = valor;
+    thread.muere = true;
+    return [false, valor];
   } finally {
     I.current = previous;
     I.currentLine = linea;
