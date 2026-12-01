@@ -521,7 +521,13 @@ hilo con worktree propio (el usuario pidió que esto sea el modo normal):
   puerto (`node scripts/serve.mjs 8124`) y decirlo en el brief.
 - El worktree quita los choques, no la cola: el orquestador no deja tener más de
   **dos** subagentes/hijos vivos («Two DeepAI subagents or launched threads are
-  already active»).
+  already active»), y **los hilos lanzados cuentan** para ese tope.
+- **Un hilo lanzado no es un hijo delegado: su mensaje final no despierta al
+  padre.** Aparece como conversación aparte (`parentThreadId: null`) y hay que
+  leerlo con `deepai_thread_read` / `deepai_thread_wait`, o pedirle en el brief que
+  al termine mande `send_message` al agente del padre con sus números. El `cwd` que
+  sale en los mensajes de coordinación es la raíz del proyecto, no su worktree:
+  fíarse de `worktreePath` y `branch` de la ficha del hilo.
 - Modelo: para usar uno que gasta Theos hace falta que **el usuario lo nombre** en
   su mensaje; si no, se hereda el del padre (y `orchestrator_capabilities` dice
   qué hay).
