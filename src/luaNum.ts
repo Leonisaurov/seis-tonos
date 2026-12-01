@@ -109,7 +109,12 @@ export function strToNum(s: string): number | bigint | null {
     if (m[3] !== undefined) big = BigInt("0x" + m[3]);
     else big = BigInt(m[2]);
     if (m[1] === "-") big = -big;
-    return intVal(BigInt.asIntN(64, big));
+    // El hexadecimal da la vuelta sobre 64 bits (`0x10000000000000000` es 0,
+    // `0xffffffffffffffff` es -1); el decimal que no cabe se vuelve flotante
+    // y pierde precisión, que es lo que hace `tonumber("18446744073709551615")`.
+    if (m[3] !== undefined) return intVal(BigInt.asIntN(64, big));
+    if (big < MIN_INT || big > MAX_INT) return Number(big);
+    return intVal(big);
   }
 
   // Flotantes: decimales con exponente o hexadecimales con `p`.
@@ -147,7 +152,12 @@ export function strToInt(s: string): number | bigint | null {
   const n = strToNum(s);
   if (n === null) return null;
   if (typeof n === "bigint") return n;
-  if (Number.isInteger(n) && n >= Number(MIN_INT) && n <= Number(MAX_INT)) return BigInt(n);
+  // `Number(MAX_INT)` redondea a 2^63, así que la comparación se hace en
+  // bigint: 9223372036854775808.0 no cabe y debe dar nil, no -2^63.
+  if (Number.isInteger(n)) {
+    const big = BigInt(n);
+    if (big >= MIN_INT && big <= MAX_INT) return big;
+  }
   return null;
 }
 

@@ -82,25 +82,27 @@ function installBase(I: LuaHost) {
     if (args.length >= 2 && args[1] !== null) {
       const base = Number(checkInteger(args, 2, "tonumber", I));
       if (base < 2 || base > 36) argError(2, "tonumber", "base out of range");
-      const s = typeof v === "string" ? v.trim() : null;
-      if (s === null) typeArgError(1, "tonumber", "string", v, I);
-      const text = s.toLowerCase();
-      if (!/^[0-9a-z]+$/.test(text)) return [null];
+      // Con base, el primer argumento tiene que ser cadena (Lua lo exige) y
+      // admite signo y huecos alrededor: `tonumber("  -1010 ", 2)` es -10.
+      if (typeof v !== "string") typeArgError(1, "tonumber", "string", v, I);
+      const text = v.trim().toLowerCase();
+      const m = /^([-+]?)([0-9a-z]+)$/.exec(text);
+      if (m === null) return [null];
       let n = 0n;
       const b = BigInt(base);
-      for (const ch of text) {
+      for (const ch of m[2]) {
         const d = parseInt(ch, 36);
         if (d >= base) return [null];
         n = n * b + BigInt(d);
       }
+      if (m[1] === "-") n = -n;
       return [intVal(BigInt.asIntN(64, n))];
     }
     if (typeof v === "number" || typeof v === "bigint") return [v];
-    if (typeof v === "string") {
-      const n = strToNum(v);
-      return [n];
-    }
-    return typeArgError(1, "tonumber", "number", v, I);
+    // Sin base, `tonumber` no falla nunca: lo que no es número da nil, igual
+    // que en Lua, incluidos nil, booleanos, tablas y funciones.
+    if (typeof v === "string") return [strToNum(v)];
+    return [null];
   });
 
   put("error", (args) => {

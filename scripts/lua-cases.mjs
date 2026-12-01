@@ -146,6 +146,8 @@ línea 2]], [==[con ]] dentro]==])`),
 
   // -------------------------------------------------------------- miscelánea
   t("tonumber", `print(tonumber("42"), tonumber("3.14"), tonumber("0x10"), tonumber(" 12 "), tonumber("x"), tonumber(""))`),
+  t("enteros fuera de rango", `print(18446744073709551615, -9223372036854775808, 0xffffffffffffffff, math.tointeger("18446744073709551615"), math.tointeger(-9223372036854775808))`),
+  t("los bordes de math.tointeger", `print(math.tointeger(-2^63), math.tointeger(2^63), math.tointeger(2^63-1), math.tointeger(2.5), math.tointeger("0x8000000000000000"))`),
   t("tonumber con base", `print(tonumber("ff", 16), tonumber("101", 2), tonumber("z", 36))`),
   t("tipo", `print(type(nil), type(true), type(1), type("s"), type({}), type(print))`),
   t("rawequal", `local t={} print(rawequal(t,t), rawequal({},{}), rawequal(1,1.0))`),
@@ -171,6 +173,20 @@ línea 2]], [==[con ]] dentro]==])`),
 
   // ------------------------------------------------------------ el propio sitio
   t("sitio: render sin script", `local I = nil`, { skip: true }),
+
+  // ------------------------------------------- tonumber no se equivoca
+  /*
+    `tonumber` era de las que protestan: con `nil` daba un error de argumento
+    cuando Lua devuelve nil sin más. Se descubrió usando `store` de verdad en
+    `client/teclas.lua`, que lee una clave que a veces no existe.
+  */
+  t("tonumber flojo", `print(tonumber(nil), tonumber(true), tonumber({}), tonumber(print), tonumber("abc"), tonumber("  "))`, { compareError: false }),
+  t("enteros fuera de rango", `print(18446744073709551615, -9223372036854775808, 0xffffffffffffffff, math.tointeger("18446744073709551615"), math.tointeger(-9223372036854775808))`),
+  t("los bordes de math.tointeger", `print(math.tointeger(-2^63), math.tointeger(2^63), math.tointeger(2^63-1), math.tointeger(2.5), math.tointeger("0x8000000000000000"))`),
+  t("tonumber con base", `print(tonumber("FF",16), tonumber("-1010",2), tonumber("  1010 ",2), tonumber("zz",36), tonumber("1.5",10), tonumber("007"))`),
+  t("tonumber numérico", `print(tonumber(4), tonumber(" 12 "), tonumber("1e3"), tonumber("0x10"), tonumber("-8"), tonumber("+8"), tonumber("18446744073709551615"), tonumber("-9223372036854775808"))`),
+  t("tonumber con base fuera de rango", `print(pcall(tonumber, "1", 1), pcall(tonumber, "1", 37))`, { compareError: false }),
+  t("tonumber con base y sin cadena", `print(pcall(tonumber, 4, 10))`, { compareError: false }),
 
   // ------------------------------------------- sólo el traductor a JavaScript
   /*

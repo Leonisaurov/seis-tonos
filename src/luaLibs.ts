@@ -91,7 +91,12 @@ export function installMath(I: LuaHost): LuaTable {
     if (typeof v === "bigint") return [v];
     const n = I.optNumber(v);
     if (n === null) return [null];
-    if (Number.isInteger(n) && Math.abs(n) < 9223372036854775808) return [intVal(BigInt(n))];
+    // El borde importa: -2^63 sí es entero, 2^63 ya no. Comparar con la
+    // constante de 64 bits en vez de con `Math.abs`, que confunde los dos.
+    if (Number.isInteger(n)) {
+      const big = BigInt(n);
+      if (big >= MIN_INT && big <= MAX_INT) return [intVal(big)];
+    }
     return [null];
   });
   put("type", (args) => {
