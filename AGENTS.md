@@ -80,6 +80,9 @@ Pages) o no ejecutando `node scripts/build-client.mjs`.
   de arrancar: GitHub lo marca como fallo del archivo de workflow, en 0 s y sin
   log. Cayó `comprobaciones.yml` una vez. `check-lua.mjs` lo comprueba (12 nombres)
   porque el proyecto no trae analizador YAML y Python no está en el runner.
+- **Al delegar, cada agente en su propio worktree** (`deepai_thread_launch` +
+  `workspaceStrategy`): los hijos de `delegate_task` comparten el árbol del padre y
+  se estorban. Ver la sección «Delegar: cada agente, en su propio worktree».
 - Repositorio: https://github.com/Leonisaurov/seis-tonos (rama `main`).
 - Web publicada: https://leonisaurov.github.io/seis-tonos/ (rama `gh-pages`).
   Se genera con `node scripts/build-site.mjs`, que renderiza la página con Lua
@@ -481,6 +484,47 @@ usuario: quien los lea los trata como aceptados, salvo que él pida lo contrario
   emulación (`Emulation.setDeviceMetricsOverride` + `Input.dispatchTouchEvent`):
   cubre el gesto, no Safari iOS con su autoplay, ni el `touch-action` de Chrome
   Android bajo el dedo, ni la inercia al desplazar la partitura horizontal.
+
+## Delegar: cada agente, en su propio worktree
+
+Los hijos de `delegate_task` **comparten el árbol de trabajo del padre**: la
+herramienta no tiene `workspaceStrategy`, no puede nacer en otro checkout. Con dos
+o tres agentes a la vez eso resulta inhabilitante, y pasó aquí: hubo que
+prohibirse archivos unos a otros, un agente no podía avanzar porque su propia suite
+compara contra un `src/interp.ts` que estaba editando otro, y el de `<close>` murió
+de un error de stream del proveedor sin haber podido escribir nada.
+
+Para la próxima, **`deepai_thread_launch` con `workspaceStrategy`**, que sí crea el
+hilo con worktree propio (el usuario pidió que esto sea el modo normal):
+
+```jsonc
+{"title": "cerrar __close aplazado",
+ "workspaceStrategy": {"type": "worktree", "baseRef": "main",
+   "branch": "agente/close-aplazado", "startFromOrigin": false},
+ "message": "…brief completo…"}
+```
+
+- El `message` lleva el brief entero: un hilo lanzado así **no hereda la
+  conversación** del padre.
+- `startFromOrigin: false` para salir de los commits locales (que es lo normal);
+  `true` si se quiere el `origin`.
+- Integrar después: `git -C <worktree> status` → commitear en su rama → `git merge
+  agente/<rama>` desde `main` (o `cherry-pick`). **No se copian archivos generados
+  de un árbol a otro**: `public/lua/`, `site/` y `src/luaSources.ts` se regeneran
+  (`build-client` → `embed-lua` → `build-site --js`).
+- **No hace falta `pnpm install`**: el proyecto no tiene dependencias (`node_modules`
+  puede no existir) y las suites son Node puro ≥ 22.18. Lo único que hace falta
+  fuera del árbol es el binario de Lua (`~/.cache/lua/lua-5.4.7/src/lua` o
+  `LUA_BIN=/usr/bin/lua5.4`).
+- Compartidos siguen estando el Lua de `~/.cache`, el Chromium del 9231 y el
+  servidor del 8123: dos agentes sirviendo el mismo puerto se pisan. Cada uno, su
+  puerto (`node scripts/serve.mjs 8124`) y decirlo en el brief.
+- El worktree quita los choques, no la cola: el orquestador no deja tener más de
+  **dos** subagentes/hijos vivos («Two DeepAI subagents or launched threads are
+  already active»).
+- Modelo: para usar uno que gasta Theos hace falta que **el usuario lo nombre** en
+  su mensaje; si no, se hereda el del padre (y `orchestrator_capabilities` dice
+  qué hay).
 
 ## Cosas que se rompen al reiniciar el entorno
 
