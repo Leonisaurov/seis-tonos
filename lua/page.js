@@ -35,6 +35,16 @@ class LuaError extends Error {
   level = 1;
   /** Ya lleva `chunk:línea:` delante y no hay que repetirlo. */
   atPosition = false;
+  /**
+   * Nombre del metamétodo... no: nombre *corto* de la función que falló.
+   *
+   * El binario escribe `bad argument #1 to 'coroutine.close'` cuando quien llama
+   * es otra C (`pcall(coroutine.close, ...)`), pero `bad argument #1 to 'close'`
+   * cuando llama código Lua — y en ese segundo caso es cuando el mensaje
+   * recibe además `chunk:línea:`. Así que la regla cabe toda en `atError`: el
+   * que añade la posición es el que destapa el nombre corto.
+   */
+  nombreCorto         ;
   traceback         ;
   constructor(message        , line = 0, value          ) {
     super(message);
@@ -45,6 +55,18 @@ class LuaError extends Error {
 
 function luaError(message        , line = 0)           {
   return new LuaError(message, line);
+}
+
+/**
+ * Error que lanza la propia C de Lua sin posición: `attempt to yield from
+ * outside a coroutine` y `attempt to yield across a C-call boundary` salen así,
+ * pelados, del binario. Con `atPosition` el traductor y `apply` no les añaden
+ * la línea del llamador.
+ */
+function luaCCallError(message        )           {
+  const err = new LuaError(message);
+  err.atPosition = true;
+  return err;
 }
 
 const KEYWORDS = new Set([
@@ -386,6 +408,7 @@ function tokenize(src        )          {
 return {
   LuaError,
   luaError,
+  luaCCallError,
   toBytes,
   fromBytes,
   Lexer,
@@ -404,6 +427,8 @@ const mod_rt_luaValues = (function () {
  */
 
 const { LuaError } = mod_rt_lexer;
+
+                                                     
 
 /** Las funciones nativas son generadores para poder suspenderlas. */
 
@@ -604,8 +629,12 @@ class Scope {
    * no existe en ningún ámbito se lee y se escribe ahí.
    */
   fallback                  = null;
-  /** Locales `<close>` declaradas aquí, para cerrarlas al salir del bloque. */
-  toClose                                      = [];
+  /**
+   * Locales `<close>` declaradas aquí, para cerrarlas al salir del bloque.
+   * `pc` es el índice de la sentencia que las declaró: un `goto` hacia atrás
+   * dentro del mismo bloque cierra sólo las que van después de la etiqueta.
+   */
+  toClose                                                   = [];
   /** Nombres `<const>` declarados aquí: asignarles es el error de Lua. */
   consts = new Set        ();
 
@@ -1101,8 +1130,20 @@ function argError(n        , fn        , message        )        {
   throw new LuaError(`bad argument #${n} to '${fn}' (${message})`);
 }
 
-function typeArgError(n        , fn        , expected        , got          , I         )        {
-  return argError(n, fn, `${expected} expected, got ${I.typeName(got)}`);
+function typeArgError(
+  n        ,
+  fn        ,
+  expected        ,
+  got                      ,
+  I         ,
+)        {
+  // Sin argumento, `luaL_typename` dice "no value" (no "nil"): es lo que imprime
+  // el binario en `bad argument #1 to 'coroutine.create'`.
+  const tipo = got === undefined ? "no value" : I.typeName(got);
+  const err = new LuaError(`bad argument #${n} to '${fn}' (${expected} expected, got ${tipo})`);
+  const punto = fn.lastIndexOf(".");
+  if (punto >= 0) err.nombreCorto = fn.slice(punto + 1);
+  throw err;
 }
 
 function checkAny(args            , n        , fn        )           {
@@ -1160,7 +1201,7 @@ function optTable(args            , n        , fn        , I         )          
 }
 
 function checkFunction(args            , n        , fn        , I         )           {
-  const v = n <= args.length ? args[n - 1] : null;
+  const v = n <= args.length ? args[n - 1] : undefined;
   if (typeof v === "object" && v !== null && "kind" in (v          )) return v;
   return typeArgError(n, fn, "function", v, I);
 }
@@ -2438,7 +2479,7 @@ const mod_rt_luaLibs = (function () {
  * Bibliotecas `math`, `os`, `io`, `utf8`, `coroutine` y `debug`.
  */
 
-const { LuaError, toBytes, fromBytes } = mod_rt_lexer;
+const { LuaError, toBytes, fromBytes, luaCCallError } = mod_rt_lexer;
 
 const { LuaThread, MAX_INT, MIN_INT, intVal, isFunction, isInteger, isTable, isThread, toBig } = mod_rt_luaValues;
 const { numToStr, strToNum, fmtG } = mod_rt_luaNum;
@@ -2870,28 +2911,31 @@ function installCoroutine(I         )           {
   };
 
   put("create", (args) => {
-    const fn = checkFunction(args, 1, "create", I);
+    const fn = checkFunction(args, 1, "coroutine.create", I);
     const thread = new LuaThread(++I.tableSeq, fn, I.current);
     return [thread];
   });
 
   put("resume", function* (args) {
-    const thread = args[0] ?? null;
-    if (!isThread(thread)) typeArgError(1, "resume", "thread", thread, I);
+    const thread = args[0];
+    if (!isThread(thread)) typeArgError(1, "coroutine.resume", "thread", thread, I);
     return yield* resumeThread(I, thread, args.slice(1));
   });
 
   put("yield", function* (args) {
     if (I.current === I.mainThread) {
-      throw new LuaError("attempt to yield from outside a coroutine");
+      // El binario lanza este sin posicion (lo raisea la propia C de
+      // `coroutine.yield`), asi que se marca como ya compuesto para que ni
+      // `atError` ni `guarded` le anadan la linea del llamador.
+      throw luaCCallError("attempt to yield from outside a coroutine");
     }
     const incoming = yield args;
     return incoming;
   });
 
   put("status", (args) => {
-    const thread = args[0] ?? null;
-    if (!isThread(thread)) typeArgError(1, "status", "thread", thread, I);
+    const thread = args[0];
+    if (!isThread(thread)) typeArgError(1, "coroutine.status", "thread", thread, I);
     if (thread === I.current) return ["running"];
     if (thread.status === "dead") return ["dead"];
     if (thread.status === "suspended") return ["suspended"];
@@ -2900,32 +2944,68 @@ function installCoroutine(I         )           {
 
   put("running", () => [I.current, I.current === I.mainThread]);
 
-  put("isyieldable", () => [I.current !== I.mainThread]);
+  // `coroutine.isyieldable([co])`: sin argumento, el hilo en curso; con él, si
+  // ESE hilo podría ceder. Comprobado contra el binario: un hilo muerto, uno
+  // suspendido y uno recién creado son todos cedentes; el principal no.
+  put("isyieldable", (args) => {
+    if (args.length === 0) return [I.current !== I.mainThread];
+    const thread = args[0];
+    if (!isThread(thread)) typeArgError(1, "coroutine.isyieldable", "thread", thread, I);
+    return [thread !== I.mainThread];
+  });
 
   put("wrap", (args) => {
-    const fn = checkFunction(args, 1, "wrap", I);
+    const fn = checkFunction(args, 1, "coroutine.wrap", I);
     const thread = new LuaThread(++I.tableSeq, fn, I.current);
     const wrapped           = {
       kind: "native",
       name: "coroutine.wrap",
       native: function* (inner            ) {
         const res = yield* resumeThread(I, thread, inner);
-        if (res[0] === false) throw new LuaError(I.toStr(res[1] ?? null));
+        if (res[0] === false) {
+          // `luaB_auxwrap` propaga el error CON el valor original (una tabla si
+          // el cuerpo hizo `error({t=1})`) y sin tocar la posición que ya
+          // traía: la que añade es la del llamador, y eso lo hace `atError`.
+          const valor = res[1] ?? null;
+          const err = new LuaError(I.toStr(valor));
+          err.value = valor;
+          err.atPosition = true;
+          throw err;
+        }
         return res.slice(1);
       },
     };
     return [wrapped];
   });
 
+  // `coroutine.close` de 5.4: se puede cerrar un hilo muerto o suspendido; con
+  // uno en curso o normal da `cannot close a %s coroutine`. Cerrar un hilo
+  // suspendido corre sus `__close` pendientes (con nil como error en vuelo) y
+  // devuelve `false + mensaje` si alguno falla. Con un cuerpo traducido eso es
+  // `gen.return()`, que entra en los `finally` que dejó abiertos.
   put("close", (args) => {
-    const thread = args[0] ?? null;
-    if (!isThread(thread)) typeArgError(1, "close", "thread", thread, I);
-    if (thread.status === "running") {
-      throw new LuaError("cannot close a running coroutine");
-    }
-    thread.status = "dead";
+    const thread = args[0];
+    if (!isThread(thread)) typeArgError(1, "coroutine.close", "thread", thread, I);
+    if (thread === I.current) throw new LuaError("cannot close a running coroutine");
+    if (thread.status === "running") throw new LuaError("cannot close a normal coroutine");
+    const gen = thread.gen;
     thread.gen = null;
-    return [true];
+    thread.status = "dead";
+    if (gen === null) return [true];
+    const linea = I.currentLine;
+    try {
+      const r = gen.return(null);
+      if (!r.done) {
+        // Un `__close` que cede mientras se cierra: `luaD_callnoyield` lo
+        // prohíbe, y ese es el error que da el binario.
+        return [false, "attempt to yield across a C-call boundary"];
+      }
+      return [true];
+    } catch (err) {
+      return [false, I.errorValue(err)];
+    } finally {
+      I.currentLine = linea;
+    }
   });
 
   return co;
@@ -2937,6 +3017,10 @@ function* resumeThread(I         , thread           , args            )         
     return [false, "cannot resume non-suspended coroutine"];
   }
   const previous = I.current;
+  // La línea y el presupuesto de reloj son del hilo que reanuda: el cuerpo de
+  // la corutina mueve `currentLine` a su antojo y al volver hay que
+  // recuperarla, si no los errores del llamador salen con otra línea.
+  const linea = I.currentLine;
   thread.status = "running";
   I.current = thread;
   try {
@@ -2955,6 +3039,7 @@ function* resumeThread(I         , thread           , args            )         
     return [false, I.errorValue(err)];
   } finally {
     I.current = previous;
+    I.currentLine = linea;
   }
 }
 
@@ -3582,7 +3667,7 @@ const mod_rt_luaHost = (function () {
  * bytes (ver lexer.ts) y `nil` es `null`.
  */
 
-const { LuaError, toBytes } = mod_rt_lexer;
+const { LuaError, toBytes, luaCCallError } = mod_rt_lexer;
 const { Scope, LuaTable, LuaThread, intVal, isFunction, isInteger, isTable, isThread, MAX_INT, MIN_INT } = mod_rt_luaValues;
 const { ARITH_META, floatArith, intArith, isNum, numCompare, numEq, concatStr } = mod_rt_luaOps;
 const { numToStr, strToNum, strToNumLoose } = mod_rt_luaNum;
@@ -3895,6 +3980,10 @@ class LuaHost {
     if (!(err instanceof LuaError)) return err;
     if (err.atPosition || err.line !== 0) return err;
     const where = this.currentSource;
+    // `luaL_typeerror` saca el nombre de la función del marco de pila: con
+    // código Lua llamando sale sin el prefijo de la biblioteca (y con
+    // posición), con otra C llamando sale con él (y sin posición).
+    if (err.nombreCorto) err.message = err.message.replace(/to '[^']*'/, `to '${err.nombreCorto}'`);
     err.message = `${where}:${this.currentLine || 1}: ${err.message}`;
     err.line = this.currentLine || 1;
     err.atPosition = true;
@@ -4000,7 +4089,7 @@ class LuaHost {
   callValue(fn          , args            )             {
     const g = this.apply(fn, args);
     const r = g.next();
-    if (!r.done) throw new LuaError("attempt to yield across a C-call boundary");
+    if (!r.done) throw luaCCallError("attempt to yield across a C-call boundary");
     return r.value;
   }
 
@@ -4035,31 +4124,121 @@ class LuaHost {
   }
 
   // ----------------------------------------------------- locales <close>
+  //
+  // Lo que hace `luaF_close` de `lfunc.c` junto al bucle de
+  // `luaD_closeprotected` de `ldo.c`, comprobado contra el binario 5.4.7:
+  //
+  //   · se cierra en ORDEN INVERSO de declaración;
+  //   · `__close` recibe (valor, error-en-vuelo), y el error en vuelo es `nil`
+  //     cuando la salida del bloque fue normal;
+  //   · un `__close` que falla NO tapa nada: pasa a ser el error en vuelo, los
+  //     cierres siguientes lo reciben como segundo argumento, y al salir del
+  //     bloque se propaga el ÚLTIMO error.
+  //
+  // `closeList` (código traducido síncrono), `closeListG` (código traducido en
+  // generador, donde un `__close` puede ceder) y `closeScopeOf` (walk-AST) son
+  // tres caminos sobre la misma regla; la regla vive aquí, no tres veces.
+
+  /** El check de `checkclosemth` al declarar `local x <close> = v`. */
+  closable(v          , name        )           {
+    if (v === null || v === false) return v;
+    if (this.metaOf(v, "__close") === null) {
+      throw this.atError(new LuaError(`variable '${name}' got a non-closable value`));
+    }
+    return v;
+  }
+
+  /**
+   * Cierra la lista de `<close>` de un bloque traducido, en orden inverso.
+   * `err` es el valor del error en vuelo (`null` si la salida fue normal).
+   * Devuelve la excepción con la que hay que seguir propagando, o `null` para
+   * que siga la que hubiera. Vacía la lista, así que es idempotente: por eso
+   * `coroutine.close` puede llamar a los cierres pendientes de un hilo
+   * suspendido sin cerrar dos veces al terminar el `finally`.
+   */
+  closeList(list            , err                 )          {
+    if (!list.length) return null;
+    const cola = list.splice(0, list.length);
+    let actual = err;
+    let propagar          = null;
+    for (let i = cola.length - 1; i >= 0; i--) {
+      const r = this.cierra(cola[i], actual, false);
+      if (r === null) continue;
+      propagar = r.fallo;
+      actual = r.valor;
+    }
+    return propagar;
+  }
+
+  /** La versión cedente: bloques `<close>` dentro de una corutina traducida. */
+  *closeListG(list            , err                 )               {
+    if (!list.length) return null;
+    const cola = list.splice(0, list.length);
+    let actual = err;
+    let propagar          = null;
+    for (let i = cola.length - 1; i >= 0; i--) {
+      const r = yield* this.cierraG(cola[i], actual);
+      if (r === null) continue;
+      propagar = r.fallo;
+      actual = r.valor;
+    }
+    return propagar;
+  }
+
+  /** Un cierre, o `null` si no hay nada que cerrar / fue bien. */
+          cierra(v          , err                 )                                             {
+    if (v === null || v === false) return null;
+    const mm = this.metaOf(v, "__close");
+    if (mm === null) return null;
+    try {
+      this.call(mm, [v, err]);
+      return null;
+    } catch (closeErr) {
+      return { fallo: closeErr, valor: this.errorValue(closeErr) };
+    }
+  }
+
+  ;       *cierraG(v          , err                 )                                                  {
+    if (v === null || v === false) return null;
+    const mm = this.metaOf(v, "__close");
+    if (mm === null) return null;
+    try {
+      yield* this.apply(mm, [v, err]);
+      return null;
+    } catch (closeErr) {
+      return { fallo: closeErr, valor: this.errorValue(closeErr) };
+    }
+  }
 
   /**
    * Llama a `__close` de las locales `<close>` del ámbito, en orden inverso.
    * `err` es el error en curso (o null si la salida es normal), como en Lua.
+   * Devuelve el error que hay que propagar en lugar del original, o `null`.
    */
-  *closeScope(sc       , err          )            {
+  *closeScope(sc       , err          )               {
     const list = sc.toClose;
-    if (!list.length) return;
+    if (!list.length) return null;
     sc.toClose = [];
-    yield* this.closeScopeOf(sc, list, err);
+    return yield* this.closeScopeOf(sc, list, err);
   }
 
   /** Cierra una lista concreta de locales `<close>`. */
-  *closeScopeOf(sc       , list                                     , err          )            {
+  *closeScopeOf(_sc       , list                                     , err          )               {
+    let actual = err;
+    let propagar          = null;
     for (let i = list.length - 1; i >= 0; i--) {
       const v = list[i].value;
       if (v === null || v === false) continue;
       const mm = this.metaOf(v, "__close");
       if (mm === null) continue;
       try {
-        yield* this.apply(mm, [v, err]);
+        yield* this.apply(mm, [v, actual]);
       } catch (closeErr) {
-        if (err === null) throw closeErr;
+        propagar = closeErr;
+        actual = this.errorValue(closeErr);
       }
     }
+    return propagar;
   }
 
   setGlobal(name        , value          ) {
@@ -4197,10 +4376,57 @@ class LuaHost {
     return f;
   }
 
+  /**
+   * Como `fn`, pero el cuerpo es un generador de JS: la función puede ceder.
+   * Lo decide `emit.ts` con su análisis de alcanzabilidad de `coroutine.yield`;
+   * lo que no llega a ninguna corutina sigue saliendo con `fn`, que es más
+   * rápido (bucle de 3M de vueltas: ~240 ms sin generador).
+   *
+   * No lleva `jscall` a propósito: si algo puramente síncrono la llama y la
+   * función cede, `runSync` da el error de Lua en vez de tragar la suspensión.
+   */
+  gfn(
+    name        ,
+    body                                                                     ,
+    source         ,
+  )              {
+    const host = this;
+    const guarded = function* (args            )                  {
+      try {
+        return yield* body(args);
+      } catch (err) {
+        // La pila de JS es el techo: el desbordamiento se traduce al error de
+        // Lua con su posición, igual que en `fn`.
+        if (err instanceof RangeError) {
+          throw new LuaError(`${host.currentSource}:${host.currentLine || 1}: stack overflow`);
+        }
+        throw host.atError(err);
+      }
+    };
+    return {
+      kind: "native",
+      native: guarded,
+      compiled: true,
+      cesora: true,
+      name,
+      id: ++this.tableSeq,
+      source,
+    }               ;
+  }
+
   /** `obj:nombre(args)`: busca el método y pasa `obj` como primer argumento. */
   method(obj          , name        , args            )             {
     const fn = this.index(obj, toBytes(name), 0, ` (method '${name}')`);
     return this.callAll(fn, [obj, ...args]);
+  }
+
+  /**
+   * La forma cedente de `method`, para cuerpos traducidos a generador: el
+   * método puede ceder y hay que dejarlo subir hasta su scheduler.
+   */
+  *methodG(obj          , name        , args            )                  {
+    const fn = this.index(obj, toBytes(name), 0, ` (method '${name}')`);
+    return yield* this.apply(fn, [obj, ...args]);
   }
 
   /** Escribir en un `<const>` es el error de Lua, no un TypeError de JS. */
@@ -4232,7 +4458,9 @@ class LuaHost {
           runSync(fn          , args            , hint        )             {
     const g = this.apply(fn, args, hint);
     const r = g.next();
-    if (!r.done) throw new LuaError("attempt to yield across a compiled call");
+    // Sólo se llega aquí cuando algo que NO es generador controla a uno que sí
+    // cede: para Lua eso es una frontera C, y así se llama el error.
+    if (!r.done) throw luaCCallError("attempt to yield across a C-call boundary");
     return r.value;
   }
 
