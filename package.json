@@ -12,7 +12,8 @@
   "scripts": {
     "dev": "node scripts/build-site.mjs --js && node scripts/serve.mjs",
     "serve": "node scripts/serve.mjs",
-    "check": "node scripts/check-lua.mjs",
+    "check": "node scripts/test-lua.mjs && node scripts/test-js.mjs && node scripts/test-jsrt.mjs && node scripts/test-j2l.mjs && node scripts/test-dom.mjs && node scripts/check-lua.mjs",
+    "check:rapida": "node scripts/check-lua.mjs",
     "embed": "node scripts/embed-lua.mjs",
     "audio": "node scripts/build-audio.mjs",
     "client": "node scripts/build-client.mjs",
