@@ -1,5 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
+import vm from "node:vm";
+import { gzipSync } from "node:zlib";
 import { Interpreter } from "../src/interp.ts";
 import { transpile, EmitError } from "../src/emit.ts";
 import { fromBytes } from "../src/lexer.ts";
@@ -12,9 +14,10 @@ import { fromBytes } from "../src/lexer.ts";
  * `scripts/build-client.mjs` generates from `client/*.lua`:
  *  · static (`SEIS_TONOS_STATIC=1`, how GitHub Pages is published): not a single
  *    `<script>` tag, six tone rows, twelve contours;
- *  · live: exactly one module tag pointing at the generated bundle, no inline
- *    JS, no hand-written `on*=` handlers, and every file the bundle promises
- *    present on disk.
+ *  · live: exactly one classic `<script defer>` pointing at the single bundled
+ *    file `lua/page.js` (one request, not eighteen), no inline JS, no
+ *    hand-written `on*=` handlers, and every module the bundle promises linked
+ *    inside it.
  * Run: node scripts/check-lua.mjs
  */
 const root = path.resolve(import.meta.dirname, "..");
@@ -147,6 +150,8 @@ if (!failures) {
   // ------------------------------------------- la página con JS generado
 
   const runtime = files["runtime.lua"];
+  let bundleBytes = 0;
+  let bundleGzip = 0;
   if (!runtime) {
     if (!/<script/i.test(liveHtml)) {
       fail("no hay lua/runtime.lua: la página en vivo sale idéntica a la estática");
@@ -160,8 +165,10 @@ if (!failures) {
     if (tags.length !== 1) fail(`se esperaba una sola etiqueta <script>, hay ${tags.length}`);
     const only = tags[0]?.[0] ?? "";
     const open = tags[0]?.[0].match(/^<script[^>]*>/)?.[0] ?? "";
-    if (!/^<script type="module" src="lua\/page\.js\?v=[0-9a-f]+">$/.test(open)) {
-      fail(`la única etiqueta <script> debería apuntar al paquete generado: ${open}`);
+    // Un solo archivo y `defer`: sin `type="module"` hay que pedirlo a mano para
+    // que el documento esté leído cuando los programas arranquen.
+    if (!/^<script src="lua\/page\.js\?v=[0-9a-f]+" defer>$/.test(open)) {
+      fail(`la única etiqueta <script> debería ser el bundle con defer: ${open}`);
     }
     if (tags[0] && tags[0][1].trim() !== "") fail("la etiqueta <script> lleva código en línea");
     if (hash && !only.includes(`v=${hash}`)) fail("el hash de la etiqueta no es el del paquete");
@@ -173,11 +180,42 @@ if (!failures) {
       fail("hay una dirección javascript: en un atributo");
     }
 
-    // Todo lo que el paquete anuncia tiene que estar en el disco.
-    for (const m of runtime.matchAll(/"((?:rt|app)\/[a-z0-9_-]+\.js)"/g)) {
-      if (!fs.existsSync(path.join(pkgDir, m[1]))) fail(`el paquete anuncia ${m[1]} y no existe`);
+    // El paquete es UN archivo: lo que `lua/runtime.lua` anuncia son módulos
+    // enlazados dentro, no peticiones. Cada uno tiene que estar con su cabecera,
+    // y no puede quedar ni un `import`: en un script clásico eso es un error de
+    // sintaxis, la página se quedaría sin programas y sin decir nada.
+    const rutaBundle = path.join(root, "public", entry);
+    if (!fs.existsSync(rutaBundle)) {
+      fail(`no existe ${entry}`);
+    } else {
+      const texto = fs.readFileSync(rutaBundle, "utf8");
+      const bloque = runtime.match(/modules = \{([\s\S]*?)\n  \}/)?.[1] ?? "";
+      const modulos = [...bloque.matchAll(/"([^"]+)"/g)].map((x) => x[1]);
+      if (modulos.length < 2) fail("lua/runtime.lua no lista los módulos enlazados en el bundle");
+      for (const mod of modulos) {
+        const veces = texto.split(`/* ---------- ${mod} ---------- */`).length - 1;
+        if (veces !== 1) fail(`${entry}: la cabecera de ${mod} aparece ${veces} veces, y debería aparecer una`);
+      }
+      if (/(^|\n)[ \t]*(?:import|export)[ \t{]/.test(texto)) {
+        fail(`${entry}: quedan sentencias import/export, así que no es un script clásico`);
+      }
+      try {
+        new vm.Script(texto, { filename: entry });
+      } catch (err) {
+        fail(`${entry}: no compila como script clásico — ${String(err.message).split("\n")[0]}`);
+      }
+      const peticiones = runtime.match(/requests = (\d+)/)?.[1];
+      if (peticiones !== "1") fail(`lua/runtime.lua anuncia ${peticiones} peticiones del paquete, y son 1`);
+      bundleBytes = Buffer.byteLength(texto);
+      bundleGzip = gzipSync(Buffer.from(texto), { level: 9 }).length;
+      // `lua/runtime.lua` anuncia su medida con `gzip -9`, que no coincide al byte
+      // con node:zlib: se tolera un 2% para cazar un número inventado, no un orden.
+      const gzipAnunciado = Number(runtime.match(/gzip = (\d+)/)?.[1]);
+      if (!gzipAnunciado || Math.abs(gzipAnunciado - bundleGzip) > bundleGzip * 0.02) {
+        fail(`lua/runtime.lua anuncia ${gzipAnunciado} bytes con gzip y node:zlib mide ${bundleGzip}`);
+      }
+      console.log(`  ✓ bundle: ${modulos.length} módulos en ${entry} (${(bundleBytes / 1024).toFixed(1)} KiB, ${bundleGzip} con gzip de node:zlib)`);
     }
-    if (!fs.existsSync(path.join(root, "public", entry))) fail(`no existe ${entry}`);
 
     // Mandos que sólo existen con los programas de Lua en la página.
     const plays = (liveHtml.match(/class="pplay"/g) || []).length;
@@ -192,26 +230,37 @@ if (!failures) {
 
     // ------------------------------------------------- presupuesto del paquete
     //
-    // Son 18 archivos que el navegador pide uno detrás de otro: si el paquete
-    // crece sin control, la página tarda más en arrancar y nadie se entera.
+    // Un solo archivo, una sola petición: si el bundle crece sin control, la
+    // página tarda más en arrancar y nadie se entera. Los topes son explícitos a
+    // propósito — para subirlos hay que pasar por aquí y decir por qué.
     const paquetes = [];
     (function recorrer(dir, dentro) {
+      if (!fs.existsSync(dir)) return;
       for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
         if (e.isDirectory()) recorrer(path.join(dir, e.name), `${dentro}${e.name}/`);
         else if (e.name.endsWith(".js")) paquetes.push(`${dentro}${e.name}`);
       }
     })(pkgDir, "");
     const bytes = paquetes.reduce((t, f) => t + fs.statSync(path.join(pkgDir, f)).size, 0);
-    const TOPE_BYTES = 260_000;
-    const TOPE_ARCHIVOS = 24;
+    // Tope del bundle: 200 KB crudos sobre ~183 KB de hoy.
+    const TOPE_BYTES = 200_000;
+    // Tope de archivos: el paquete se sirve entero en UN archivo, que es lo que se
+    // ganó al enlazar: antes eran 18 peticiones. Si alguien vuelve a partirlo en
+    // módulos ESM, esta es la prueba que lo recuerda.
+    const TOPE_ARCHIVOS = 1;
     if (bytes > TOPE_BYTES) {
-      fail(`el paquete traducido pesa ${(bytes / 1024).toFixed(1)} KiB (tope ${TOPE_BYTES / 1000} KB): `
-        + "si es de verdad, sube TOPE_BYTES en check-lua.mjs y dilo en el commit");
+      fail(`el bundle pesa ${(bytes / 1024).toFixed(1)} KiB (tope ${TOPE_BYTES / 1000} KB): `
+        + "si es de verdad, sube TOPE_BYTES en scripts/check-lua.mjs y dilo en el commit");
     }
-    if (paquetes.length > TOPE_ARCHIVOS) {
-      fail(`${paquetes.length} archivos JS (tope ${TOPE_ARCHIVOS}): cada uno es una petición más`);
+    if (paquetes.length !== TOPE_ARCHIVOS) {
+      fail(`${paquetes.length} archivos JS en public/lua (tope ${TOPE_ARCHIVOS}): cada uno es una petición más `
+        + "— el paquete se enlaza en uno solo en scripts/build-client.mjs con scripts/bundle.mjs");
     }
-    console.log(`  ✓ presupuesto: ${paquetes.length} archivos, ${(bytes / 1024).toFixed(1)} KiB sin comprimir`);
+    const anunciado = runtime.match(/bytes = (\d+)/)?.[1];
+    if (anunciado && Number(anunciado) !== bundleBytes) {
+      fail(`lua/runtime.lua dice ${anunciado} bytes y el bundle tiene ${bundleBytes}: rerun build-client.mjs y embed-lua.mjs`);
+    }
+    console.log(`  ✓ presupuesto: ${paquetes.length} archivo, ${(bytes / 1024).toFixed(1)} KiB sin comprimir, ${(bundleGzip / 1024).toFixed(1)} KiB con gzip`);
 
     // ------------------------------------------- ¿la misma página en los dos modos?
     //

@@ -27,7 +27,9 @@ if ok and type(r) == "table" and type(r.entry) == "string" then build = r end
 
 --[[
   El paquete traducido, o nil si no hay. `bytes` y `hash` sirven para el pie de
-  página y para el caché; el hash cambia solo si cambia lo que se sirve.
+  página y para el caché; el hash cambia solo si cambia lo que se sirve. Es UN
+  archivo (`requests = 1`): los módulos que anuncia `lua/runtime.lua` van
+  enlazados dentro, así que la página no hace ninguna otra petición de JavaScript.
 ]]
 function client.build()
   return build
@@ -39,10 +41,15 @@ function client.enabled()
   return true
 end
 
--- El enlace del mando de reproducción: la etiqueta `<script>` del documento.
+-- El enlace del mando de reproducción: la única etiqueta `<script>` del documento.
+-- Un solo archivo, y con `defer`: antes lo garantizaba `type="module"`, que
+-- difiere su ejecución. Como el paquete va enlazado (scripts/bundle.mjs) ya no
+-- hace falta ser módulo, pero sí pedir que corra con el documento leído; si no,
+-- los programas buscarían elementos que todavía no existen. El `?v=` es el hash
+-- del bundle: cachea el paquete entero con una sola consulta.
 function client.head()
   if not client.enabled() then return "" end
-  return string.format('<script type="module" src="%s?v=%s"></script>', build.entry, build.hash)
+  return string.format('<script src="%s?v=%s" defer></script>', build.entry, build.hash)
 end
 
 --[[
@@ -95,7 +102,8 @@ end
 
 --[[
   Lo que hay que contar del paquete: se usa en el pie de página, para que quien
-  lea el código fuente vea de dónde sale el JavaScript.
+  lea el código fuente vea de dónde sale el JavaScript y cuánto pesa. Es un solo
+  archivo: `bytes` es crudo y `gzip` comprimido, que es lo que viaja de verdad.
 ]]
 function client.summary()
   if not client.enabled() then
@@ -105,9 +113,10 @@ function client.summary()
   for _, name in ipairs(build.programs) do nombres[#nombres + 1] = name end
   return string.format(
     "Los programas de la página también están escritos en Lua (%s) y traducidos a JavaScript " ..
-      "por scripts/build-client.mjs: %s KiB.",
+      "por scripts/build-client.mjs: un solo archivo de %s KiB (%s KiB con gzip).",
     table.concat(nombres, ", "),
-    string.format("%.1f", build.bytes / 1024)
+    string.format("%.1f", build.bytes / 1024),
+    string.format("%.1f", (build.gzip or 0) / 1024)
   )
 end
 
