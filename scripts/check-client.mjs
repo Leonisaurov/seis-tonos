@@ -27,7 +27,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { openPage, evaluate } from "./cdp.mjs";
 
-const url = process.argv[2] ?? "http://127.0.0.1:8123/";
+// El guqin tocable vive ahora en `guqin.html` y la portada no tiene instrumento:
+// las pruebas de interacción van a la página del cantonés, que conserva el suyo.
+const url = process.argv[2] ?? "http://127.0.0.1:8123/cantones.html";
 const OUT = path.resolve(import.meta.dirname, "../test-results");
 fs.mkdirSync(OUT, { recursive: true });
 

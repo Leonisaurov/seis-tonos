@@ -4,10 +4,10 @@ import { Interpreter } from "../src/interp.ts";
 import { fromBytes } from "../src/lexer.ts";
 
 /**
- * Renderiza la página con Lua y la deja como HTML estático en `site/`,
- * junto con los WAV. Sirve para publicarla en GitHub Pages sin servidor.
+ * Renderiza las páginas del sitio con Lua y las deja como HTML estático en `site/`,
+ * junto con los WAV. Sirve para publicarlas en GitHub Pages sin servidor.
  *
- * Uso: node scripts/build-site.mjs
+ * Uso: node scripts/build-site.mjs [--js]
  */
 const root = path.resolve(import.meta.dirname, "..");
 const luaDir = path.join(root, "lua");
@@ -28,16 +28,34 @@ if (withJs && !fs.existsSync(path.join(root, "public", "lua", "page.js"))) {
   process.exit(1);
 }
 
-const interp = new Interpreter();
-interp.loader = (name) => files[name] ?? null;
-interp.env = withJs ? {} : { SEIS_TONOS_STATIC: "1" };
-const page = interp.loadChunk(files["page.lua"])[0];
-const html = fromBytes(interp.stringify(interp.callValue(interp.index(page, "render"), [])[0]));
+// El sitio son tres archivos planos. Cada chunk exporta `render()`; `page.lua` es
+// el cantonés (y el que presta la cabecera, los estilos y el armazón a los otros
+// dos, que lo cargan con `dofile`). Se renderizan en intérpretes separados a
+// propósito: si una página deja estado en el host, las otras no lo heredan.
+const PAGINAS = [
+  ["index.html", "indice.lua"],
+  ["cantones.html", "page.lua"],
+  ["guqin.html", "pagina-guqin.lua"],
+];
 
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(path.join(out, "audio"), { recursive: true });
-fs.writeFileSync(path.join(out, "index.html"), html);
 fs.writeFileSync(path.join(out, ".nojekyll"), "");
+
+const paginas = [];
+for (const [archivo, chunk] of PAGINAS) {
+  if (!files[chunk]) {
+    console.error(`✗ falta lua/${chunk} para ${archivo}`);
+    process.exit(1);
+  }
+  const it = new Interpreter();
+  it.loader = (name) => files[name] ?? null;
+  it.env = withJs ? {} : { SEIS_TONOS_STATIC: "1" };
+  const mod = it.loadChunk(files[chunk])[0];
+  const html = fromBytes(it.stringify(it.callValue(it.index(mod, "render"), [])[0]));
+  fs.writeFileSync(path.join(out, archivo), html);
+  paginas.push([archivo, html]);
+}
 
 for (const f of fs.readdirSync(path.join(root, "public", "audio"))) {
   if (f.endsWith(".wav")) {
@@ -64,8 +82,18 @@ if (withJs) {
   copy(path.join(root, "public", "lua"), path.join(out, "lua"));
 }
 
-const scripts = (html.match(/<script/gi) || []).length;
+// Se informa por página: la promesa del sitio es que el modo estático no lleva
+// JavaScript y el vivo lleva exactamente un archivo. Si una página se sale, eso
+// es lo que hay que ver, no un total.
+const wavs = fs.readdirSync(path.join(out, "audio")).filter((f) => f.endsWith(".wav")).length;
+for (const [archivo, doc] of paginas) {
+  const scripts = (doc.match(/<script/gi) || []).length;
+  console.log(
+    `  ${archivo.padEnd(14)} ${String(doc.length).padStart(7)} bytes · ${scripts} <script> · ` +
+      `${(doc.match(/<audio|<iframe/g) || []).length} reproductores`,
+  );
+}
 console.log(
-  `site/index.html ${html.length} bytes, ${fs.readdirSync(path.join(out, "audio")).length} WAV, ` +
-    `${withJs ? "con Lua traducido a JS" : "sin JavaScript"} (${scripts} <script>)`,
+  `site/: ${paginas.length} páginas, ${wavs} WAV, ` +
+    `${withJs ? "con Lua traducido a JS" : "sin JavaScript"}`,
 );

@@ -20,6 +20,10 @@ local function esc(s)
   return out
 end
 
+-- Exportado para las otras páginas del sitio (`indice.lua`, `guqin.lua`): todas
+-- escapan igual, porque el contenido lleva chino, tildes y comillas.
+page.esc = esc
+
 local function map(list, fn)
   local out = {}
   for i, item in ipairs(list) do
@@ -39,28 +43,61 @@ local NOTE = { "la2", "do3", "mi3", "sol3", "la3" }
 
 -- ---------- cabeza ----------
 
-function page.head()
-  return [==[
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Seis tonos del cantonés — una página escrita en Lua</title>
-<meta name="description" content="Los seis tonos del cantonés: sus contornos, su audio y una práctica breve. La página entera la genera Lua, sin JavaScript.">
-<meta property="og:type" content="website">
-<meta property="og:locale" content="es_ES">
-<meta property="og:site_name" content="Seis tonos del cantonés">
-<meta property="og:title" content="Seis tonos del cantonés — una página escrita en Lua">
-<meta property="og:description" content="Sus contornos, su audio y una práctica breve. La página entera la genera Lua.">
-<meta property="og:image" content="https://leonisaurov.github.io/seis-tonos/og.png">
-<meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Gráfico con los seis contornos de tono del cantonés: seis líneas que suben, bajan o se mantienen, cada una con su número y su forma.">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#eef0ea">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..700&family=Instrument+Sans:wght@400..600&display=swap" rel="stylesheet">
-]==]
+-- El sitio ya no es una sola página: hay un índice, el cantonés y el guqin. La
+-- cabecera recibe título y descripción porque cada página es una cosa distinta y
+-- comparte estilos, fuente y la imagen que sale al compartir el enlace.
+-- `og:image` es la de la página de tonos (recortada por geometría en
+-- `scripts/build-og.mjs`); las otras dos todavía no tienen la suya.
+function page.head(o)
+  o = o or {}
+  local titulo = o.titulo or "Seis tonos del cantonés — una página escrita en Lua"
+  local descripcion = o.descripcion
+    or "Los seis tonos del cantonés: sus contornos, su audio y una práctica breve. La página entera la genera Lua, sin JavaScript."
+  return table.concat({
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    '<title>' .. esc(titulo) .. '</title>',
+    '<meta name="description" content="' .. esc(descripcion) .. '">',
+    '<meta property="og:type" content="website">',
+    '<meta property="og:locale" content="es_ES">',
+    '<meta property="og:site_name" content="Seis tonos — cultura china, empezando por el cantonés">',
+    '<meta property="og:title" content="' .. esc(titulo) .. '">',
+    '<meta property="og:description" content="' .. esc(descripcion) .. '">',
+    '<meta property="og:image" content="https://leonisaurov.github.io/seis-tonos/og.png">',
+    '<meta property="og:image:width" content="1200">',
+    '<meta property="og:image:height" content="630">',
+    '<meta property="og:image:alt" content="Gráfico con los seis contornos de tono del cantonés: seis líneas que suben, bajan o se mantienen, cada una con su número y su forma.">',
+    '<meta property="og:url" content="https://leonisaurov.github.io/seis-tonos/' .. (o.pagina or "") .. '">',
+    '<meta name="twitter:card" content="summary_large_image">',
+    '<meta name="color-scheme" content="light dark">',
+    '<meta name="theme-color" content="#eef0ea">',
+    '<link rel="preconnect" href="https://fonts.googleapis.com">',
+    '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>',
+    '<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..700&family=Instrument+Sans:wght@400..600&display=swap" rel="stylesheet">',
+  }, "\n")
+end
+
+-- El mapa del sitio. Tres archivos planos (`index.html`, `cantones.html`,
+-- `guqin.html`) a propósito: el audio se referencia con rutas relativas
+-- (`audio/x.wav`) y GitHub Pages sirve todo bajo `/seis-tonos/`, así que una
+-- subcarpeta obligaría a repasar las 67 rutas y los marcos de `qin.lua`.
+local SECCIONES = {
+  { "index.html", "Inicio", "inicio" },
+  { "cantones.html", "Cantonés", "canton" },
+  { "guqin.html", "Guqin", "guqin" },
+}
+
+function page.nav(activa)
+  local piezas = {}
+  for _, s in ipairs(SECCIONES) do
+    piezas[#piezas + 1] = '<a href="' .. s[1] .. '"'
+      .. (s[3] == activa and ' aria-current="page"' or "") .. ">" .. s[2] .. "</a>"
+  end
+  return table.concat({
+    '<nav class="nav nav-sitio" aria-label="Secciones del sitio">',
+    table.concat(piezas, ""),
+    '</nav>',
+  }, "\n")
 end
 
 -- ---------- estilos ----------
@@ -925,6 +962,152 @@ footer {
 footer p { margin: 0; }
 footer strong { color: var(--ink-2); font-weight: 500; }
 
+/* ---------- el sitio: prosa, fichas, cronología ---------- */
+
+/* Tres páginas comparten los estilos: el cantonés ya tenía los suyos; esto es lo
+   que necesitan el índice y el guqin, que son sobre todo texto largo. */
+
+.hanzi {
+  font-family: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", "Noto Serif SC",
+    "STSong", "SimSun", serif;
+  font-weight: 400;
+}
+
+.prosa { max-width: 64ch; }
+.prosa p { margin: 0 0 1.1em; }
+.prosa p:last-child { margin-bottom: 0; }
+.prosa h3 {
+  font-family: "Bricolage Grotesque", system-ui, sans-serif;
+  font-size: clamp(19px, 2.2vw, 23px);
+  font-weight: 600;
+  letter-spacing: -0.012em;
+  margin: 2.1em 0 .55em;
+}
+.prosa h3:first-child { margin-top: 0; }
+.prosa strong { font-weight: 600; color: var(--ink); }
+.prosa a { color: var(--p1); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+
+/* Ficha de término: ideograma, lectura, glosa. Una rejilla para que el chino no
+   quede como adorno dentro de un paréntesis. */
+.ficha {
+  display: grid;
+  grid-template-columns: minmax(64px, auto) minmax(0, 1fr);
+  gap: 2px 18px;
+  margin: 0;
+  padding: 4px 0 0;
+}
+.ficha > div {
+  display: contents;
+}
+.ficha dt {
+  font-family: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", "Noto Serif SC", serif;
+  font-size: 26px;
+  line-height: 1.25;
+  color: var(--ink);
+  padding-top: 14px;
+  border-top: 1px solid var(--rule);
+  white-space: nowrap;
+}
+.ficha dd {
+  margin: 0;
+  padding: 14px 0 16px;
+  border-top: 1px solid var(--rule);
+  font-size: 15.5px;
+  color: var(--ink-2);
+}
+.ficha .lec {
+  display: block;
+  font-size: 12.5px;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+/* Las cinco alturas / los tres timbres: una fila por elemento, con su audio. */
+.fila-sonido {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.fila-sonido:last-child { border-bottom: 0; }
+.fila-sonido .num {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  font-size: 13px;
+  min-width: 1.6em;
+}
+.fila-sonido .txt { flex: 1; min-width: 0; }
+
+/* Tarjetas del índice. */
+.tarjetas {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 18px;
+  margin-top: 26px;
+}
+.tarjeta {
+  display: block;
+  border: 1px solid var(--rule-strong);
+  border-radius: 14px;
+  background: var(--surface);
+  padding: 22px 22px 20px;
+  text-decoration: none;
+  color: inherit;
+  box-shadow: var(--shadow);
+  transition: transform .18s ease, border-color .18s ease;
+}
+.tarjeta:hover { transform: translateY(-2px); border-color: var(--ink-2); }
+.tarjeta:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.tarjeta .kicker {
+  font-size: 12px;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.tarjeta h3 {
+  font-family: "Bricolage Grotesque", system-ui, sans-serif;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  margin: 6px 0 8px;
+}
+.tarjeta p { margin: 0; color: var(--ink-2); font-size: 15.5px; }
+
+/* Cronología: una línea por hito, con la fecha tabular a la izquierda. */
+.crono { list-style: none; margin: 0; padding: 0; }
+.crono li {
+  display: grid;
+  grid-template-columns: minmax(96px, auto) minmax(0, 1fr);
+  gap: 20px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--rule);
+  font-size: 15.5px;
+}
+.crono li:last-child { border-bottom: 0; }
+.crono .cuando {
+  font-variant-numeric: tabular-nums;
+  color: var(--p1);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.nota {
+  border-left: 2px solid var(--p4);
+  padding: 2px 0 2px 16px;
+  color: var(--muted);
+  font-size: 15px;
+  max-width: 60ch;
+}
+
+/* El navegador de sitio: marca a la izquierda, tres enlaces a la derecha. */
+.nav-sitio a[aria-current="page"] {
+  color: var(--ink);
+  border-bottom-color: var(--ink);
+}
+
 /* ---------- pantallas pequeñas ---------- */
 
 @media (max-width: 720px) {
@@ -976,20 +1159,15 @@ local function mark()
   }, "")
 end
 
-function page.masthead()
+function page.masthead(o)
+  o = o or {}
   return table.concat({
     '<header class="masthead wrap">',
-    '<a class="brand" href="#inicio" aria-label="Inicio">',
+    '<a class="brand" href="index.html" aria-label="Inicio del sitio">',
     mark(),
-    '<span class="name">Seis tonos<small>del cantonés</small></span>',
+    '<span class="name">Seis tonos<small>cultura china</small></span>',
     '</a>',
-    '<nav class="nav" aria-label="Secciones">',
-    '<a href="#contornos">contornos</a>',
-    '<a href="#escucha">escucha</a>',
-    '<a href="#tonos">los tonos</a>',
-    '<a href="#practica">práctica</a>',
-    '<a href="#palabras">palabras</a>',
-    '</nav>',
+    page.nav(o.activa),
     '</header>',
   }, "\n")
 end
@@ -1220,32 +1398,46 @@ end
 
 -- ---------- documento ----------
 
-function page.render()
+-- El armazón común: cabecera, estilos, navegador de sitio y cuerpo. Cada página
+-- pasa su `cuerpo` y lo que quiera añadir de CSS; lo otro es idéntico en las tres,
+-- que es lo que permite seguir comparando byte a byte los dos modos.
+function page.doc(o)
   return table.concat({
     '<!doctype html>',
     '<html lang="es">',
     '<head>',
-    page.head(),
+    page.head(o),
     client.head(),
     '<style>',
     page.styles(),
+    o.css or "",
     partitura.css(),
     client.css(),
     '</style>',
     '</head>',
     '<body>',
-    page.masthead(),
-    page.hero(),
-    page.chartPanel(),
-    page.listen(),
-    page.tones(),
-    page.families(),
-    page.practice(),
-    page.words(),
-    page.footer(),
+    page.masthead(o),
+    o.cuerpo,
+    o.pie or page.footer(),
     '</body>',
     '</html>',
   }, "\n")
+end
+
+function page.render()
+  return page.doc({
+    activa = "canton",
+    pagina = "cantones.html",
+    cuerpo = table.concat({
+      page.hero(),
+      page.chartPanel(),
+      page.listen(),
+      page.tones(),
+      page.families(),
+      page.practice(),
+      page.words(),
+    }, "\n"),
+  })
 end
 
 return page

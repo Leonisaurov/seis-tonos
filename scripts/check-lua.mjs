@@ -37,13 +37,22 @@ const fail = (message) => {
   failures++;
 };
 
-const render = (env = {}) => {
+const render = (chunk = "page.lua", env = {}) => {
   const interp = new Interpreter();
   interp.loader = (name) => files[name] ?? null;
   interp.env = env;
-  const page = interp.loadChunk(files["page.lua"])[0];
-  return fromBytes(interp.stringify(interp.callValue(interp.index(page, "render"), [])[0]));
+  const mod = interp.loadChunk(files[chunk])[0];
+  return fromBytes(interp.stringify(interp.callValue(interp.index(mod, "render"), [])[0]));
 };
+
+// Las páginas del sitio. `page.lua` es el cantonés y presta el armazón a las
+// otras dos; los tres archivos son planos a propósito (las rutas de audio son
+// relativas y GitHub Pages sirve bajo `/seis-tonos/`).
+const PAGINAS = [
+  ["index.html", "indice.lua"],
+  ["cantones.html", "page.lua"],
+  ["guqin.html", "pagina-guqin.lua"],
+];
 
 // -------------------------------------------------- el Lua de la página
 
@@ -73,6 +82,21 @@ for (const name of programs) {
   }
 }
 
+    const SOLO_CON_JS = [
+      [/<script[^>]*><\/script>/g, ""], // client.head()
+      [/\/\* -{6,} lo que s[oó]lo existe con los programas[\s\S]*?(?=<\/style>)/g, ""], // client.css()
+      [/\s<button type="button" class="pplay"[^>]*>Sonar<\/button>/g, ""], // partitura
+      [/<p class="qin-tip">[\s\S]*?<\/p>/g, ""], // aviso de teclas
+      [/<p><strong>Seis tonos del canton.s.<\/strong>[^<]*<\/p>/, "PIE"], // client.summary()
+    ];
+    const normalizar = (html) => {
+      let s = html;
+      for (const [re, destino] of SOLO_CON_JS) s = s.replace(re, destino);
+      // El hueco que deja client.css() al no escribir nada no es una diferencia
+      // de página: se colapsan los espacios antes de comparar.
+      return s.replace(/\s+/g, " ");
+    };
+  
 // ------------------------------------------------------------ las dos páginas
 
 if (!failures) {
@@ -80,8 +104,8 @@ if (!failures) {
     ? fs.readdirSync(audioDir).filter((f) => f.endsWith(".wav"))
     : [];
 
-  const staticHtml = render({ SEIS_TONOS_STATIC: "1" });
-  const liveHtml = render();
+  const staticHtml = render("page.lua", { SEIS_TONOS_STATIC: "1" });
+  const liveHtml = render("page.lua");
 
   if (/<script/i.test(staticHtml)) fail("la versión estática lleva una etiqueta <script>");
 
@@ -200,6 +224,85 @@ if (!failures) {
     }
   }
   if (!failures) console.log("  ✓ og:image 1200×630, absoluta, referenciada en las dos páginas");
+
+  // ------------------------------------------------- las tres páginas del sitio
+  //
+  // El índice y el guqin usan el mismo armazón que el cantonés, así que arrastran
+  // las mismas reglas: sin una línea de JavaScript en el modo estático, un solo
+  // `<script>` en el vivo, el mismo documento byte a byte por los demás, y el
+  // mapa del sitio completo en las tres.
+  const oidas = new Set();
+  for (const [archivo, chunk] of PAGINAS) {
+    if (!files[chunk]) {
+      fail(`falta lua/${chunk} (lo pide ${archivo})`);
+      continue;
+    }
+    const fija = render(chunk, { SEIS_TONOS_STATIC: "1" });
+    const viva = render(chunk);
+    const etiquetas = (h) => (h.match(/<script\b[^>]*>/gi) || []);
+    const scriptsFijas = etiquetas(fija);
+    if (scriptsFijas.length) {
+      fail(`${archivo}: el modo estático lleva ${scriptsFijas.length} <script>`);
+    }
+    const scriptsVivas = etiquetas(viva);
+    if (scriptsVivas.length !== 1) {
+      fail(`${archivo}: se espera una sola <script> en el modo vivo, hay ${scriptsVivas.length}`);
+    } else if (!/lua\/page\.js\?v=[0-9a-f]+/.test(scriptsVivas[0])) {
+      fail(`${archivo}: la <script> no apunta al paquete con versión: ${scriptsVivas[0]}`);
+    }
+    const enLinea = [...viva.matchAll(/<script\b[^>]*>(\s*\S[\s\S]*?)<\/script>/gi)]
+      .filter((m) => m[1].trim().length);
+    if (enLinea.length) fail(`${archivo}: JavaScript en línea (${enLinea[0][1].slice(0, 60)}…)`);
+    const manejadores = [...viva.matchAll(/\son[a-z]+\s*=\s*"[^"]*"/gi)];
+    if (manejadores.length) fail(`${archivo}: manejador ${manejadores[0][0]} en línea`);
+    if (/(?:href|src|action|data)\s*=\s*"javascript:/i.test(viva)) {
+      fail(`${archivo}: una URL javascript:`);
+    }
+
+    // Los tres enlaces del mapa, y cuál es la página actual.
+    for (const [otro] of PAGINAS) {
+      if (!fija.includes(`href="${otro}"`)) fail(`${archivo}: el menú no enlaza a ${otro}`);
+    }
+    // Sólo los enlaces: el selector `.nav-sitio a[aria-current="page"]` del CSS
+    // también contiene el texto y contaría como un segundo marcado.
+    const actuales = (fija.match(/<a\b[^>]*aria-current="page">/g) || []).length;
+    if (actuales !== 1) fail(`${archivo}: ${actuales} enlaces marcados como página actual (se espera 1)`);
+
+    // Cada título distinto: si dos páginas nacen con el mismo, el `<head>` se quedó
+    // sin personalizar al partirlas.
+    const titulo = (fija.match(/<title>([^<]*)<\/title>/) || [])[1] || "";
+    if (!titulo) fail(`${archivo}: sin <title>`);
+    if (oidas.has(titulo)) fail(`${archivo}: repite el título de otra página («${titulo}»)`);
+    oidas.add(titulo);
+    if (!/og:image/.test(fija)) fail(`${archivo}: sin og:image`);
+
+    // El guqin tocable: 49 marcos, 49 enlaces a WAV, los dos dibujos.
+    if (chunk === "pagina-guqin.lua" || chunk === "page.lua") {
+      const marcos = (fija.match(/<iframe\b[^>]*name="qin-\d+-\d+"/g) || []).length;
+      if (marcos !== 49) fail(`${archivo}: ${marcos} marcos de audio del guqin (se esperan 49)`);
+      const golpes = (fija.match(/class="qin-hit/g) || []).length;
+      if (golpes !== 98) fail(`${archivo}: ${golpes} zonas táctiles, se esperaban 98 (49 × 2 maquetas)`);
+    }
+
+    // Todo WAV referenciado tiene que existir.
+    for (const m of fija.matchAll(/(?:src|href)="(?:\/|)?audio\/([^"]+)\.wav"/g)) {
+      if (!wavs.includes(m[1] + ".wav")) fail(`${archivo}: referencia audio/${m[1]}.wav y no existe`);
+    }
+
+    if (normalizar(fija) !== normalizar(viva)) {
+      let k = 0;
+      const a = normalizar(fija);
+      const b = normalizar(viva);
+      while (k < a.length && a[k] === b[k]) k++;
+      fail(
+        `${archivo}: los dos modos no son la misma página (diferencia en el carácter ${k}): ` +
+          `estática ${JSON.stringify(a.slice(k - 30, k + 60))} / viva ${JSON.stringify(b.slice(k - 30, k + 60))}`,
+      );
+    }
+  }
+  if (!failures) {
+    console.log(`  ✓ ${PAGINAS.length} páginas: un <script>, mapa completo, títulos distintos, mismos bytes sin JS`);
+  }
 
   // ------------------------------------------- la página con JS generado
 
@@ -321,21 +424,7 @@ if (!failures) {
     // Apagar el JavaScript no puede cambiar la página: solo los cinco sitios que
     // preguntan `client.enabled()`. Esta prueba es la que evita que alguien añada
     // un sexto sitio dependiente de JS y la versión estática se quede atrás.
-    const SOLO_CON_JS = [
-      [/<script[^>]*><\/script>/g, ""], // client.head()
-      [/\/\* -{6,} lo que s[oó]lo existe con los programas[\s\S]*?(?=<\/style>)/g, ""], // client.css()
-      [/\s<button type="button" class="pplay"[^>]*>Sonar<\/button>/g, ""], // partitura
-      [/<p class="qin-tip">[\s\S]*?<\/p>/g, ""], // aviso de teclas
-      [/<p><strong>Seis tonos del canton.s.<\/strong>[^<]*<\/p>/, "PIE"], // client.summary()
-    ];
-    const normalizar = (html) => {
-      let s = html;
-      for (const [re, destino] of SOLO_CON_JS) s = s.replace(re, destino);
-      // El hueco que deja client.css() al no escribir nada no es una diferencia
-      // de página: se colapsan los espacios antes de comparar.
-      return s.replace(/\s+/g, " ");
-    };
-    const sinJs = normalizar(staticHtml);
+  const sinJs = normalizar(staticHtml);
     const conJs = normalizar(liveHtml);
     if (sinJs !== conJs) {
       let i = 0;

@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import { openPage, screenshot, evaluate } from "./cdp.mjs";
 
-const url = process.argv[2] ?? "http://127.0.0.1:3000/";
+const url = process.argv[2] ?? "http://127.0.0.1:8123/cantones.html";
 const out = "artifacts";
 fs.mkdirSync(out, { recursive: true });
 

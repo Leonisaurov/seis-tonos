@@ -6,11 +6,15 @@
  */
 import { openPage, evaluate } from "./cdp.mjs";
 
-const url = process.argv[2] ?? "http://127.0.0.1:3000/";
+// Se auditan las tres páginas: la portada es nueva y el guqin lleva el texto
+// largo, que es donde se ven los desbordes de un párrafo mal contenido.
+const PAGINAS = ["", "cantones.html", "guqin.html"];
+const url = process.argv[2] ?? "http://127.0.0.1:8123/";
 
 const probe = `(() => {
   const round = (n) => Math.round(n * 10) / 10;
   const box = (el) => {
+    if (!el) return null; // la portada no tiene #escucha ni guqin
     const r = el.getBoundingClientRect();
     return { x: round(r.x), y: round(r.y), w: round(r.width), h: round(r.height) };
   };
@@ -159,26 +163,43 @@ const probe = `(() => {
     page: { height: document.documentElement.scrollHeight, width: vw },
     fonts: {
       body: getComputedStyle(document.body).fontFamily.split(",")[0],
-      h2: getComputedStyle(document.querySelector("#escucha h2")).fontSize,
+      h2: (() => {
+      const h = document.querySelector("#escucha h2") || document.querySelector("h2");
+      return h ? getComputedStyle(h).fontSize : null;
+    })(),
     },
   };
 })()`;
 
-for (const [label, opts] of [
+// Las tres páginas por los cuatro anchos. La portada no tiene ni #escucha ni
+// guqin, así que esas medidas sólo se imprimen donde existen.
+const ANCHOS = [
   ["escritorio 1280", { width: 1280, height: 1000, scale: 1 }],
   ["tableta 820", { width: 820, height: 1000, scale: 1 }],
   ["móvil 390", { width: 390, height: 844, scale: 1, mobile: true }],
   ["móvil 320", { width: 320, height: 700, scale: 1, mobile: true }],
-]) {
-  const cdp = await openPage(url, opts);
+];
+let problemas = 0;
+for (const pagina of PAGINAS) {
+for (const [label, opts] of ANCHOS) {
+  const cdp = await openPage(url + pagina, opts);
   const report = await evaluate(cdp, probe);
-  console.log(`\n=== ${label} ===`);
+  console.log(`\n=== ${(pagina || "index.html") + " · " + label} ===`);
   console.log("  recuentos:", JSON.stringify(report.counts));
   console.log("  página:", JSON.stringify(report.page));
-  console.log("  alto de #escucha:", report.boxes.listen.h,
-    " qin ancho:", report.boxes.qin.w, "x", report.boxes.qin.h,
-    " qin vertical:", report.boxes.qinNarrow.w, "x", report.boxes.qinNarrow.h);
+  const b = report.boxes;
+  if (b.listen && b.qin) {
+    console.log("  alto de #escucha:", b.listen.h,
+      " qin ancho:", b.qin.w + "x" + b.qin.h,
+      " qin vertical:", b.qinNarrow.w + "x" + b.qinNarrow.h);
+  }
   if (report.problems.length === 0) console.log("  sin problemas de maquetación");
   else for (const p of report.problems) console.log("  ✗", p);
+  problemas += report.problems.length;
   await cdp.close();
 }
+}
+console.log(
+  `\n${PAGINAS.length} páginas x ${ANCHOS.length} anchos: ${problemas} problemas de maquetación`,
+);
+process.exit(problemas ? 1 : 0);

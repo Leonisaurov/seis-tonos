@@ -1,8 +1,17 @@
-# Seis tonos del cantonés
+# Seis tonos — cultura china, empezando por el cantonés
 
-Una página que enseña los seis tonos del cantonés y que está escrita **entera en Lua**.
-El intérprete de `src/` ejecuta `lua/page.lua` y escribe el HTML; el resultado son
-archivos estáticos que se pueden servir en cualquier sitio.
+Un sitio de tres páginas escrito **entera en Lua**. El intérprete de `src/` ejecuta los
+`lua/*.lua` y escribe el HTML; el resultado son archivos estáticos que se pueden servir
+en cualquier sitio.
+
+- `index.html` — la portada: qué hay, en qué orden verlo y qué falta.
+- `cantones.html` — los seis tonos del cantonés: contornos, audio, familias, práctica.
+- `guqin.html` — el <span>古琴</span> tocable y su escuela: los tres timbres, la afinación,
+  las dos manos, las partes del instrumento, cómo se lee un 減字谱, tres mil años de
+  historia y seis piezas que hay que oír.
+
+Se llama «Seis tonos» porque empezó siendo una sola página de tonos; el nombre se quedó
+y el sitio se abrió.
 
 Que esté escrita en Lua no significa que la página no pueda llevar JavaScript: los
 programas de la página se escriben también en Lua (`client/*.lua`) y se **traducen a
@@ -12,7 +21,7 @@ JavaScript sigue existiendo y es la que se publica por defecto: se apaga con
 `SEIS_TONOS_STATIC=1`.
 
 - Gráfico de los seis contornos, con el color ligado a la altura de la voz.
-- Guqin de siete cuerdas dibujado con Lua y tocable: 49 puntos, cada uno su WAV.
+- Guqin de siete cuerdas dibujado con Lua y tocable: 49 puntos, cada uno su WAV, en su propia página.
 - Partitura de tres piezas cortas que te sigue mientras las tocas.
 - Práctica con respuestas plegables, sin JavaScript: usa `<details>` y `<summary>`.
 - Audio de cada tono generado con Lua y servido como WAV estático.
@@ -27,7 +36,9 @@ lua/audio.lua      síntesis del WAV de cada tono (22 050 Hz, 16 bits, mono)
 lua/qin.lua        el guqin: perfil, cuerdas, 49 puntos y sus enlaces
 lua/partitura.lua  las tres piezas y el modo práctica
 lua/client.lua     la llave: si la página lleva el paquete traducido o no
-lua/page.lua       el documento: cabecera, estilos, secciones y page.render()
+lua/page.lua       el armazón (cabecera, estilos, mapa, page.doc) + la página del cantonés
+lua/indice.lua     la portada del sitio
+lua/pagina-guqin.lua  la página del guqin: timbres, afinación, manos, partes, historia
 client/*.lua       los tres programas de la página (barrido, partitura, teclas)
 
 src/lexer.ts       analizador léxico de Lua

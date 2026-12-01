@@ -12,7 +12,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const url = process.argv[2] ?? "http://127.0.0.1:3000/";
+const url = process.argv[2] ?? "http://127.0.0.1:8123/guqin.html";
 const PORT = process.env.CDP_PORT ?? "9231";
 const OUT = path.resolve(import.meta.dirname, "../test-results");
 

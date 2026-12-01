@@ -4,7 +4,14 @@ freecode reads this file before every change. Add anything it should always reme
 
 ## Qué es
 
-Página de los seis tonos del cantonés, escrita entera en Lua. Un intérprete en
+Sitio de **tres páginas** escritas enteras en Lua: la portada (`lua/indice.lua`), los
+seis tonos del cantonés (`lua/page.lua`) y el guqin tocable con su escuela y su historia
+(`lua/pagina-guqin.lua`). `page.lua` es además el que presta el armazón: `page.head(o)`,
+`page.styles()`, `page.nav(activa)` y `page.doc{o}` construyen las tres, y los módulos se
+cargan con `dofile` (no hay `require` en el navegador). Las páginas son **planas**, sin
+subcarpetas, a propósito: las 67 rutas de audio son relativas (`audio/x.wav`) y GitHub
+Pages sirve todo bajo `/seis-tonos/`; una subcarpeta obligaría a repasarlas todas y los
+nombres de los 49 marcos de `qin.lua`. Un intérprete en
 `src/` ejecuta `lua/page.lua` y **escribe el HTML en el build**: el resultado es
 `site/`, archivos estáticos para cualquier alojamiento. No hay Worker ni servidor
 propio: se quitó porque no hacía falta (y porque renderizar cuesta ~100 ms de CPU,
@@ -18,6 +25,16 @@ Pages) o no ejecutando `node scripts/build-client.mjs`.
 
 ## Cosas que hay que recordar
 
+- `node scripts/build-site.mjs` renderiza **las tres** páginas (lista `PAGINAS` en el
+  script) en intérpretes separados, para que el estado de una no se filtre en otra.
+- Los scripts que miran la página apuntan ahora a la página concreta:
+  `check-client.mjs` y `build-og.mjs` a `cantones.html`, `check-qin.mjs` y `shoot-qin.mjs`
+  a `guqin.html`, y `audit.mjs` recorre las tres × cuatro anchos (12 combinaciones).
+- `check-lua.mjs` tiene un bloque por páginas: una sola `<script>` en el modo vivo y cero
+  en el estático, sin JS en línea ni manejadores `on*=`, los tres enlaces del mapa con
+  exactamente un `aria-current="page"` **en enlaces** (el selector CSS también lleva el
+  texto y contaba dos), títulos distintos, `og:image`, y la equivalencia de los dos modos
+  normalizada. El cantonés y el guqin exigen además sus 49 marcos y las 98 zonas táctiles.
 - Tras editar cualquier `.lua`: `node scripts/embed-lua.mjs` (regenera
   `src/luaSources.ts`, el texto que usan los scripts del build).
 - `node scripts/check-lua.mjs` valida el HTML en los **dos modos**: la página

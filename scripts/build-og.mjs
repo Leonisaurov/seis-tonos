@@ -14,7 +14,7 @@
 import fs from "node:fs";
 import { openPage, evaluate } from "./cdp.mjs";
 
-const url = process.argv[2] ?? "http://127.0.0.1:8123/";
+const url = process.argv[2] ?? "http://127.0.0.1:8123/cantones.html";
 const salida = "public/og.png";
 const ANCHO = 1200;
 const ALTO = 630;
