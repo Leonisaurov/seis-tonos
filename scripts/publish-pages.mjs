@@ -108,6 +108,7 @@ function copiar(desde, hasta) {
 
 limpiar(trabajo);
 copiar(site, trabajo);
+git("-C", trabajo, "add", "-A", ".");
 
 const cambio = (() => {
   try {
