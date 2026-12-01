@@ -11,6 +11,19 @@
  * ejecuta sobre `LuaHost` con el puente instalado: es el camino completo, salvo
  * el motor de renderizado.
  *
+ * Cada caso lleva además un **presupuesto de pasos**: `LuaHost` cuenta
+ * sentencias y llamadas en `H.steps` (`tick()` en `src/luaHost.ts`) y aquí se
+ * mide cuánto cuesta cada caso y cada interacción de los programas de
+ * `client/`, con un tope escrito junto al caso. Sin esto, un programa que se
+ * vuelve cuadrático lo aguanta el navegador y sólo se nota en el dedo del
+ * usuario.
+ *
+ * Cada línea imprime `pasos <medido>/<tope>` y, en los dos casos de `client/`,
+ * los trozos (cargar el programa, pulsar, cruzar una cuerda, una nota, parar…).
+ * Los topes valen ~4-5× lo medido a propósito: si salta uno con un cambio
+ * pequeño y justificado, se sube el tope dejando delante la medida nueva; si
+ * salta por mucho, hay un bucle que recorre algo que no debía.
+ *
  * El DOM de juguete no es un navegador: el motor de selectores entiende
  * compuestos de etiqueta/clase/id/atributo y descendientes, que es lo que usan
  * los programas de `client/`. Si un selector no se puede parsear, el script lo
@@ -490,6 +503,11 @@ function crearReloj() {
 // -------------------------------------------------------------- correr Lua
 
 let contador = 0;
+/** Hosts de la prueba en curso: sus pasos se suman al terminar el caso. */
+let hosts = [];
+/** Presupuestos parciales pedidos dentro de la prueba en curso. */
+let parciales = [];
+
 async function correr(lua, doc, win) {
   const js = transpile(lua, { chunkName: "prueba" });
   const archivo = path.join(tmp, `caso-${contador++}.mjs`);
@@ -501,25 +519,85 @@ async function correr(lua, doc, win) {
   installDom(H, { doc, win });
   const mod = await import(pathToFileURL(archivo).href);
   mod.main(H, []);
-  return { H, salida: () => fromBytes(H.out.join("")) };
+  hosts.push(H);
+  return {
+    H,
+    salida: () => fromBytes(H.out.join("")),
+    /** Marca del reloj de pasos: luego se compara con `H.steps`. */
+    pasos: () => H.steps,
+  };
+}
+
+/**
+ * Tope explícito de pasos de Lua para un trozo de un caso. Falla diciendo lo
+ * medido, el tope y qué lo justifica.
+ *
+ * Los topes no van justos: valen ~4× lo medido el día que se escribieron, así
+ * que un cambio pequeño no rompe nada y lo que rompe es un salto de orden de
+ * magnitud (una lista que se recorre dentro de otra, un temporizador que se
+ * dispara). Si un cambio legítimo sube la medida, se sube el tope con el
+ * número nuevo delante.
+ */
+function presupuesto(nombre, usado, tope, porQue) {
+  parciales.push({ nombre, usado, tope });
+  if (usado > tope) {
+    throw new Error(
+      `presupuesto de pasos: «${nombre}» costó ${usado}, el tope es ${tope} — ${porQue}`,
+    );
+  }
+  return usado;
+}
+
+/** Lo que se imprime en la línea del caso, para poder seguir la tendencia. */
+function lineaDePasos(usados, tope) {
+  const total = `pasos ${usados}` + (tope ? `/${tope}` : "");
+  return total + parciales.map((p) => ` · ${p.nombre} ${p.usado}/${p.tope}`).join("");
 }
 
 const resultados = [];
 let fallos = 0;
-async function prueba(nombre, fn) {
+async function prueba(nombre, fn, tope) {
   const doc = crearDocumento();
   const win = crearReloj();
   MiniAudio.pistas = [];
   MiniAudio.suenan = [];
+  hosts = [];
+  parciales = [];
+  /** Pasos de Lua consumidos por el caso entero, incluidos los eventos. */
+  const medidos = () => hosts.reduce((n, h) => n + h.steps, 0);
   try {
     const detalle = await fn(doc, win);
-    resultados.push({ nombre, ok: true, detalle });
-    console.log(`  ✓ ${nombre}${verbose && detalle ? `  ${detalle}` : ""}`);
+    const usados = medidos();
+    if (tope && usados > tope.pasos) {
+      throw new Error(
+        `presupuesto de pasos: «${nombre}» costó ${usados}, el tope es ${tope.pasos} — ${tope.porQue}`,
+      );
+    }
+    resultados.push({
+      nombre,
+      ok: true,
+      detalle,
+      pasos: usados,
+      tope: tope?.pasos ?? null,
+      parciales: [...parciales],
+    });
+    console.log(
+      `  ✓ ${nombre}  ${lineaDePasos(usados, tope?.pasos)}` +
+        (verbose && detalle ? `  ${detalle}` : ""),
+    );
   } catch (err) {
     fallos++;
     const mensaje = String(err?.message ?? err).split("\n")[0];
-    resultados.push({ nombre, ok: false, detalle: mensaje });
-    console.log(`  ✗ ${nombre}  ${mensaje}`);
+    const usados = medidos();
+    resultados.push({
+      nombre,
+      ok: false,
+      detalle: mensaje,
+      pasos: usados,
+      tope: tope?.pasos ?? null,
+      parciales: [...parciales],
+    });
+    console.log(`  ✗ ${nombre}  ${mensaje}  (pasos ${usados})`);
     if (verbose && err?.stack) console.log(err.stack.split("\n").slice(1, 4).join("\n"));
   }
 }
@@ -560,6 +638,9 @@ await prueba("crear, clases, atributos y texto UTF-8", async (doc, win) => {
   igual(n.textContent, "tono 一", "el texto UTF-8 llega entero al DOM");
   igual(n.getAttribute("data-pieza"), "niebla", "un atributo data- escrito desde Lua");
   return "crear, clases, estilo, atributos y bytes";
+}, {
+  pasos: 150,
+  porQue: "unas veinte sentencias de puente: medida base 30 pasos",
 });
 
 await prueba("dom.query, dom.all y closest", async (doc, win) => {
@@ -590,6 +671,9 @@ await prueba("dom.query, dom.all y closest", async (doc, win) => {
   const t = H.call(H.index(H.getGlobal("dom"), "all"), [toBytes(".piece-block .sn")])[0];
   if (typeof t?.rawget !== "function") throw new Error("dom.all no devolvió una tabla");
   return "4 notas, closest, hasClass e ipairs";
+}, {
+  pasos: 200,
+  porQue: "el recorrido con ipairs es de cuatro elementos: medida base 41 pasos",
 });
 
 await prueba("eventos que burbujean y se anulan", async (doc, win) => {
@@ -616,6 +700,9 @@ await prueba("eventos que burbujean y se anulan", async (doc, win) => {
   zona.dispatchEvent(ev);
   igual(ev.defaultPrevented, true, "ev:prevent() anula lo que vendría después");
   return "burbuja zona→body, coordenadas y prevent";
+}, {
+  pasos: 100,
+  porQue: "dos manejadores de tres sentencias: medida base 18 pasos",
 });
 
 await prueba("dom.point y el recuadro", async (doc, win) => {
@@ -639,6 +726,9 @@ await prueba("dom.point y el recuadro", async (doc, win) => {
   );
   igual(salida().trim(), "a\tb\tnil\n100\t100\t20\t20", "elementFromPoint y box");
   return "dom.point y el recuadro del elemento";
+}, {
+  pasos: 80,
+  porQue: "tres puntos y una caja: medida base 14 pasos",
 });
 
 await prueba("temporizadores con reloj falso", async (doc, win) => {
@@ -664,6 +754,9 @@ await prueba("temporizadores con reloj falso", async (doc, win) => {
   );
   igual(r2.salida().trim(), "clear ok", "timer.clear");
   return "after, every y clear";
+}, {
+  pasos: 150,
+  porQue: "dos hosts y cuatro temporizadores: medida base 28 pasos",
 });
 
 await prueba("sound toca los mismos WAV", async (doc, win) => {
@@ -683,6 +776,9 @@ await prueba("sound toca los mismos WAV", async (doc, win) => {
   igual(salida().trim(), "pistas\t2\nquedan\t1", "playing y stop");
   igual(MiniAudio.pistas.every((p) => p.volume === 0.4), true, "sound.volume llega a las pistas");
   return `${MiniAudio.pistas.length} pistas de Audio, una parada`;
+}, {
+  pasos: 80,
+  porQue: "cinco llamadas a `sound`: medida base 14 pasos",
 });
 
 await prueba("memoria y ventana", async (doc, win) => {
@@ -698,6 +794,78 @@ await prueba("memoria y ventana", async (doc, win) => {
   igual(win.localStorage.getItem("qin.punto"), "5", "localStorage escrito");
   igual(salida().trim(), "5\tnil\n1280\t900\ttrue\nbajado\t320", "store y ventana");
   return "store, dimensiones y desplazamiento";
+}, {
+  pasos: 90,
+  porQue: "media docena de llamadas al puente: medida base 16 pasos",
+});
+
+/*
+ * `store.remove` y `store.clear`, y lo que pasa cuando el navegador no deja
+ * escribir. Se comprueba las dos mitades: que borra de verdad y que un
+ * localStorage que lanza no corta el programa (`client/teclas.lua` guarda ahí
+ * el punto del guqin y tiene que seguir sonando sin él).
+ */
+await prueba("store.remove y store.clear", async (doc, win) => {
+  const { H, salida } = await correr(
+    `store.set("qin.cuerda", "4")
+     store.set("qin.punto", "6")
+     store.remove("qin.punto")
+     print(store.get("qin.cuerda"), store.get("qin.punto"))
+     store.clear()
+     print(store.get("qin.cuerda"), store.get("qin.punto"))`,
+    doc,
+    win,
+  );
+  igual(salida().trim(), "4\tnil\nnil\tnil", "remove borra una clave y clear todas");
+  igual(win.localStorage.getItem("qin.cuerda"), null, "clear deja localStorage vacío");
+  igual(win.localStorage.getItem("qin.punto"), null, "la clave borrada no vuelve");
+  return "store.remove(clave), store.clear()";
+}, {
+  pasos: 90,
+  porQue: "seis llamadas a `store`, una sentencia cada una: medida base 16 pasos",
+});
+
+/*
+ * El navegador bloqueado: en modo privado o con las cookies de terceros
+ * rechazadas, `localStorage` lanza al tocarlo. El puente lo traga, así que el
+ * programa sigue y `store.get` da nil.
+ */
+await prueba("localStorage bloqueado no rompe el programa", async (doc, win) => {
+  const bloqueado = new Error("SecurityError: almacenamiento bloqueado");
+  const lanza = () => {
+    throw bloqueado;
+  };
+  win.localStorage = {
+    getItem: lanza,
+    setItem: lanza,
+    removeItem: lanza,
+    clear: lanza,
+  };
+  // Sanidad del caso: si el shim no lanzara, no se estaría probando nada.
+  let lanzo = false;
+  try {
+    win.localStorage.setItem("x", "1");
+  } catch {
+    lanzo = true;
+  }
+  igual(lanzo, true, "el shim de este caso lanza al escribir");
+
+  const { salida } = await correr(
+    `store.set("qin.punto", "5")
+     store.remove("qin.punto")
+     store.clear()
+     local p = tonumber(store.get("qin.punto"))
+     print("leido", p)
+     if p == nil then p = 4 end
+     print("sigue tocando", p)`,
+    doc,
+    win,
+  );
+  igual(salida().trim(), "leido\tnil\nsigue tocando\t4", "los cuatro métodos tragan el bloqueo");
+  return "store.set/get/remove/clear con localStorage que lanza";
+}, {
+  pasos: 90,
+  porQue: "el mismo trabajo que el caso anterior con el almacenamiento caído: medida base 15 pasos",
 });
 
 await prueba("foco y pestaña oculta", async (doc, win) => {
@@ -717,12 +885,23 @@ await prueba("foco y pestaña oculta", async (doc, win) => {
   const segunda = await correr(`print(dom.hidden())`, doc, win);
   igual(segunda.salida().trim(), "true", "dom.hidden con la pestaña oculta");
   return "foco y visibilidad";
+}, {
+  pasos: 80,
+  porQue: "dos hosts de tres sentencias: medida base 12 pasos",
 });
 
 await prueba("el barrido de client/barrido.lua", async (doc, win) => {
   globalThis.Audio = MiniAudio;
   const lua = fs.readFileSync(path.resolve(import.meta.dirname, "../client/barrido.lua"), "utf8");
-  await correr(lua, doc, win);
+  const carga = await correr(lua, doc, win);
+  const H = carga.H;
+  const trasCarga = H.steps;
+  presupuesto(
+    "cargar client/barrido.lua",
+    H.steps,
+    120,
+    "registrar seis manejadores es trabajo fijo, no depende de las 98 zonas del instrumento (medida base: 22 pasos)",
+  );
 
   const zonas = [];
   for (let s = 1; s <= 7; s++) {
@@ -741,6 +920,30 @@ await prueba("el barrido de client/barrido.lua", async (doc, win) => {
     };
     doc.body.append(z);
     zonas.push(z);
+  }
+
+  /*
+   * Las otras 91 zonas: la página real tiene 98 (49 de la maqueta ancha, 49 de
+   * la estrecha) menos las 7 que se cruzan. Sin ellas, un programa que
+   * recorriera `.qin-hit` en cada movimiento costaría aquí una fracción de lo
+   * que cuesta en el navegador. No se tocan y no estorbán al `dom.point`:
+   * corren a otro lado del lienzo.
+   */
+  let sobras = 0;
+  for (let maqueta = 0; maqueta < 2; maqueta++) {
+    for (let s = 1; s <= 7; s++) {
+      for (let p = 1; p <= 7; p++) {
+        if (maqueta === 0 && p === 4) continue; // las siete que sí se cruzan
+        const z = doc.createElement("a");
+        z.className = `qin-hit qs${s} qp${p}`;
+        z.setAttribute("href", `audio/qin-${s}-${p}.wav`);
+        const x = 400 + (sobras % 10) * 40;
+        const y = Math.floor(sobras / 10) * 30;
+        sobras++;
+        z.rect = { left: x, top: y, right: x + 30, bottom: y + 30, x, y, width: 30, height: 30 };
+        doc.body.append(z);
+      }
+    }
   }
 
   const presionar = (i) => {
@@ -769,51 +972,151 @@ await prueba("el barrido de client/barrido.lua", async (doc, win) => {
   };
 
   const alPulsar = presionar(0);
+  presupuesto(
+    "presionar una cuerda",
+    H.steps - trasCarga,
+    110,
+    "un punto, un closest, un play y un temporizador (medida base: 24 pasos)",
+  );
+  const trasPulsar = H.steps;
   for (let i = 1; i < 7; i++) mover(i);
+  const trasCruzar = H.steps - trasPulsar;
   doc.body.dispatchEvent(new MiniEvent("pointerup", { pointerId: 1, target: doc.body }));
   win.avanzar(500); // el quite de la clase `sonando` es un timer.after(320)
+  /*
+   * Presupuesto por cuerda cruzada. Cada cruce hace una consulta al punto, una
+   * comparación con la cuerda anterior y un `sound.play`: cuesta lo mismo en el
+   * primero que en el séptimo. Es justo donde se cuela lo cuadrático — recorrer
+   * las zonas, las pistas o el historial del arrastre en cada movimiento —, y con
+   * las 98 zonas del instrumento montadas un `dom.all` por evento ya no pasa
+   * desapercibido: costaría unos 300 pasos por cruce contra los 22 de hoy.
+   */
+  presupuesto(
+    "cruzar una cuerda",
+    Math.ceil(trasCruzar / 6),
+    110,
+    "un cruce no debe depender de cuántas cuerdas van cruzadas ni de cuántas zonas haya en la página (medida base: 22 pasos)",
+  );
 
   const tocadas = new Set(MiniAudio.suenan);
   if (tocadas.size < 7) throw new Error(`el barrido tocó ${tocadas.size} cuerdas, se esperaban 7`);
   igual(zonas.some((z) => z.classList.contains("sonando")), false, "al soltar no queda ninguna marcada");
   igual(alPulsar.defaultPrevented, true, "la pulsación se queda con el clic de después");
   return `7 cuerdas de un arrastre: ${[...tocadas].join(" ")}`;
+}, {
+  pasos: 900,
+  porQue: "el caso entero son carga + 9 eventos + 7 temporizadores, todos de coste fijo (medida base: 194 pasos)",
 });
 
 await prueba("el botón Sonar de client/partitura.lua", async (doc, win) => {
   globalThis.Audio = MiniAudio;
-  const bloque = doc.createElement("div");
-  bloque.className = "piece-block piece-escalera";
-  for (let i = 1; i <= 5; i++) {
-    const n = doc.createElement("a");
-    n.className = "sn";
-    n.setAttribute("href", `audio/qin-${i}-4.wav`);
-    n.textContent = "nota";
-    bloque.append(n);
+  /*
+   * Tres piezas como las de la página (escalera, niebla, ronda) y veinte notas
+   * por pieza (la real lleva 52; con veinte basta para comparar la nota 3 con la
+   * 15, que es donde se ve si el programa acumula trabajo). Las otras dos
+   * piezas no se tocan, pero `parar()` recorre sus tres mandos igual que en la
+   * página.
+   */
+  let boton = null;
+  for (const [id, cuantas] of [["escalera", 20], ["niebla", 20], ["ronda", 20]]) {
+    const bloque = doc.createElement("div");
+    bloque.className = `piece-block piece-${id}`;
+    for (let i = 1; i <= cuantas; i++) {
+      const n = doc.createElement("a");
+      n.className = "sn";
+      n.setAttribute("href", `audio/qin-${((i - 1) % 7) + 1}-4.wav`);
+      n.textContent = "nota";
+      bloque.append(n);
+    }
+    const b = doc.createElement("button");
+    b.className = "pplay";
+    b.setAttribute("data-pieza", id);
+    bloque.append(b);
+    doc.body.append(bloque);
+    if (id === "escalera") boton = b;
   }
-  const boton = doc.createElement("button");
-  boton.className = "pplay";
-  boton.setAttribute("data-pieza", "escalera");
-  bloque.append(boton);
-  doc.body.append(bloque);
 
   const lua = fs.readFileSync(path.resolve(import.meta.dirname, "../client/partitura.lua"), "utf8");
-  await correr(lua, doc, win);
+  const carga = await correr(lua, doc, win);
+  const H = carga.H;
+  presupuesto(
+    "cargar client/partitura.lua",
+    H.steps,
+    250,
+    "dom.ready enlaza un clic por mando: tres mandos, trabajo fijo (medida base: 51 pasos)",
+  );
 
+  const antesClic = H.steps;
   boton.dispatchEvent(new MiniEvent("click", { target: boton }));
-  win.avanzar(700 * 3 + 200); // el aire de entrada y tres notas
+  presupuesto(
+    "pulsar Sonar",
+    H.steps - antesClic,
+    200,
+    "para lo que sonaba, renombra el mando y arma el primer temporizador (medida base: 43 pasos)",
+  );
+
+  /*
+   * Nota a nota: con el reloj falso, avanzar 700 ms (el `DUR` de la pieza) hace
+   * sonar exactamente una nota, así que la serie dice cuánto cuesta la primera
+   * y cuánto la decimosexta con el mismo programa. Si el trabajo por nota crece
+   * con lo ya tocado —una lista de notas recordadas que se recorre en cada
+   * paso—, la serie lo grita.
+   */
+  const serie = [];
+  for (let n = 0; n < 16; n++) {
+    const antesNota = H.steps;
+    const notasAntes = doc.scrolled.length;
+    win.avanzar(700);
+    if (doc.scrolled.length > notasAntes) serie.push(H.steps - antesNota);
+  }
+  if (serie.length < 4) {
+    throw new Error(`la pieza sólo dio ${serie.length} notas en once segundos de reloj`);
+  }
+  const primera = serie[0];
+  const tardia = serie[serie.length - 1];
+  presupuesto(
+    "una nota al principio",
+    primera,
+    80,
+    "enfocar, sonar y programar la siguiente: medida base 16 pasos",
+  );
+
   const recorridas = doc.scrolled.length;
   if (recorridas < 2) throw new Error(`la pieza sólo movió el foco ${recorridas} veces`);
   igual(boton.textContent, "Parar", "el botón cambió de nombre al reproducir");
 
+  presupuesto(
+    `la nota ${serie.length} comparada con la 1`,
+    tardia,
+    Math.max(primera * 2, 30),
+    `la pieza va por la nota ${serie.length} de 20 y cuesta lo mismo que la primera (${primera} pasos): mover el foco no acumula trabajo`,
+  );
+
   doc.hidden = true;
+  const antesParar = H.steps;
   win.dispatch("visibilitychange", {});
+  presupuesto(
+    "parar al ocultar la pestaña",
+    H.steps - antesParar,
+    160,
+    "recorre los tres mandos y cancela el temporizador (medida base: 31 pasos)",
+  );
   igual(boton.textContent, "Sonar", "dom.hidden para la reproducción");
   igual(boton.classList.contains("playing"), false, "y quita la marca de sonando");
   const antes = doc.scrolled.length;
+  const antesSilencio = H.steps;
   win.avanzar(3000);
+  presupuesto(
+    "tres segundos con la pieza parada",
+    H.steps - antesSilencio,
+    20,
+    "hoy cuesta 0 pasos: no queda ningún temporizador vivo; si quedara uno, volvería a costar",
+  );
   igual(doc.scrolled.length, antes, "tras parar no siguen los temporizadores");
-  return `${recorridas} notas recorridas y parada al ocultar la pestaña`;
+  return `${recorridas} notas recorridas (${serie.join(" ")}) y parada al ocultar la pestaña`;
+}, {
+  pasos: 1500,
+  porQue: "el caso entero con 60 notas montadas y 16 reproducidas cuesta hoy 381 pasos",
 });
 
 // ------------------------------------------------------------------ informe
@@ -822,8 +1125,10 @@ fs.writeFileSync(
   path.join(tmp, "resumen.json"),
   JSON.stringify({ fecha: new Date().toISOString(), resultados }, null, 2),
 );
+const pasosTotales = resultados.reduce((n, r) => n + (r.pasos ?? 0), 0);
 console.log(
   `\n${resultados.filter((r) => r.ok).length}/${resultados.length} pruebas del puente de DOM` +
+    ` · ${pasosTotales} pasos de Lua en total` +
     (fallos ? `, ${fallos} fallos` : ""),
 );
 process.exit(fallos ? 1 : 0);

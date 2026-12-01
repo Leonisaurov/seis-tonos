@@ -422,6 +422,19 @@ export function installDom(H: LuaHost, options: DomOptions = {}) {
 
   // ------------------------------------------------------------ memoria
 
+  /*
+   * `store`: el localStorage de la pestaña, con la misma tolerancia en los
+   * cuatro métodos. Ninguno lanza nunca: si el navegador bloquea el
+   * almacenamiento (cookies de terceros, modo privado, cuota llena) `get` da
+   * `nil` y `set`, `remove` y `clear` no hacen nada. Un programa de la página
+   * puede depender de `store` para una preferencia menor y tiene que seguir
+   * funcionando sin ella.
+   *
+   *   store.get(clave)         → la cadena guardada, o nil
+   *   store.set(clave, valor)  → guarda; nada si está bloqueado
+   *   store.remove(clave)      → borra una clave; nada si está bloqueado
+   *   store.clear()            → vacía el almacenamiento; nada si está bloqueado
+   */
   const store = H.newTable();
   H.setNative(store, "get", (a) => {
     try {
@@ -434,6 +447,22 @@ export function installDom(H: LuaHost, options: DomOptions = {}) {
   H.setNative(store, "set", (a) => {
     try {
       win.localStorage.setItem(asString(a[0]), asString(a[1]));
+    } catch {
+      /* sin almacenamiento: se ignora en silencio */
+    }
+    return [];
+  });
+  H.setNative(store, "remove", (a) => {
+    try {
+      win.localStorage.removeItem(asString(a[0]));
+    } catch {
+      /* sin almacenamiento: se ignora en silencio */
+    }
+    return [];
+  });
+  H.setNative(store, "clear", () => {
+    try {
+      win.localStorage.clear();
     } catch {
       /* sin almacenamiento: se ignora en silencio */
     }

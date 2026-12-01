@@ -41,14 +41,22 @@ src/boot.ts        arranca los programas traducidos en el navegador
 scripts/           generación y comprobaciones
 site/              el entregable: HTML, WAV y el paquete traducido
 public/audio/      los 67 WAV
-public/lua/        el paquete traducido (generado, no se guarda en git)
+public/lua/        el paquete traducido, enlazado en un solo archivo (generado)
 ```
 
 No hay servidor propio: **no hace falta**. `scripts/build-site.mjs` renderiza la página
 ejecutando el Lua y deja en `site/` exactamente lo que se sirve. `src/luaSources.ts` es
 un archivo **generado** que copia el texto de `lua/*.lua` para que esos scripts corran
 sin sistema de archivos; si editas un `.lua`, vuelve a ejecutar `npm run embed`. Lo
-mismo `lua/runtime.lua` y `public/lua/`, que produce `npm run client`.
+mismo `lua/runtime.lua` y `public/lua/page.js`, que produce `npm run client`.
+
+El paquete del navegador es **un archivo**: `scripts/bundle.mjs` enlaza los 18
+módulos (el motor copiado y el Lua traducido) en `public/lua/page.js`, un script
+clásico con una IIFE por módulo en orden de dependencias. Eran 18 peticiones al
+cargar la página; ahora es una, con un solo hash de caché. El enlazador se niega
+si un `import` no resuelve, si se exporta algo que no existe, si aparece una forma
+que no maneja (`import * as`, `export default`) o si hay círculos: no enlaza a
+medias.
 
 ## Empezar
 
@@ -66,7 +74,7 @@ Otros comandos:
 npm run check      # analiza los Lua y comprueba el HTML en los dos modos
 npm run embed      # regenera src/luaSources.ts desde lua/
 npm run audio      # reescribe public/audio/*.wav (unos 5 min)
-npm run client     # traduce client/*.lua a public/lua/
+npm run client     # traduce client/*.lua y enlaza public/lua/page.js
 npm run serve      # sirve site/ sin regenerarlo
 ```
 
@@ -80,7 +88,7 @@ npm run site:js    # con el Lua traducido
 ## Probar
 
 ```bash
-npm run test:lua   # 151 casos diferenciales contra el Lua 5.4 oficial
+npm run test:lua   # 156 casos diferenciales contra el Lua 5.4 oficial
 npm run test:js    # los mismos casos, traducidos a JavaScript
 npm run test:dom   # el puente de DOM contra un DOM de juguete, sin navegador
 npm run test:page  # Chromium real, con gestos que el navegador acepta
@@ -89,7 +97,10 @@ npm run test:page  # Chromium real, con gestos que el navegador acepta
 `test:lua` y `test:js` comparan la salida con el binario de Lua 5.4 oficial; hacen
 falta compilado (`cd ~/.cache/lua/lua-5.4.7 && make linux`) o con `LUA_BIN=/usr/bin/lua5.4`.
 `test:dom` no necesita nada más: monta un DOM pequeño y le pasa los programas de
-`client/` traducidos.
+`client/` traducidos. Cada caso y cada interacción de `test:page` llevan además un
+**presupuesto de pasos** de Lua: si alguien escribe un bucle cuadrático en
+`client/`, la prueba lo dice con el número medido y el tope, no dentro de un mes
+en el dedo de alguien. Los topes están a ~5× sobre lo medido.
 
 `test:page` es el único que necesita un navegador: un Chromium con
 `--remote-debugging-port=9231` y el sitio servido en `8123`. Es la única forma de

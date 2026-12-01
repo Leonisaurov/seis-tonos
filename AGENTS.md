@@ -21,9 +21,9 @@ Pages) o no ejecutando `node scripts/build-client.mjs`.
 - Tras editar cualquier `.lua`: `node scripts/embed-lua.mjs` (regenera
   `src/luaSources.ts`, el texto que usan los scripts del build).
 - `node scripts/check-lua.mjs` valida el HTML en los **dos modos**: la página
-  estática sin `<script>`, y la que lleva el JS traducido con una sola etiqueta
-  de módulo; en ambas, seis filas de tono y doce contornos (gráfico de escritorio
-  y de móvil).
+  estática sin `<script>`, y la que lleva el JS traducido en **una sola**
+  etiqueta (`<script src="lua/page.js?v=hash" defer>`); en ambas, seis filas de
+  tono y doce contornos (gráfico de escritorio y de móvil).
 - Los WAV de `public/audio/` los produce `node scripts/build-audio.mjs`; no se
   sintetizan al pedir la página porque eso tardaba 5 s y cortaba la petición.
 - El intérprete es Lua 5.4 completo (trece librerías, `goto`, `<const>`,
@@ -40,9 +40,15 @@ Pages) o no ejecutando `node scripts/build-client.mjs`.
   en `public/lua/`, más el generado `lua/runtime.lua`. Tras cambiar cualquier
   `src/*.ts` o `client/*.lua` hay que rerenderizar: `node scripts/build-site.mjs
   --js` (o `npm run site:js`).
+- El paquete es **un archivo**: `scripts/bundle.mjs` enlaza los 18 módulos (motor
+  copiado + Lua traducido) en `public/lua/page.js`, un script clásico con una
+  IIFE por módulo en orden de dependencias. Eran 18 peticiones; es una, y ya no
+  hay `?v=` por `import` que pueda mezclar versiones. El enlazador se niega ante
+  import que no resuelve, export inexistente, `import * as`, `export default` o
+  círculos: no enlaza a medias.
 - `node scripts/check-lua.mjs` tiene dos comprobaciones que ya han mordido:
-  el **presupuesto** del paquete (tope de bytes y de archivos: cada `.js` es una
-  petición más) y la **equivalencia** de los dos modos, que normaliza los cinco
+  el **presupuesto** del paquete (1 archivo, tope de bytes con gzip incluido) y
+  la **equivalencia** de los dos modos, que normaliza los cinco
   sitios con permiso de diferir y exige que el resto del documento sea idéntico
   byte a byte. Si alguien añade un sexto sitio dependiente de JS, falla.
 - `node scripts/serve.mjs` sirve `site/` (Node no trae servidor de archivos y no
@@ -155,12 +161,25 @@ Pages) o no ejecutando `node scripts/build-client.mjs`.
 
 ### Qué se traduce y qué no
 
-Se traduce el lenguaje entero **salvo** `goto`, `::etiqueta::` y `<close>` (el
-traductor se niega, no emite nada aproximado) y salvo `coroutine`, `load`,
-`loadfile`, `dofile`, `require`, `package`, que exigen el analizador o el
-walk-AST. `repeat ... until` sí se traduce, como `do { cuerpo; if c then break }
-while(true)`, que respeta que los locales renuevan cada vuelta. `<const>` se
-traduce a `const` y escribir en uno da el error de Lua (`H.constAssign`).
+Se traduce el lenguaje entero **salvo** `<close>` (el traductor se niega, no
+emite nada aproximado) y salvo `coroutine`, `load`, `loadfile`, `dofile`,
+`require`, `package`, que exigen el analizador o el walk-AST. `repeat ... until`
+se traduce como `do { cuerpo; if c then break } while(true)`, que respeta que los
+locales renuevan cada vuelta. `<const>` se traduce a `const` y escribir en uno da
+el error de Lua (`H.constAssign`).
+
+`goto` y `::etiqueta::` tienen tres traducciones exactas, y sólo ésas:
+
+- etiqueta **al final** del bloque  → `LBL: { ... }` y el salto es `break LBL`
+  (el `::continue::` de siempre);
+- salto **hacia atrás**             → la región `[etiqueta, final]` va en
+  `LBL: for (;;) { ... break; }` y el salto es `continue LBL`;
+- salto **hacia delante** a una etiqueta del medio → se etiqueta sólo la región
+  atravesada, y se rechaza si declara locales, que es la misma condición que
+  pone Lua (un salto no puede entrar en el ámbito de un local).
+
+Dos etiquetas objetivo en un mismo bloque, o saltos mezclados hacia delante y
+hacia atrás a la misma, se rechazan con su línea y una salida sugerida.
 
 ### Límites
 
@@ -183,7 +202,9 @@ Tablas globales: `dom` (`query`, `all`, `create`, `body`, `point`, `on`, `ready`
 `el:all`, `el:query`, `el:addClass`, `el:class`, `el:style`, `el:on`, `el:focus`,
 `el:click`, `el:scroll`, `el:box`, `el:dataset`), `timer` (`after`, `every`,
 `clear`), `sound` (`play`, `stop`, `playing`, `volume`: la misma pila de `Audio`
-con los WAV existentes), `store` (localStorage) y `win`/`ventana`.
+con los WAV existentes), `store` (`get`, `set`, `remove`, `clear`: localStorage, y
+ninguno lanza nunca — si el navegador lo bloquea, `get` da nil y los demás no
+hacen nada) y `win`/`ventana`.
 
 - Las cadenas Lua son bytes: el puente hace `fromBytes` al entrar al DOM y
   `toBytes` al salir; el programa de Lua no ve UTF-8 mezclado.
@@ -195,19 +216,28 @@ con los WAV existentes), `store` (localStorage) y `win`/`ventana`.
 ### Comprobaciones
 
 - `node scripts/test-js.mjs` — los mismos casos de `lua-cases.mjs`, traducidos y
-  ejecutados con `LuaHost`, comparados con el Lua 5.4 oficial: **139/139** con
-  salida idéntica (más 12 rechazos esperados: `coroutine`, `load`, `goto`,
-  `<close>`). Al comparar se normalizan las direcciones `0x…` de `tostring`.
+  ejecutados con `LuaHost`, comparados con el Lua 5.4 oficial: **145/145** con
+  salida idéntica (más 11 rechazos esperados: `coroutine`, `load`, `<close>` y el
+  `goto` que cruza un local). Al comparar se normalizan las direcciones `0x…` de
+  `tostring`.
 - `node scripts/test-dom.mjs` — DOM de juguete (elementos, burbujeo de eventos,
   reloj falso, `Audio`, `localStorage`) e instala el puente de verdad sobre un
   `LuaHost`. Corre los `client/*.lua` traducidos: el barrido de 7 cuerdas y el
   botón Sonar se comprueban aquí sin abrir navegador. El motor de selectores es un
   subconjunto (compuestos y descendientes) y **dice** cuando un selector no lo
   entiende, en vez de fallar en silencio.
+- Cada caso de `test-dom.mjs` y cada interacción de `check-client.mjs` llevan
+  **presupuesto de pasos** (`H.steps`, acumulado, así que se mide la diferencia
+  entre dos lecturas). Los topes van con el número medido en el comentario y con
+  el porqué en el mensaje de fallo; están puestos a ~5× sobre lo medido, que es
+  lo que hace que cacen un bucle cuadrático y no una centésima. Comprobado con
+  sondas: un barrido que recorre `dom.all(".qin-hit")` en cada movimiento da
+  328/110 ✗, y una partitura que repasa lo tocado por nota da 70/50 ✗.
 - `node scripts/check-lua.mjs` — comprueba los dos modos: la versión estática sin
-  una `<script>`, y la versión en vivo con **una sola** etiqueta de módulo
-  apuntando a `lua/page.js?v=hash`, sin JS en línea ni manejadores `on*=`, con
-  todos los archivos del paquete en disco y los tres mandos de reproducción.
+  una `<script>`, y la versión en vivo con **una sola** etiqueta apuntando a
+  `lua/page.js?v=hash`, sin JS en línea ni manejadores `on*=`, con el bundle
+  enlazado (una cabecera por módulo anunciado, sin `import`/`export` sueltos,
+  compila como script clásico) y los tres mandos de reproducción.
 - `node scripts/check-client.mjs` — Chromium real por CDP con **entradas de
   confianza** (el navegador solo deja sonar tras un gesto): arranque, barrido de
   7 cuerdas, reproducción de la pieza, teclas y el **barrido táctil en la maqueta
@@ -224,8 +254,9 @@ con los WAV existentes), `store` (localStorage) y `win`/`ventana`.
 - `pointerleave` en el `body` se dispara también al pasar de una zona a otra
   durante un arrastre con ratón: cortaba el barrido en el primer movimiento. No
   se escucha; salir de las cuerdas se detecta porque `dom.point` devuelve nil.
-- El caché: cada `import` del paquete lleva `?v=<id>` (los `rt/*.js` también),
-  si no el navegador mezcla un `page.js` nuevo con un `luaHost.js` viejo.
+- El caché: antes cada `import` del paquete llevaba su `?v=<id>` porque el
+  navegador mezclaba un `page.js` nuevo con un `luaHost.js` viejo. Con el paquete
+  enlazado en un archivo sobra: un hash, una petición.
 - Node no despoja los tipos de un método llamado `declare` (lo confunde con el
   modificador de TS): en `emit.ts` se llama `bindName`.
 
