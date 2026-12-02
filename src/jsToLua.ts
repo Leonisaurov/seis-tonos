@@ -416,11 +416,11 @@ class Traductor {
    * no se llama) y en Lua no hay `||` con la verdad de JavaScript.
    */
   private asignacionLogica(t: JExpr, op: string, valor: string, comoExpresion: boolean): string {
-    const prueba = op === "||=" ? "not J.t(%s)" : op === "&&=" ? "J.t(%s)" : "%s == nil";
+    const prueba = op === "||=" ? "not J.t(%s)" : op === "&&=" ? "J.t(%s)" : "(%s == nil or %s == J.NULO)";
     const tmp = this.nueva("u");
     if (t.k === "name") {
       const izq = this.nombreDe(t.name);
-      const cuerpo = `local ${tmp} = ${izq}; if ${prueba.replace("%s", tmp)} then ${izq} = ${valor}; end;`;
+      const cuerpo = `local ${tmp} = ${izq}; if ${prueba.replace(/%s/g, tmp)} then ${izq} = ${valor}; end;`;
       return comoExpresion ? `(function() ${cuerpo} return ${izq}; end)()` : cuerpo;
     }
     if (t.k === "member") {
@@ -429,7 +429,7 @@ class Traductor {
       // La escritura usa el temporal ya probado: así el receptor y el índice no
       // se calculan dos veces.
       const escribe = this.escritura(t, base.obj, tmp);
-      const cuerpo = `local ${tmp} = ${leido}; if ${prueba.replace("%s", tmp)} then ${escribe}; end;`;
+      const cuerpo = `local ${tmp} = ${leido}; if ${prueba.replace(/%s/g, tmp)} then ${escribe}; end;`;
       return comoExpresion
         ? `(function() ${base.definicion}${cuerpo} return ${tmp}; end)()`
         : `${base.definicion}${cuerpo}`;
@@ -533,6 +533,37 @@ class Traductor {
     this.linea("do");
     this.nivel++;
     const fuente = this.expr(s.right);
+    const pista = this.pistaDe(s.right);
+    if (modo === "of" && (pista === "arr" || s.right.k === "arr")) {
+      // `for (const x of arreglo)` recorre el arreglo VIVO: Node lee `length` y
+      // el elemento en cada paso, as que lo que el cuerpo aade se recorre y lo
+      // que quita corta. Con `J.iterador` (copia) un bucle que empuja se paraba
+      // en la longitud inicial, y uno que recorta imprima `undefined`.
+      const arr = this.nueva("ar");
+      const k = this.nueva("j");
+      this.linea(`local ${arr} = ${fuente};`);
+      this.linea(`local ${k} = -1;`);
+      const ctx = this.entraBucle(null);
+      this.linea("while true do");
+      this.nivel++;
+      // El contador se mueve al principio del cuerpo: as `continue` (etiqueta al
+      // final) no se salta el avance, y el lmite se mide en cada vuelta.
+      this.linea(`${k} = ${k} + 1;`);
+      this.linea(`if not (${k} < ${arr}.n) then break; end;`);
+      const item = `${arr}[${k}]`;
+      if (s.left.k === "decl") {
+        this.desarma(s.left.decls[0].id, item, "local", false);
+      } else {
+        this.linea(`${this.objetivo(s.left.e)} = ${item};`);
+      }
+      this.cuerpoBucle(s.body);
+      this.nivel--;
+      this.linea("end");
+      this.sALe(ctx);
+      this.nivel--;
+      this.linea("end");
+      return;
+    }
     this.linea(`local ${coleccion} = ${modo === "of" ? `J.iterador(${fuente})` : `J.claves(${fuente})`};`);
     const ctx = this.entraBucle(null);
     this.linea(`for ${i} = 0, ${coleccion}.n - 1 do`);
@@ -926,9 +957,11 @@ class Traductor {
     this.linea(`function (${args})`);
     this.nivel++;
     for (const r of rest) {
-      // `J.args(...)` devuelve ARREGLO con los envoltorios de `J.despl` aplastados.
-      // En método hay que quitar el receptor, que en Lua va de primero.
-      this.linea(`local ${r.nombre} <const> = J.args(${necesitaSelf ? "select(2, ...)" : "..."});`);
+      // El receptor no se quita: va nombrado en la cabecera (`function (self, ...)`)
+      // as que `...` ya empieza en el primer argumento de JavaScript. Habra
+      // `select(2, ...)` y perda el primero: `new D(4, 5, 6)` con
+      // `constructor(...ns)` daba ns = [5, 6].
+      this.linea(`local ${r.nombre} <const> = J.args(...);`);
     }
     for (const t of binds) this.desarma(t.pat, t.tmp, "local", false, null);
     if (fn.body instanceof Array) this.sentencias(fn.body);
@@ -1015,7 +1048,7 @@ class Traductor {
       this.nivel++;
       // Igual que en `fnComoExpr`: los parámetros con desestructuración, con
       // defecto, y el `...` con nombre se enlazan al principio del cuerpo.
-      for (const r of restC) this.linea(`local ${r.nombre} <const> = J.args(select(2, ...));`);
+      for (const r of restC) this.linea(`local ${r.nombre} <const> = J.args(...);`);
       for (const t of bindsC) this.desarma(t.pat, t.tmp, "local", false, null);
       if (!ctor && cls.superClass) this.linea(`J.super(${base}, self);`);
       for (const m of camposInst) {
@@ -1110,9 +1143,9 @@ class Traductor {
       case "new": {
         const c = e.callee;
         if (c.k === "name" && (c.name === "Map" || c.name === "Set" || c.name === "WeakMap")) {
-          return `J.${c.name === "WeakMap" ? "map" : c.name.toLowerCase()}(${this.arguementos(e.args)})`;
+          return `J.${c.name === "WeakMap" ? "map" : c.name.toLowerCase()}(${this.invoc(e.args)})`;
         }
-        return `J.nuevo(${this.expr(c)}${e.args.length ? ", " + this.arguementos(e.args) : ""})`;
+        return `J.nuevo(${this.expr(c)}${e.args.length ? ", " + this.invoc(e.args) : ""})`;
       }
       case "un":
         return this.unario(e);
@@ -1144,7 +1177,7 @@ class Traductor {
       case "seqTag": {
         if (e.tag === "supercall") {
           const inner = e.e as Extract<JExpr, { k: "call" }>;
-          return `J.SUPER(${this.arguementos(inner.args)})`;
+          return `J.SUPER(${this.invoc(inner.args)})`;
         }
         throw new TraductorError(`no sé traducir \`${e.tag}\``, e.line);
       }
@@ -1193,14 +1226,18 @@ class Traductor {
   acceso(e: Extract<JExpr, { k: "member" }>): string {
     const obj = this.expr(e.obj);
     const pista = this.pistaDe(e.obj);
+    // Cadena opcional sobre algo que se sabe que es nada: `null?.x` no lee nada,
+    // vale `undefined`. Sin este corte el acceso se iba por `J.prop` (que lanza,
+    // bien para `null.x`) y la variante opcional reventaba la página.
+    if (e.optional && (pista === "?" || pista === "nil" || pista === "J.NULO")) return "nil";
     if (!e.computed && e.prop.k === "str") {
       const prop = e.prop.v;
       if (prop === "length" && (pista === "str" || pista === "arr")) {
         return pista === "arr" ? `${obj}.n` : `J.prop(${obj}, "length")`;
       }
       if (pista === "str") return `J.prop(${obj}, ${this.cadenaLua(prop)})`;
-      if (pista === "?" || pista === "nil") return `J.prop(${obj}, ${this.cadenaLua(prop)})`;
-      if (e.optional) return `(${obj} == nil and nil or ${obj}${this.une(prop)})`;
+      if (pista === "?" || pista === "nil" || pista === "J.NULO") return `J.prop(${obj}, ${this.cadenaLua(prop)})`;
+      if (e.optional) return `(${this.vacio(obj)} and nil or ${obj}${this.une(prop)})`;
       return `${obj}${this.une(prop)}`;
     }
     const clave = this.expr(e.prop);
@@ -1213,11 +1250,49 @@ class Traductor {
     // claves son numéricas por los dos lados y el Lua generado se lee mejor.
     const entero = /^\d+$/.test(clave.trim());
     const directo = pista === "arr" && entero ? `${obj}[${clave}]` : `J.at(${obj}, ${clave})`;
-    return e.optional ? `(${obj} == nil and nil or ${directo})` : directo;
+    return e.optional ? `(${this.vacio(obj)} and nil or ${directo})` : directo;
+  }
+
+  /**
+   * «Nada» para JavaScript: `undefined` (nil) o `null` (el centinela `J.NULO`).
+   * Comparar sólo con `nil` se comía el `null`: `null?.x` y `null ?? d` daban el
+   * centinela en vez de `undefined` y del defecto.
+   */
+  private vacio(v: string): string {
+    return `(${v} == nil or ${v} == J.NULO)`;
+  }
+
+  /**
+   * `true` cuando el静的amente es `null` o `undefined`: sirve para cortar una
+   * cadena opcional (`?.`) sin emitir la lectura ni la llamada.
+   */
+  private nadaSabida(c: JExpr): boolean {
+    if (c.k === "null" || c.k === "undef") return true;
+    const p = this.pistaDe(c);
+    return p === "?" || p === "nil" || p === "J.NULO";
   }
 
   arguementos(args: Array<{ spread: boolean; e: JExpr }>): string {
     return args.map((a) => (a.spread ? `J.despl(${this.expr(a.e)})` : this.expr(a.e))).join(", ");
+  }
+
+  /**
+   * Lista de argumentos lista para meter entre paréntesis de llamada. Si hay un
+   * `...`, la lista entera pasa por `J.args`, que devuelve los valores ya
+   * extendidos: `f(J.args(1, J.despl(v), 2))`. En Lua slo se expande la ltima
+   * expresin de la lista, y `J.despl` por s sola es UN valor (una tabla
+   * marcadora), as que `Math.max(J.despl(a))`, `new C(J.despl(a))` o
+   * `super(J.despl(a))` llegaban con un argumento-envoltorio en vez de los
+   * elementos. Se decide por el AST (`a.spread`), no buscando la cadena
+   * `J.despl(` en lo emitido: una cadena del programa poda contenerla.
+   */
+  invoc(args: Array<{ spread: boolean; e: JExpr }>): string {
+    const partes = this.arguementos(args);
+    if (!args.some((a) => a.spread)) return partes;
+    // `J.args` devuelve UN arreglo (para `function f(...ns)`); lo que va en una
+    // llamada es `J.argsMulti`, que devuelve los valores sueltos y así Lua los
+    // expande en la posición final de la lista de argumentos.
+    return `J.argsMulti(${partes})`;
   }
 
   llamada(e: Extract<JExpr, { k: "call" }>): string {
@@ -1228,25 +1303,27 @@ class Traductor {
       isFinite: "J.isFinite", parseInt: "J.parseInt", parseFloat: "J.parseFloat",
     };
     if (callee.k === "name" && directo[callee.name]) {
-      return `${directo[callee.name]}(${this.arguementos(e.args)})`;
+      return `${directo[callee.name]}(${this.invoc(e.args)})`;
     }
+    // `null?.()`, `undefined?.()`: la llamada no ocurre.
+    if (e.optional && this.nadaSabida(callee)) return "nil";
     if (callee.k === "member" && !callee.computed && callee.obj.k === "name" && callee.prop.k === "str") {
       const base = callee.obj.name;
       const m = callee.prop.v;
       // Espacios de nombres de JavaScript: en el prelude son funciones normales
       // (no reciben receptor), a diferencia de los métodos de arreglo/cadena.
       const ESPACIOS = new Set(["console", "Math", "JSON", "Object", "Array", "Number", "String", "Boolean", "Map", "Set"]);
-      if (ESPACIOS.has(base)) return `J.${base}.${m}(${this.arguementos(e.args)})`;
-      if (base === "Array" && m === "isArray") return `J.esArreglo(${this.arguementos(e.args)})`;
-      if (base === "Array" && m === "from") return `J.iterador(${this.arguementos(e.args)})`;
+      if (ESPACIOS.has(base)) return `J.${base}.${m}(${this.invoc(e.args)})`;
+      if (base === "Array" && m === "isArray") return `J.esArreglo(${this.invoc(e.args)})`;
+      if (base === "Array" && m === "from") return `J.iterador(${this.invoc(e.args)})`;
       if (base === "Number" && (m === "isInteger" || m === "isFinite" || m === "isNaN")) {
-        return `J.${m === "isInteger" ? "Number_isInteger" : m === "isFinite" ? "Number_isFinite" : "Number_isNaN"}(${this.arguementos(e.args)})`;
+        return `J.${m === "isInteger" ? "Number_isInteger" : m === "isFinite" ? "Number_isFinite" : "Number_isNaN"}(${this.invoc(e.args)})`;
       }
           }
     // `super(...)` dentro de un constructor.
     if (callee.k === "seqTag" && callee.tag === "supercall") {
       const inner = callee.e as Extract<JExpr, { k: "call" }>;
-      return `J.SUPER(${this.arguementos(inner.args)})`;
+      return `J.SUPER(${this.invoc(inner.args)})`;
     }
     // `a.b(...)` y `a[b](...)`: JavaScript pasa `a` como receptor.
     if (callee.k === "member") {
@@ -1257,11 +1334,11 @@ class Traductor {
         // `o:["repeat"](x)` no es Lua: el azúcar de método exige un nombre. Con
         // palabra reservada se va por `J.met`, que es la forma del contrato.
         const clave = this.propSegura(prop);
-        const extra = e.args.length ? ", " + this.arguementos(e.args) : "";
+        const extra = e.args.length ? ", " + this.invoc(e.args) : "";
         const llamado = clave.startsWith("[")
           ? `(J.met(${obj}, ${clave}))(${obj}${extra})`
-          : `${obj}:${clave}(${this.arguementos(e.args)})`;
-        if (e.optional) return `(${obj} == nil and nil or ${llamado})`;
+          : `${obj}:${clave}(${this.invoc(e.args)})`;
+        if (e.optional) return `(${this.vacio(obj)} and nil or ${llamado})`;
         return llamado;
       }
       const clave = prop !== null ? this.cadenaLua(prop) : this.expr(callee.prop);
@@ -1276,16 +1353,15 @@ class Traductor {
         const kk = /[(`]/.test(clave) ? this.nueva("k") : null;
         const cabecera = kk ? `local ${kk} = ${clave};` : "";
         const nombreClave = kk ?? clave;
-        const interior = `local ${r} = ${obj}; ${cabecera}local ${m} = J.met(${r}, ${nombreClave}); return ${m}(${r}${e.args.length ? ", " + this.arguementos(e.args) : ""});`;
+        const interior = `local ${r} = ${obj}; ${cabecera}local ${m} = J.met(${r}, ${nombreClave}); return ${m}(${r}${e.args.length ? ", " + this.invoc(e.args) : ""});`;
         return `(function() ${interior.replace(/\n/g, "\n" + "  ".repeat(this.nivel + 1))} end)()`;
       }
       const resuelto = `J.met(${obj}, ${clave})`;
-      const llamada = `(${resuelto})(${obj}${e.args.length ? ", " + this.arguementos(e.args) : ""})`;
-      return e.optional ? `(${obj} == nil or ${resuelto} == nil and nil or ${llamada})` : llamada;
+      const llamada = `(${resuelto})(${obj}${e.args.length ? ", " + this.invoc(e.args) : ""})`;
+      return e.optional ? `(${this.vacio(obj)} or ${resuelto} == nil) and nil or ${llamada}` : llamada;
     }
     const fun = this.expr(callee);
-    const args = this.arguementos(e.args);
-    if (args.includes("J.despl(")) return `${fun}(J.args(${args}))`;
+    const args = this.invoc(e.args);
     if (e.optional) return `(${fun} and ${fun}(${args}) or nil)`;
     return `${fun}(${args})`;
   }
@@ -1427,7 +1503,7 @@ class Traductor {
       return `(function() local ${v} = ${this.expr(e.l)}; if ${this.condVar(v)} then return ${v} end return ${b} end)()`;
     }
     const v = this.nueva("l");
-    return `(function() local ${v} = ${this.expr(e.l)}; if ${v} ~= nil then return ${v} end return ${b} end)()`;
+    return `(function() local ${v} = ${this.expr(e.l)}; if not ${this.vacio(v)} then return ${v} end return ${b} end)()`;
   }
 
   asignacionExpresion(e: Extract<JExpr, { k: "assign" }>): string {
@@ -1471,7 +1547,7 @@ class Traductor {
   escritura(t: Extract<JExpr, { k: "member" }>, obj: string, valor: string): string {
     const pista = this.pistaDe(t.obj);
     if (!t.computed && t.prop.k === "str") {
-      if (pista === "?" || pista === "str" || pista === "nil") {
+      if (pista === "?" || pista === "str" || pista === "nil" || pista === "J.NULO") {
         return `J.escribe(${obj}, ${this.cadenaLua(t.prop.v)}, ${valor})`;
       }
       return `${obj}${this.une(t.prop.v)} = ${valor}`;

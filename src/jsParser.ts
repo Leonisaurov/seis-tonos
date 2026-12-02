@@ -32,7 +32,7 @@ export type JPat =
   | { k: "arr"; items: Array<JPat | null> }
   | { k: "obj"; props: Array<{ key: JExpr; computed: boolean; pat: JPat }> };
 
-export type JArg = { spread: boolean; e: JExpr };
+export type JArg = { spread: boolean; e: JExpr; /** hoyo de `[1,,3]`: ranura sin valor */ hueco?: boolean };
 
 export interface JFn {
   k: "fn";
@@ -985,9 +985,14 @@ class Parser {
       // `new a.b(c)` es `new (a.b)(c)`: aquí los paréntesis son los argumentos
       // del constructor, no una llamada, así que el encadenado para en `.`/`[]`.
       const objetivo = this.miembros(this.primary(), false, true);
-      const args = this.es("(") ? this.listaArgs() : [];
+      const conParentesis = this.es("(");
+      const args = conParentesis ? this.listaArgs() : [];
+      let nuevo: JExpr = { k: "new", callee: objetivo, args, line: t.line };
+      // Con paréntesis, `new C(1).m` es `(new C(1)).m` y la cadena postfix
+      // sigue; sin ellos (`new C.m`) `new` se come toda la cadena.
+      if (conParentesis) nuevo = this.miembros(nuevo, false);
       void esSuper;
-      return { k: "new", callee: objetivo, args, line: t.line };
+      return nuevo;
     }
     return this.postfix();
   }
@@ -1184,7 +1189,11 @@ class Parser {
           if (this.fin) this.err("fin del archivo donde tocaba ']' (programa truncado)");
           if (this.es(",")) {
             this.i++;
-            continue; // hoyo en el literal de arreglo
+            // Hoyo de verdad (`[1,,3].length` es 3): se apunta como ranura sin
+            // valor, no se ignora, o el arreglo sale más corto y `join`/`map`
+            // dan otra cosa. La coma final (`[1,2,]`) no llega aquí.
+            items.push({ spread: false, hueco: true, e: { k: "undef", line: this.peek().line } });
+            continue;
           }
           if (this.es("...")) {
             this.i++;
