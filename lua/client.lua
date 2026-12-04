@@ -60,7 +60,7 @@ end
 ]]
 function client.css()
   if not client.enabled() then return "" end
-  return [==[
+  local base = [==[
 /* ---------- lo que sólo existe con los programas de Lua en la página ---------- */
 
 /* Cruzar una cuerda con el dedo: la zona que suena vibra. Sin JavaScript esta
@@ -90,6 +90,9 @@ function client.css()
 .pplay.playing { background: var(--ink); border-color: var(--ink); color: var(--paper); }
 .pplay:disabled { opacity: .5; cursor: default; }
 
+/* El tablero que cae: sus reglas viven en lua/ritmo.lua (`cssJuego`), al lado de la
+   parte quieta, porque son la misma idea partida en dos. Se añaden aquí abajo. */
+
 /* El aviso de las teclas: lo escribe client/teclas.lua al pulsar. */
 .qin-tip { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
 .qin-estado {
@@ -98,6 +101,10 @@ function client.css()
   min-width: 3.5em;
 }
 ]==]
+  -- El juego: Lua del tablero y Lua del programa, unidas en el mismo punto de
+  -- escape. Todo lo de `cssJuego` requiere `client.enabled()`, igual que esto.
+  local ritmo = dofile("ritmo.lua")
+  return base .. "\n" .. ritmo.cssJuego()
 end
 
 --[[

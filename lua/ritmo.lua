@@ -1,0 +1,178 @@
+--[[
+  El tablero del juego: siete calles, las notas cayendo, una línea de golpe.
+
+  Es la misma información que `partitura.lua` (las tres piezas), colocada en el
+  tiempo en vez de en una fila. Cada nota sigue siendo un enlace al marco oculto
+  de su cuerda, así que **sin JavaScript el tablero funciona**: se ve la pieza, se
+  pulsa cualquier nota y suena. Lo que no hay es caída ni puntuación, y eso se
+  nota: la fila quieta se lee como una partitura, no como un juego roto.
+
+  Con el paquete traducido (`client/ritmo.lua`) la banda cae: el programa escribe
+  un número por cuadro en la caja (`--reloj`) y cada nota calcula su sitio con su
+  instante (`--t`) por resta. En el HTML no hay ni una coordenada: las posiciones
+  viven en CSS.
+]]
+
+local partitura = dofile("partitura.lua")
+local qin = dofile("qin.lua")
+local client = dofile("client.lua")
+
+local ritmo = {}
+
+local COLORS = {
+  "var(--p1)", "var(--p1)", "var(--p2)",
+  "color-mix(in srgb, var(--p2) 55%, var(--p3))",
+  "var(--p3)", "var(--p4)", "var(--p5)",
+}
+
+-- Batido del juego: 620 ms por nota. Es más lento que la partitura a secas
+-- porque aquí hay que mover el dedo hasta una tecla.
+ritmo.bat = 620
+-- El tablero, en píxeles: una nota nace por encima del borde y cruza la línea de
+-- golpe cuando su reloj llega a su instante.
+ritmo.altura = 300
+-- Lo que tarda en caer desde que aparece hasta la línea (va en `--caida`).
+ritmo.caida = 1500
+
+function ritmo.piezas()
+  local out = {}
+  for _, pieza in ipairs(partitura.pieces) do
+    local celdas = {}
+    for k, nota in ipairs(pieza.notes) do
+      celdas[#celdas + 1] = string.format(
+        '<a class="rn rn-%d" data-c="%d" data-i="%d" data-t="%d" style="--t:%d" href="audio/qin-%d-4.wav" target="qin-%d-4" draggable="false" aria-label="Cuerda %d, nota %d de %d de %s">%d</a>',
+        nota.s, nota.s, k, (k - 1) * ritmo.bat, (k - 1) * ritmo.bat,
+        nota.s, nota.s, nota.s, k, #pieza.notes,
+        qin.strings[nota.s].name, nota.s)
+    end
+    out[#out + 1] = {
+      id = pieza.id, name = pieza.name, texto = pieza.text,
+      celdas = table.concat(celdas, ""), n = #pieza.notes,
+    }
+  end
+  return out
+end
+
+function ritmo.tablero()
+  local piezas = ritmo.piezas()
+  local selector = {}
+  for i, p in ipairs(piezas) do
+    selector[#selector + 1] = string.format(
+      '<label class="rtab"><input type="radio" id="ritmo-%d" name="ritmo" value="%d"%s><span>%s</span><small>%d notas</small></label>',
+      i, i, i == 1 and " checked" or "", p.name, p.n)
+  end
+
+  local calles = {}
+  for s = 1, 7 do
+    calles[#calles + 1] = string.format('<i class="rcalle rc%d" style="--c:%s"><b>%d</b></i>', s, COLORS[s], s)
+  end
+
+  local pistas = {}
+  for i, p in ipairs(piezas) do
+    -- La primera pista nace marcada como la que se juega; `client/ritmo.lua` mueve
+    -- la marca cuando se elige otra. Sin JavaScript la marca no se mueve, pero las
+    -- reglas de arriba ya muestran la pista elegida con `:has()`.
+    pistas[#pistas + 1] = string.format(
+      '<div class="rpista rpista-%s%s">%s</div>',
+      p.id, i == 1 and " enjuego" or "", p.celdas)
+  end
+
+  return table.concat({
+    '<div class="ritmo" id="ritmo">',
+    '<div class="rtabs" role="radiogroup" aria-label="Elegir pieza para el juego">',
+    table.concat(selector, ""),
+    "</div>",
+    string.format(
+      '<div class="rcaja" style="--altura:%d;--caida:%d" role="group" aria-label="Tablero: cada nota cae por su calle; hay que pulsar su tecla 1 a 7 al cruzar la línea">',
+      ritmo.altura, ritmo.caida),
+    '<div class="rcalles" aria-hidden="true">' .. table.concat(calles, "") .. "</div>",
+    table.concat(pistas, "\n"),
+    '<div class="rlinea" aria-hidden="true"></div>',
+    '<p class="rsilencio" role="status">El tablero espera.</p>',
+    "</div>",
+    '<div class="rmarco">',
+    '<p class="rlectura">',
+    '<span><span class="rk">aciertos</span> <b class="rv rv-ok">0</b></span>',
+    '<span><span class="rk">fallos</span> <b class="rv rv-miss">0</b></span>',
+    '<span><span class="rk">racha</span> <b class="rv rv-racha">0</b></span>',
+    '<span><span class="rk">mejor</span> <b class="rv rv-mejor">—</b></span>',
+    "</p>",
+    (client.enabled() and '<button type="button" class="rplay" aria-label="Empezar o parar la partida">Empezar</button>' or ""),
+    "</div>",
+    "</div>",
+    '<p class="listen-note">Las siete calles son las siete cuerdas, de la más grave (1, sol2) a la más fina (7, la3). La línea está abajo: se pulsa la tecla cuando la nota la cruza. La nota fallada se oye igual que la acertada — el juego no castiga con silencio, porque esto está para aprenderse la melodía.</p>',
+  }, "\n")
+end
+
+-- ---------- el CSS ----------
+
+--[[
+  Lo de siempre: el tablero quieto es la descripción (una fila por pieza, como la
+  partitura), y la caída vive toda en `client.css()`. Así el documento sin
+  JavaScript no carga reglas que nunca se aplican y los dos modos siguen siendo el
+  mismo HTML.
+]]
+function ritmo.css()
+  return table.concat({
+    ".ritmo { margin-top: 26px; }",
+    ".rtabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }",
+    ".rtab { display: inline-flex; align-items: baseline; gap: 7px; border: 1px solid var(--rule-strong); border-radius: 999px; padding: 7px 13px; cursor: pointer; font-size: 14px; }",
+    ".rtab input { accent-color: var(--focus); margin: 0; }",
+    ".rtab:has(input:checked) { border-color: var(--ink); background: var(--surface); }",
+    ".rtab small { color: var(--muted); font-size: 11.5px; }",
+    ".rcaja { position: relative; border: 1px solid var(--rule-strong); border-radius: 14px; background: var(--surface); padding: 14px; }",
+    ".rcaja .rcalles, .rcaja .rlinea { display: none; }",
+    -- Quieto: las pistas se ven como tres filas de fichas, y sólo la elegida.
+    ".rpista { display: none; gap: 6px; }",
+    ".rpista:first-of-type { display: flex; flex-wrap: wrap; }",
+    ".ritmo:has(#ritmo-2:checked) .rpista-2, .ritmo:has(#ritmo-3:checked) .rpista-3 { display: flex; flex-wrap: wrap; }",
+    ".ritmo:has(#ritmo-2:checked) .rpista-1, .ritmo:has(#ritmo-3:checked) .rpista-1 { display: none; }",
+    ".ritmo:has(#ritmo-3:checked) .rpista-2 { display: none; }",
+    ".rn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 9px; background: var(--c); color: #fff; font-size: 12.5px; font-weight: 600; text-decoration: none; }",
+    ".rmarco { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 12px; flex-wrap: wrap; }",
+    ".rlectura { margin: 0; font-size: 14px; color: var(--ink-2); display: flex; gap: 16px; flex-wrap: wrap; align-items: baseline; }",
+    ".rlectura span { display: inline-flex; gap: 6px; align-items: baseline; }",
+    ".rlectura .rk { font-size: 11.5px; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }",
+    ".rlectura b { font-variant-numeric: tabular-nums; }",
+    ".rv-ok { color: var(--p3); } .rv-miss { color: var(--p5); }",
+    ".rsilencio { margin: 0; font-size: 13.5px; color: var(--muted); }",
+  }, "\n")
+end
+
+--[[
+  Lo que sólo existe con el programa de Lua en la página: la caída. Cada nota se
+  coloca con una resta entre su instante y el reloj de la caja; el programa escribe
+  un número por cuadro y el navegador hace las dieciséis posiciones.
+]]
+function ritmo.cssJuego()
+  if not client.enabled() then return "" end
+  local caida = ritmo.caida
+  return table.concat({
+    ".rcaja.juego { height: calc(var(--altura) * 1px + 78px); padding: 0; overflow: hidden; }",
+    ".rcaja.juego .rcalles { display: grid; position: absolute; inset: 0; grid-template-columns: repeat(7, 1fr); }",
+    ".rcaja.juego .rcalle { border-right: 1px dashed var(--rule); display: flex; justify-content: center; padding-top: 8px; }",
+    ".rcaja.juego .rcalle:last-child { border-right: 0; }",
+    ".rcaja.juego .rcalle b { font: 500 11px/1 ui-monospace, monospace; color: var(--muted); }",
+    -- La línea de golpe, con su halo.
+    ".rcaja.juego .rlinea { display: block; position: absolute; left: 8px; right: 8px; bottom: 46px; border-top: 2px solid var(--ink); }",
+    ".rcaja.juego .rlinea::before { content: \"\"; position: absolute; left: 0; right: 0; top: -12px; height: 12px; background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--ink) 12%, transparent)); }",
+    ".rcaja.juego .rsilencio { position: absolute; left: 0; right: 0; bottom: 16px; text-align: center; }",
+    -- Las tres pistas apiladas en el mismo rectángulo; la que no es la elegida,
+    -- fuera. Sin `.juego` siguen siendo una fila de fichas.
+    ".rcaja.juego .rpista { display: none; }",
+    ".rcaja.juego .rpista.enjuego { display: block; position: absolute; inset: 0; }",
+    -- Y la posición: nace arriba del todo cuando el reloj vale t - caída, y pisa la
+    -- línea cuando el reloj vale t.
+    ".rcaja.juego .rn { position: absolute; width: 12.4%; height: 28px; left: calc((var(--calle) - 1) * (100% / 7) + 0.6%); top: calc((var(--altura) - (var(--t) - var(--reloj, 0)) * var(--altura) / " .. caida .. ") * 1px); }",
+    ".rcaja.juego .rn-1 { --calle: 1; } .rcaja.juego .rn-2 { --calle: 2; } .rcaja.juego .rn-3 { --calle: 3; }",
+    ".rcaja.juego .rn-4 { --calle: 4; } .rcaja.juego .rn-5 { --calle: 5; } .rcaja.juego .rn-6 { --calle: 6; }",
+    ".rcaja.juego .rn-7 { --calle: 7; }",
+    ".rcaja.juego .rn.rgolpe { outline: 2px solid var(--ink); outline-offset: 1px; transform: scale(1.16); }",
+    ".rcaja.juego .rn.rperdida { opacity: .32; }",
+    -- La radio elegida manda qué pista está en juego (CSS puro, sin observar nada).
+    ".ritmo:has(#ritmo-1:checked) .rpista-1.enjuego, .ritmo:has(#ritmo-2:checked) .rpista-2.enjuego, .ritmo:has(#ritmo-3:checked) .rpista-3.enjuego { display: block; }",
+  }, "\n")
+end
+
+
+return ritmo

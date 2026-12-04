@@ -71,6 +71,8 @@ const TOPES = {
   // volver a cargar). Ver el comentario del bloque 6 sobre el contador.
   store: 500,
   storeBloqueado: 400, // medido 50: una tecla con localStorage lanzando SecurityError
+  juego: 2000, // medido 771: empezar, caer hasta la primera nota (25 cuadros) y una tecla
+  olvido: 2000, // medido 437: ~23 cuadros con la pista entera viva, 19 pasos por cuadro
 };
 
 /**
@@ -119,7 +121,12 @@ const pasosArranque = await pasosLua();
 
 prueba(
   "arranque",
-  arranque.ok === true && arranque.programs.length === 3 && consola.length === 0,
+  arranque.ok === true &&
+    // Los cuatro programas de `client/`: si aparece uno nuevo, hay que nombrarlo aquí
+    // (igual que las cabeceras del paquete en check-lua), para que el arranque no se
+    // conforme con «cargó algo» y compruebe que cargó lo que se escribió.
+    ["barrido", "partitura", "ritmo", "teclas"].every((n) => arranque.programs.includes(n)) &&
+    consola.length === 0,
   `${arranque.programs.join(", ")} · ${arranque.scripts} <script> · ${arranque.botones} mandos` +
     (arranque.errors.length ? ` · errores: ${arranque.errors.join(" | ")}` : "") +
     (consola.length ? ` · consola: ${consola.join(" | ")}` : ""),
@@ -595,6 +602,105 @@ prueba(
   ),
 );
 await recargar();
+
+// ------------------------------------------------- 7. el juego de las notas
+
+/*
+ * El tablero cae con `requestAnimationFrame`? No: con `timer.every(60)`, que en la
+ * página traducida es el mismo reloj del DOM. Aquí se prueba lo que el usuario ve:
+ * pulsar la tecla en el instante en que la nota cruza la línea suma, y el marcador
+ * se pinta solo cuando una nota se pasa sin que nadie la toque.
+ *
+ * Va al final porque cambia de página: `guqin.html` es donde está el tablero, y al
+ * navegar se lleva el host de Lua (con su contador de pasos a cero), así que las
+ * medidas de arriba no se mezclan con ésta.
+ */
+await cdp.send("Page.navigate", { url: url.replace("cantones.html", "guqin.html") });
+await wait(1600);
+const tableroHay = await evaluate(cdp, `!!document.querySelector(".rcaja") && !!window.__lua`);
+if (tableroHay) {
+  const antesJuego = await pasosLua();
+  await cdp.send("Page.bringToFront");
+  // `llevar` antes de medir: la página tiene desplazamiento suave, así que las
+  // coordenadas se leen después de que haya terminado de bajar hasta el tablero.
+  await llevar(".rplay");
+  await wait(900);
+  const centroJuego = await centro(".rplay");
+  if (centroJuego) {
+    await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: centroJuego.x, y: centroJuego.y, button: "left", clickCount: 1 });
+    await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: centroJuego.x, y: centroJuego.y, button: "left" });
+    await wait(400);
+  }
+  const enJuego = await evaluate(cdp, `document.querySelector(".rcaja")?.classList.contains("juego")`);
+  /*
+   * Qué tecla hay que pulsar **lo dice la página**: la primera nota de «La
+   * escalera» es la cuerda 2, no la 1, y una prueba que dé por supuesta la 1
+   * suspende un juego que funciona (pasó: se pulsó la 1 y el marcador se quedó
+   * en 0). Se leen `data-c` y `data-t` de la ficha que se juega.
+   *
+   * Y el instante tampoco se espera a ojo: se mira `--reloj` (lo escribe el
+   * propio programa) hasta que la nota está a punto de cruzar la línea. Así la
+   * prueba no depende de cuántos cuadros haya dado el navegador en 1,5 s, que es
+   * lo que hacía que el gasto oscilara y el tope saltara.
+   */
+  const primera = JSON.parse(await evaluate(cdp, `(() => {
+    const n = document.querySelector(".rpista.enjuego .rn");
+    return JSON.stringify({ c: n?.getAttribute("data-c"), t: Number(n?.getAttribute("data-t") ?? NaN) });
+  })()`));
+  const tecla = String(primera.c);
+  const relojDe = `Number(getComputedStyle(document.querySelector(".rcaja")).getPropertyValue("--reloj").trim())`;
+  let relojGolpe = null;
+  for (let i = 0; i < 120; i++) {
+    relojGolpe = await evaluate(cdp, relojDe);
+    if (Number.isFinite(relojGolpe) && relojGolpe >= primera.t - 60) break;
+    await wait(25);
+  }
+  for (const type of ["keyDown", "keyUp"]) {
+    await cdp.send("Input.dispatchKeyEvent", { type, key: tecla, text: tecla, windowsVirtualKeyCode: 48 + Number(tecla) });
+  }
+  await wait(250);
+  const lectura = JSON.parse(await evaluate(cdp, `JSON.stringify({
+    ok: document.querySelector(".rv-ok")?.textContent,
+    miss: document.querySelector(".rv-miss")?.textContent,
+    racha: document.querySelector(".rv-racha")?.textContent,
+    mejor: document.querySelector(".rv-mejor")?.textContent,
+    reloj: getComputedStyle(document.querySelector(".rcaja")).getPropertyValue("--reloj").trim(),
+    guardado: localStorage.getItem("qin.ritmo.mejor"),
+  })`));
+  const gastoJuego = (await pasosLua()) - antesJuego;
+  prueba(
+    "el juego de notas (guqin.html)",
+    enJuego === true && lectura.ok === "1" && lectura.racha === "1" && lectura.reloj !== "",
+    `empezó=${enJuego} · tecla ${tecla} (cuerda de la primera nota) · aciertos ${lectura.ok} · racha ${lectura.racha} · fallos ${lectura.miss} · ` +
+      `reloj ${lectura.reloj} · mejor guardado ${lectura.guardado}`,
+    presupuesto(
+      "una partida de juego",
+      gastoJuego,
+      TOPES.juego,
+      "medido 771: empezar, la caída entera hasta la primera nota (25 cuadros de 60 ms), una tecla y pintar el marcador; el doble, porque cada cuadro revisa las notas que quedan",
+    ),
+  );
+
+  // Y que la nota que se pasa sola se cuente sin tocar nada: eso es lo que el
+  // DOM de juguete ya prueba y aquí se ve en el navegador real.
+  const antesOlvido = await pasosLua();
+  await wait(1400);
+  const trasOlvido = JSON.parse(await evaluate(cdp, `JSON.stringify({
+    miss: Number(document.querySelector(".rv-miss")?.textContent ?? "0"),
+    aviso: document.querySelector(".rsilencio")?.textContent ?? "",
+  })`));
+  const gastoOlvido = (await pasosLua()) - antesOlvido;
+  prueba(
+    "la nota que se pasa cuenta sola",
+    trasOlvido.miss > 0,
+    `sin tocar nada, fallos ${trasOlvido.miss} tras 1,4 s (${JSON.stringify(trasOlvido.aviso.slice(0, 40))})`,
+    presupuesto("cuadros sin teclas", gastoOlvido, TOPES.olvido, "medido 437: veintitrés cuadros con la pista viva, sin eventos de teclado"),
+  );
+  await evaluate(cdp, `(() => { const b = document.querySelector(".rplay"); if (b) b.click(); return true; })()`);
+  await wait(300);
+} else {
+  prueba("el juego de notas (guqin.html)", false, "no hay tablero en la página (¿se renderizó guqin.html?)");
+}
 
 // ---------------------------------------------------------- informe
 

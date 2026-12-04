@@ -15,6 +15,7 @@
 local page = dofile("page.lua")
 local qin = dofile("qin.lua")
 local partitura = dofile("partitura.lua")
+local ritmo = dofile("ritmo.lua")
 
 local guqin = {}
 local esc = page.esc
@@ -238,7 +239,21 @@ function guqin.ejercicios()
     "<p><b>Dos.</b> Toca la primera pieza de la partitura de abajo entero, mirando las cuerdas: la escalera sube y baja y solo hay que acertar el orden. Cuando salga limpia dos veces seguidas, pasa a la niebla.</p>",
     "<p><b>Tres.</b> Elige una nota de la partitura y búsala dos veces seguidas en la cuerda, pulsando cerca del puente y luego cerca del centro: el color cambia y eso, en un guqin, se escribe en la partitura.</p>",
     "</div>",
+    ritmosSeccion(),
     partitura.render(),
+  }, "\n")
+end
+
+-- El juego va antes de la partitura: primero se oye la melodía jugando, después se
+-- lee en la fila de fichas. Las dos cosas son las mismas tres piezas.
+function ritmosSeccion()
+  return table.concat({
+    '<div class="prosa">',
+    "<h3>Y ahora, a jugar</h3>",
+    "<p>Las mismas piezas de abajo, colocadas en el tiempo en vez de en una fila. Las notas caen por la calle de su cuerda y hay que pulsar la tecla <b>1</b> a <b>7</b> cuando cruzan la línea de abajo. El acierto suena; el fallo también, a propósito: un juego que te castiga con silencio no te enseña la melodía, te enseña a no equivocaros.</p>",
+    "<p>Se juega de dos maneras y las dos valen: con las teclas, que es más rápido y obliga a encontrar la calle de oído; o pulsando la nota que cae, que es lo que puedes hacer en el móvil. La partida se para sola si cambias de pestaña, y el mejor tanto se queda guardado en este navegador.</p>",
+    "</div>",
+    ritmo.tablero(),
   }, "\n")
 end
 

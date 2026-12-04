@@ -46,9 +46,16 @@ fs.mkdirSync(tmp, { recursive: true });
 
 // ------------------------------------------------------------ DOM de juguete
 
-/** Subconjunto de selectores: `div.a#b[data-x="y"]` y descendientes. */
+/**
+ * Subconjunto de selectores: `div.a#b[data-x="y"]:checked` y descendientes.
+ *
+ * `:checked` es el único pseudo-elemento que hace falta, y es el que usa
+ * `client/ritmo.lua` para saber qué pieza eligió el usuario: `attr("checked")` leería
+ * el HTML original y no el estado vivo, así que el programa tiene que preguntar por
+ * el selector, igual que hace el CSS de la página.
+ */
 function compuesto(texto) {
-  const out = { tag: null, id: null, classes: [], attrs: [] };
+  const out = { tag: null, id: null, classes: [], attrs: [], pseudos: [] };
   let resto = texto;
   const cabeza = /^[a-zA-Z][\w-]*|^\*/.exec(resto);
   if (cabeza) {
@@ -71,6 +78,15 @@ function compuesto(texto) {
       if (eq < 0) out.attrs.push([interior, null]);
       else out.attrs.push([interior.slice(0, eq), interior.slice(eq + 1).replace(/^["']|["']$/g, "")]);
       resto = resto.slice(fin + 1);
+      continue;
+    }
+    const pseudo = /^:([\w-]+)/.exec(resto);
+    if (pseudo) {
+      if (pseudo[1] !== "checked") {
+        throw new Error(`pseudo-clase no soportada por el DOM de juguete: ${texto}`);
+      }
+      out.pseudos.push("checked");
+      resto = resto.slice(pseudo[0].length);
       continue;
     }
     throw new Error(`selector no soportado por el DOM de juguete: ${texto}`);
@@ -231,6 +247,14 @@ class MiniEl {
       const tenido = this.getAttribute(nombre);
       if (tenido === null) return false;
       if (valor !== null && tenido !== valor) return false;
+    }
+    // `:checked` mira la propiedad viva, como el navegador; si nadie la tocó, cae en
+    // el atributo, que es como nace marcada una radio escrita en el HTML.
+    for (const p of c.pseudos) {
+      if (p === "checked") {
+        const viva = this.checked !== undefined ? this.checked : this.getAttribute("checked") !== null;
+        if (!viva) return false;
+      }
     }
     return true;
   }
@@ -556,6 +580,12 @@ function lineaDePasos(usados, tope) {
 
 const resultados = [];
 let fallos = 0;
+/** Lee el texto de un selector del DOM de juguete (para no repetir el `?.`). */
+function domTexto(doc, sel) {
+  const el = doc.querySelector(sel);
+  return el ? el.textContent : null;
+}
+
 async function prueba(nombre, fn, tope) {
   const doc = crearDocumento();
   const win = crearReloj();
@@ -1117,6 +1147,118 @@ await prueba("el botón Sonar de client/partitura.lua", async (doc, win) => {
 }, {
   pasos: 1500,
   porQue: "el caso entero con 60 notas montadas y 16 reproducidas cuesta hoy 381 pasos",
+});
+
+/*
+ * El juego de `client/ritmo.lua`: la nota cae, se pulsa su tecla al cruzar la
+ * línea, y eso puntúa. Es el caso más largo del puente porque es el programa más
+ * grande — y el que más traductor pide: closures dentro de bucles, `goto` con
+ * etiqueta al final del bloque, `table.sort` con comparador, cadenas armadas con
+ * `..` y un temporizador de 60 ms que no debe dejar trabajo vivo al parar.
+ */
+await prueba("el juego de notas de client/ritmo.lua", async (doc, win) => {
+  globalThis.Audio = MiniAudio;
+  const CUERDAS = [1, 3, 5, 7, 6, 4, 2, 5]; // ocho notas, dos en la calle 5
+
+  const caja = doc.createElement("div");
+  caja.className = "rcaja";
+  doc.body.append(caja);
+
+  const pista = doc.createElement("div");
+  pista.className = "rpista rpista-1 enjuego";
+  const fichas = CUERDAS.map((c, i) => {
+    const a = doc.createElement("a");
+    a.className = `rn rn-${c}`;
+    a.setAttribute("data-c", String(c));
+    a.setAttribute("data-t", String(i * 620));
+    pista.append(a);
+    return a;
+  });
+  doc.body.append(pista);
+
+  const radio = doc.createElement("input");
+  radio.setAttribute("name", "ritmo");
+  radio.setAttribute("value", "1");
+  radio.checked = true;
+  doc.body.append(radio);
+
+  const boton = doc.createElement("button");
+  boton.className = "rplay";
+  doc.body.append(boton);
+  for (const clase of ["rv-ok", "rv-miss", "rv-racha", "rv-mejor"]) {
+    const b = doc.createElement("b");
+    b.className = `rv ${clase}`;
+    b.textContent = "0";
+    doc.body.append(b);
+  }
+  const aviso = doc.createElement("p");
+  aviso.className = "rsilencio";
+  aviso.textContent = "el tablero espera";
+  doc.body.append(aviso);
+
+  const lua = fs.readFileSync(path.resolve(import.meta.dirname, "../client/ritmo.lua"), "utf8");
+  const carga = await correr(lua, doc, win);
+  const H = carga.H;
+  presupuesto("cargar client/ritmo.lua", H.steps, 1200,
+    "medido 227: dom.ready busca la caja, lee localStorage, recorre las ocho fichas y enlaza clic, teclas, cambio y visibilidad; es el programa más grande de la página",
+  );
+  if (caja.className.includes("juego")) throw new Error("el tablero arranca en modo juego sin pulsar Empezar");
+  igual(aviso.textContent, "el tablero espera", "sin partida no se toca el aviso");
+
+  // Empezar: el reloj arranca en −CAIDA (−1500), así que hay que dejar caer la
+  // banda antes de que la primera nota llegue a la línea.
+  const antesJugar = H.steps;
+  boton.dispatchEvent(new MiniEvent("click", { target: boton }));
+  presupuesto("pulsar Empezar", H.steps - antesJugar, 1000,
+    "medido 203: releer la pista, ordenar ocho notas con un comparador y escribir dos estilos");
+  if (!caja.className.includes("juego")) throw new Error("Empezar no puso el tablero en juego");
+  igual(domTexto(doc, ".rv-ok"), "0", "al empezar no hay aciertos");
+
+  // La primera nota (cuerda 1, t=0) cruza la línea cuando el reloj llega a 0,
+  // es decir tras 1500 ms de caída. Se pulsa justo ahí.
+  win.avanzar(1500);
+  const antesGolpe = H.steps;
+  win.dispatch("keydown", { key: "1", target: doc.body });
+  presupuesto("un acierto", H.steps - antesGolpe, 600,
+    "medido 120: buscar entre ocho, marcar, sonar, tocar volumen y pintar cuatro números");
+  igual(domTexto(doc, ".rv-ok"), "1", "la nota pulsada a tiempo cuenta como acierto");
+  igual(domTexto(doc, ".rv-racha"), "1", "la racha sube con el acierto");
+  if (!MiniAudio.suenan.some((u) => u.includes("qin-1-4"))) throw new Error("el acierto no sonó la cuerda 1");
+  if (!fichas[0].className.includes("rgolpe")) throw new Error("la ficha acertada no se marcó");
+
+  // Tecla en vacío: la calle 7 no tiene nota cerca ahora mismo.
+  const antesVacio = H.steps;
+  win.dispatch("keydown", { key: "7", target: doc.body });
+  presupuesto("una tecla en vacío", H.steps - antesVacio, 500,
+    "medido 101: misma búsqueda que en el acierto, sin marca ni racha; cuesta lo mismo, y así debe ser");
+  igual(domTexto(doc, ".rv-miss"), "1", "pulsar sin nota es un fallo");
+  igual(domTexto(doc, ".rv-racha"), "0", "el fallo corta la racha");
+
+  // Dejar pasar la segunda nota (cuerda 3, t=620) sin pulsarla: a los 240 ms de
+  // tolerancia pasa a fallo por sí sola, sin tocar nada.
+  const antesOlvido = H.steps;
+  win.avanzar(1000);
+  presupuesto("mil ms de tablero (17 cuadros)", H.steps - antesOlvido, 3000,
+    "medido 624: diecisiete cuadros de ocho notas = 136 comparaciones, más el pintado cuando algo se pasó");
+  const misses = Number(domTexto(doc, ".rv-miss"));
+  if (misses < 2) throw new Error(`la nota que se pasó no contó como fallo (fallos ${misses})`);
+
+  // Fin de la pieza: la última nota vale t=7·620=4340 y el programa para cuando el
+  // reloj pasa de t+tolerancia+500, es decir de 5080 (con 6100 ms de reloj falso).
+  win.avanzar(4500);
+  if (caja.className.includes("juego")) throw new Error("la partida no se paró al acabar la pieza");
+  const mensaje = aviso.textContent;
+  if (!/de 8 notas/.test(mensaje)) throw new Error(`el aviso de cierre no cuenta la pieza: «${mensaje}»`);
+
+  // Y el mejor tanto se quedó en localStorage, que es lo que hace que mañana
+  // haya algo que batir.
+  const guardado = win.localStorage._mapa.get("qin.ritmo.mejor");
+  if (guardado === undefined) throw new Error("el mejor tanto no se guardó en localStorage");
+
+  return `${mensaje} · mejor guardado ${guardado} · teclas y caída sin trabajo vivo`;
+}, {
+  pasos: 10000,
+  porQue: "medido 5013 el caso entero; el doble, porque cada parcial lleva ya su propio margen encima",
 });
 
 // ------------------------------------------------------------------ informe

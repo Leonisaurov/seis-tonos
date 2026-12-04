@@ -86,6 +86,7 @@ for (const name of programs) {
       [/<script[^>]*><\/script>/g, ""], // client.head()
       [/\/\* -{6,} lo que s[oó]lo existe con los programas[\s\S]*?(?=<\/style>)/g, ""], // client.css()
       [/\s<button type="button" class="pplay"[^>]*>Sonar<\/button>/g, ""], // partitura
+      [/\s<button type="button" class="rplay"[^>]*>Empezar<\/button>/g, ""], // el juego
       [/<p class="qin-tip">[\s\S]*?<\/p>/g, ""], // aviso de teclas
       [/<p><strong>Seis tonos del canton.s.<\/strong>[^<]*<\/p>/, "PIE"], // client.summary()
     ];
@@ -432,9 +433,9 @@ if (!failures) {
       const recorte = (s) => JSON.stringify(s.slice(Math.max(0, i - 40), i + 80));
       fail(`las dos páginas no son la misma: diferencia en el carácter ${i}\n`
         + `      estática: ${recorte(sinJs)}\n      en vivo:   ${recorte(conJs)}\n`
-        + "      o bien es un cambio con sentido (añádelo a SOLO_CON_JS), o el modo estático se quedó atrás");
+        + "      o bien es un cambio con sentido (añádelo a SOLO_CON_JS y cuenta aquí), o el modo estático se quedó atrás");
     } else {
-      console.log(`  ✓ la versión estática y la viva son la misma página (5 sitios con permiso de diferir)`);
+      console.log(`  ✓ la versión estática y la viva son la misma página (6 sitios con permiso de diferir)`);
     }
   }
 }
