@@ -199,20 +199,45 @@ function banner(modulos) {
     "   suyas, así que no queda ni un `import` y hace falta una sola petición. Por",
     "   eso este archivo es un script clásico (<script defer>) y no un módulo; y por",
     "   eso basta el ?v= de la etiqueta para cachear el paquete entero: no se puede",
-    "   mezclar un arranque nuevo con un luaHost viejo. No está minificado a",
-    "   propósito: se lee, y cada bloque va precedido de su nombre de archivo.",
+    "   mezclar un arranque nuevo con un luaHost viejo. Cada bloque va precedido de",
+    "   su nombre de archivo y se recorta el cuerpo, no el armazón: por eso el",
+    "   recortado sigue diciendo de dónde sale cada parte (SEIS_TONOS_MINIFY=0 lo",
+    "   devuelve con la sangría del TypeScript original, para leerlo).",
     "   =========================================================================== */",
   ].join("\n");
 }
 
 let enlazado;
+let sinRecortar = 0;
 try {
-  enlazado = bundle({ modules, entry: ENTRY, banner: banner(modules.size) });
+  // El recorte se pasa al enlazado como `recorta` para que lo aplique **cuerpo a
+  // cuerpo y después de analizar cada módulo**: las cabeceras (`/* -----
+  // rt/lexer.js ----- */`) son lo que `check-lua.mjs` cuenta para probar que hay un
+  // bloque por módulo anunciado, y el minificador borra comentarios — recortando
+  // el bundle ya enlazado la comprobación se quedaba a ciegas. Y recortar los
+  // cuerpos *antes* de enlazar tampoco vale: `bundle.mjs` lee los `import` con su
+  // forma original y con el texto pegado dice «no entiende el final de
+  // import {LuaHost}from...». Los dos fallos salieron al hacer esto minificado por
+  // defecto, y ambos fallan ruidosamente: así debe ser.
+  const { minificar } = await import("./minify.mjs");
+  const recorta = process.env.SEIS_TONOS_MINIFY === "0" ? null : minificar;
+  enlazado = bundle({ modules, entry: ENTRY, banner: banner(modules.size), recorta });
+  // Para decir cuánto ahorró el recorte se enlaza una segunda vez sin él. Cuesta un
+  // segundo y evita el número inventado: lo que se informa es lo que pesaría el
+  // mismo bundle legible.
+  if (recorta) {
+    try {
+      sinRecortar = Buffer.byteLength(bundle({ modules, entry: ENTRY, banner: banner(modules.size) }).code);
+    } catch {
+      sinRecortar = 0;
+    }
+  }
 } catch (err) {
   if (err instanceof BundleError) die(`el enlazado se niega: ${err.message}`);
   throw err;
 }
-const { code, order } = enlazado;
+let { code } = enlazado;
+const { order } = enlazado;
 if (enlazado.sobrantes.length) {
   die(`el enlazado deja módulos fuera del bundle: ${enlazado.sobrantes.join(", ")} (ninguno los importa)`);
 }
@@ -276,12 +301,18 @@ function pesoGzip(buf) {
 fs.rmSync(outDir, { recursive: true, force: true });
 fs.mkdirSync(outDir, { recursive: true });
 const destino = path.join(outDir, "page.js");
+/**
+ * El paquete sale **recortado** por defecto: `scripts/minify.mjs` lo hace sobre su
+ * propio lexer y no sobre expresiones regulares. Da 191,8 KiB → ~119 KiB, y ese
+ * margen es lo que permite seguir añadiendo programas de Lua a la página sin tocar
+ * el tope de 200 000 bytes.
+ *
+ * `SEIS_TONOS_MINIFY=0` lo devuelve legible, que es lo que quieres cuando tienes
+ * que leer lo que se mandó al navegador. En los dos casos es UN archivo: se
+ * recortan los cuerpos antes de enlazar (ver el comentario de arriba), no el
+ * bundle hecho.
+ */
 fs.writeFileSync(destino, code);
-// Con SEIS_TONOS_MINIFY=1 el paquete sale además sin espacios ni comentarios,
-// recortado con el lexer propio (scripts/minify.mjs), que comprueba que los
-// tokens salen idénticos y que el archivo se ejecuta igual en un vm.
-const minificado = process.env.SEIS_TONOS_MINIFY === "1";
-
 const bytes = Buffer.byteLength(code);
 const { bytes: gzip, quien: gzipPor } = pesoGzip(Buffer.from(code));
 const cuerpo = (prefijo) => order
@@ -329,14 +360,10 @@ fs.writeFileSync(path.join(root, "lua", "runtime.lua"), runtime);
 console.log(`  ${programs.length} programas de Lua traducidos (client/*.lua → app/)`);
 console.log(`  enlazado a prueba de árboles rotos: ${negaciones} casos rechazados con nombre de módulo`);
 console.log(`  ${order.length} módulos enlazados en un archivo: ${kiB(rtBytes)} de motor + ${kiB(appBytes)} de Lua traducido`);
-console.log(`  public/lua/page.js ${bytes} bytes (${kiB(bytes)}) · ${gzip} bytes (${kiB(gzip)}) con ${gzipPor}`);
+console.log(
+  `  public/lua/page.js ${bytes} bytes (${kiB(bytes)}) · ${gzip} bytes (${kiB(gzip)}) con ${gzipPor}` +
+    (sinRecortar ? ` · cuerpos recortados desde ${sinRecortar} (-${(100 * (1 - bytes / sinRecortar)).toFixed(1)}%)` : " · sin recortar (SEIS_TONOS_MINIFY=0)"),
+);
 console.log(`  peticiones del paquete: ${requestsAntes} → ${peticiones} (${requestsAntes - peticiones} evitadas)`);
 console.log(`  hash ${digest} (va en lua/page.js?v=${digest})`);
-if (minificado) {
-  const { minificar } = await import("./minify.mjs");
-  const recortado = minificar(code);
-  fs.writeFileSync(destino, recortado);
-  const ahora = Buffer.byteLength(recortado);
-  console.log(`  minificado: ${bytes} → ${ahora} bytes (${kiB(ahora)}, -${(100 * (1 - ahora / bytes)).toFixed(1)}%)`);
-}
 console.log("  lua/runtime.lua escrito (recuerda: node scripts/embed-lua.mjs && node scripts/build-site.mjs --js)");

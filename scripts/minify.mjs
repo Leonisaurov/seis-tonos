@@ -26,7 +26,8 @@
  *
  *   node scripts/minify.mjs public/lua/page.js            # informa
  *   node scripts/minify.mjs public/lua/page.js --escribir # lo reemplaza
- *   SEIS_TONOS_MINIFY=1 node scripts/build-client.mjs     # en el build
+ *   node scripts/build-client.mjs                         # el build ya recorta
+ *   SEIS_TONOS_MINIFY=0 node scripts/build-client.mjs     # el build legible
  */
 
 import fs from "node:fs";

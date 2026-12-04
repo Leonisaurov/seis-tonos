@@ -275,10 +275,10 @@ function splitTop(text) {
 // ------------------------------------------------------------------ el enlace
 
 /**
- * @param {{ modules: Map<string,string>|Record<string,string>, entry: string, banner?: string }} opciones
+ * @param {{ modules: Map<string,string>|Record<string,string>, entry: string, banner?: string, recorta?: (cuerpo: string, id: string) => string }} opciones
  * @returns {{ code: string, order: string[], modules: Map<string, object>, sobrantes: string[] }}
  */
-export function bundle({ modules, entry, banner = "" }) {
+export function bundle({ modules, entry, banner = "", recorta = null }) {
   const sources = modules instanceof Map ? modules : new Map(Object.entries(modules));
   if (!sources.has(entry)) {
     throw new BundleError(`no existe la entrada «${entry}» entre los módulos: ${[...sources.keys()].sort().join(", ")}`);
@@ -361,16 +361,21 @@ export function bundle({ modules, entry, banner = "" }) {
   lines.push("(function () {", '"use strict";', "");
   for (const id of order) {
     const mod = parsed.get(id);
+    // `recorta` se aplica **después** de analizar el módulo: el enlazado necesita
+    // leer los `import`/`export` con su forma original, y si el cuerpo llega
+    // recortado ya no los entiende. Así el armazón (la cabecera del módulo y su
+    // IIFE) queda intacto y lo único comprimido es lo de dentro.
+    const cuerpo = recorta ? recorta(mod.body, id) : mod.body;
     lines.push(header(id));
     if (id === entry) {
       lines.push("/* la entrada: no exporta nada, arranca los programas */");
       lines.push("(function () {");
-      lines.push(mod.body);
+      lines.push(cuerpo);
       lines.push("})();", "");
       continue;
     }
     lines.push(`const ${holder(id)} = (function () {`);
-    lines.push(mod.body);
+    lines.push(cuerpo);
     const entries = mod.exports.map((e) => {
       if (e.from) return `  ${e.name}: ${holder(resolveId(id, e.from))}.${e.local},`;
       return e.name === e.local ? `  ${e.name},` : `  ${e.name}: ${e.local},`;
