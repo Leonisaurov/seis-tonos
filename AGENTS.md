@@ -66,9 +66,9 @@ Pages) o no ejecutando `node scripts/build-client.mjs`.
   círculos: no enlaza a medias.
 - `node scripts/check-lua.mjs` tiene dos comprobaciones que ya han mordido:
   el **presupuesto** del paquete (1 archivo, tope de bytes con gzip incluido) y
-  la **equivalencia** de los dos modos, que normaliza los cinco
+  la **equivalencia** de los dos modos, que normaliza los seis
   sitios con permiso de diferir y exige que el resto del documento sea idéntico
-  byte a byte. Si alguien añade un sexto sitio dependiente de JS, falla.
+  byte a byte. Si alguien añade un séptimo sitio dependiente de JS, falla.
 - `node scripts/serve.mjs` sirve `site/` (Node no trae servidor de archivos y no
   hace falta un paquete). `node scripts/publish-pages.mjs` genera y empuja a la
   rama `gh-pages` usando un worktree en `.gh-pages/`.
@@ -396,13 +396,22 @@ corta que round-trea y elige la comilla que menos escapes cuesta. Antes de
 escribir comprueba dos cosas: que la **secuencia de tokens** del original y del
 recortado es idéntica, y que los dos **se ejecutan igual** en un `vm`.
 
-- 182,5 KiB → **116,3 KiB** (−36,3 %) y 42,3 → **29,7 KiB** con gzip (−29,7 %).
-- Verificado en Chromium con el paquete minificado servido: las cinco pruebas de
-  `check-client.mjs` pasan con los mismos pasos de Lua (103/175/159/97/376).
-- Todavía no es el default: `SEIS_TONOS_MINIFY=1 node scripts/build-client.mjs`
-  lo activa en el build. Para hacerlo fijo hay que decidir si el archivo
-  generado sigue siendo legible (argumento en contra: el bundle sin minificar
-  sirve para leer qué se mandó al navegador).
+- Con el juego dentro: 222 076 → **144 785 bytes** (−34,8 %) y 49 708 →
+  **34 902** con gzip −9 (−29,8 %). El build informa de los dos números; el
+  segundo se mide enlazando otra vez **sin** recorte, no se estima.
+- **Es el default.** `build-client.mjs` pasa `minificar` al enlazado como
+  `recorta`, y `bundle.mjs` lo aplica **cuerpo a cuerpo y después de analizar
+  cada módulo**: el armazón (cabecera `/* ----- rt/x.js ----- */` + IIFE) queda
+  intacto, que es lo que `check-lua.mjs` cuenta para probar que hay un bloque por
+  módulo anunciado. Recortar el bundle ya enlazado dejaba esa comprobación a
+  ciegas; recortar los cuerpos antes de enlazar rompía la lectura de `import`
+  («no entiende el final de import {LuaHost}from…»). Los dos fallos salieron al
+  hacerlo por defecto y fallan ruidosamente.
+- `SEIS_TONOS_MINIFY=0 node scripts/build-client.mjs` devuelve el paquete
+  legible, con la sangría del TypeScript original, para leer qué se mandó al
+  navegador. Es un archivo en los dos casos.
+- `node scripts/build-client.mjs` es reproducible: el mismo árbol da el mismo
+  `page.js` byte a byte (y el mismo hash), con recorte o sin él.
 
 ## El prelude de JavaScript (`lua/jsrt.lua`) y el traductor JS → Lua
 
@@ -509,6 +518,22 @@ recortado es idéntica, y que los dos **se ejecutan igual** en un `vm`.
   escribe en `.qin-estado`, que `lua/qin.lua` dibuja sólo cuando el paquete existe.
   El punto elegido se guarda en `store` (localStorage) y se recupera al abrir: es
   lo que destapó el error de `tonumber(nil)`.
+- `ritmo.lua` — el juego de las notas que caen, sobre las mismas tres piezas de
+  `partitura.lua`: cada nota baja por la calle de su cuerda y hay que pulsar su
+  tecla `1`–`7` al cruzar la línea. Ventana de ±240 ms, racha y mejor tanto en
+  `store` (`qin.ritmo.mejor`). El acierto y el fallo suenan igual: está para
+  aprenderse la melodía, no para aprobar. Se para al ocultar la pestaña.
+  - **Una escritura de estilo por cuadro, no una por nota**: `lua/ritmo.lua`
+    escribe el instante de golpe de cada nota en `--t` (en el build) y el
+    programa escribe un solo número en `.rcaja`, `--reloj`; la posición la
+    calcula CSS con una resta. En el HTML no hay ni una coordenada.
+  - Los cuatro números del marcador se enlazan una vez: buscarlos con `dom.query`
+    cada cuadro costaba cuatro consultas por cuadro (medido en el tope de pasos).
+  - `pendiente` avanza por la lista ordenada por tiempo para contar los fallos:
+    una vez por nota, no repasando la pista en cada cuadro.
+  - Sin el paquete, el tablero es una fila de fichas enlaces (`audio/qin-S-4.wav`)
+    que suenan al pulsarlas, y la pista elegida se ve con `:has()`. Se lee como
+    partitura, no como juego roto.
 - La llave es `lua/client.lua`: `enabled()`, `head()` (la única `<script>` del
   documento), `css()` (lo que no tiene sentido en la versión estática) y
   `summary()` (el pie de página dice de dónde sale el JS).

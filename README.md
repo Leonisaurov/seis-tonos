@@ -16,8 +16,9 @@ y el sitio se abrió.
 Que esté escrita en Lua no significa que la página no pueda llevar JavaScript: los
 programas de la página se escriben también en Lua (`client/*.lua`) y se **traducen a
 JavaScript** en el build (`src/emit.ts`). Así el guqin suena al barrerlo con el dedo, la
-partitura se reproduce sola y las teclas `1`–`7` tocan las cuerdas. La versión **sin**
-JavaScript sigue existiendo y es idéntica byte a byte salvo los cinco sitios que preguntan
+partitura se reproduce sola y las teclas `1`–`7` tocan las cuerdas (y las notas del
+juego caen por su calle). La versión **sin**
+JavaScript sigue existiendo y es idéntica byte a byte salvo los seis sitios que preguntan
 si el paquete está activo: se apaga con `SEIS_TONOS_STATIC=1` en el build (o
 `node scripts/publish-pages.mjs --static`, que es justo lo que comprueba `check-lua.mjs` en
 cada una de las tres páginas).
@@ -145,7 +146,7 @@ un gesto verdadero.
 falla si la versión estática lleva una etiqueta `<script>`, si la
 versión en vivo lleva más de una, si faltan los seis tonos o los doce contornos, si
 el paquete traducido pasa de su presupuesto, o si las dos variantes dejan de ser
-**la misma página** fuera de los cinco sitios que preguntan a `client.enabled()`.
+**la misma página** fuera de los seis sitios que preguntan a `client.enabled()`.
 Comprueba también el presupuesto del paquete (un archivo, con gzip medido), que el
 enlazado no deje `import`/`export` sueltos, y que los nombres de paso de
 `.github/workflows` no rompan el YAML con un dos puntos sin comillas —error que sube
