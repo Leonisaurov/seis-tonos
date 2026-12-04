@@ -32,7 +32,7 @@ export type JPat =
   | { k: "arr"; items: Array<JPat | null> }
   | { k: "obj"; props: Array<{ key: JExpr; computed: boolean; pat: JPat }> };
 
-export type JArg = { spread: boolean; e: JExpr };
+export type JArg = { spread: boolean; e: JExpr; /** hoyo de `[1,,3]`: ranura sin valor */ hueco?: boolean };
 
 export interface JFn {
   k: "fn";
@@ -375,6 +375,7 @@ class Parser {
       this.i++;
       const items: Array<JPat | null> = [];
       while (!this.es("]")) {
+        if (this.fin) this.err("fin del archivo donde tocaba ']' (programa truncado)");
         if (this.es(",")) {
           this.i++;
           items.push(null);
@@ -395,6 +396,7 @@ class Parser {
       this.i++;
       const props: Array<{ key: JExpr; computed: boolean; pat: JPat }> = [];
       while (!this.es("}")) {
+        if (this.fin) this.err("fin del archivo donde tocaba '}' (programa truncado)");
         if (this.es("...")) {
           this.i++;
           props.push({ key: { k: "undef", line: t.line }, computed: false, pat: { k: "rest", pat: this.patron(decl) } });
@@ -601,7 +603,12 @@ class Parser {
       }
       this.come(":");
       const body: JStat[] = [];
-      while (!this.es("}") && !this.kw("case") && !this.kw("default")) body.push(this.sentencia());
+      while (!this.es("}") && !this.kw("case") && !this.kw("default")) {
+        // Sin esta guarda el bucle no avanza nunca sobre un archivo truncado
+        // (`switch (1) { case 2:`) y el parser se come el heap entero.
+        if (this.fin) this.err("fin del archivo dentro de un `case` (programa truncado)");
+        body.push(this.sentencia());
+      }
       cases.push({ test: prueba, body });
     }
     this.i++;
@@ -725,6 +732,7 @@ class Parser {
     this.come("(");
     const params: JPat[] = [];
     while (!this.es(")")) {
+      if (this.fin) this.err("fin del archivo donde tocaba ')' (programa truncado)");
       if (this.es("...")) {
         this.i++;
         params.push({ k: "rest", pat: this.patron(false) });
@@ -904,6 +912,7 @@ class Parser {
     this.come("(");
     const params: JPat[] = [];
     while (!this.es(")")) {
+      if (this.fin) this.err("fin del archivo donde tocaba ')' (programa truncado)");
       if (this.es("...")) {
         this.i++;
         params.push({ k: "rest", pat: this.patron(false) });
@@ -976,9 +985,14 @@ class Parser {
       // `new a.b(c)` es `new (a.b)(c)`: aquí los paréntesis son los argumentos
       // del constructor, no una llamada, así que el encadenado para en `.`/`[]`.
       const objetivo = this.miembros(this.primary(), false, true);
-      const args = this.es("(") ? this.listaArgs() : [];
+      const conParentesis = this.es("(");
+      const args = conParentesis ? this.listaArgs() : [];
+      let nuevo: JExpr = { k: "new", callee: objetivo, args, line: t.line };
+      // Con paréntesis, `new C(1).m` es `(new C(1)).m` y la cadena postfix
+      // sigue; sin ellos (`new C.m`) `new` se come toda la cadena.
+      if (conParentesis) nuevo = this.miembros(nuevo, false);
       void esSuper;
-      return { k: "new", callee: objetivo, args, line: t.line };
+      return nuevo;
     }
     return this.postfix();
   }
@@ -1002,6 +1016,7 @@ class Parser {
     this.come("(");
     const args: JArg[] = [];
     while (!this.es(")")) {
+      if (this.fin) this.err("fin del archivo donde tocaba ')' (programa truncado)");
       if (this.es("...")) {
         this.i++;
         args.push({ spread: true, e: this.asignacion() });
@@ -1171,9 +1186,14 @@ class Parser {
         this.i++;
         const items: JArg[] = [];
         while (!this.es("]")) {
+          if (this.fin) this.err("fin del archivo donde tocaba ']' (programa truncado)");
           if (this.es(",")) {
             this.i++;
-            continue; // hoyo en el literal de arreglo
+            // Hoyo de verdad (`[1,,3].length` es 3): se apunta como ranura sin
+            // valor, no se ignora, o el arreglo sale más corto y `join`/`map`
+            // dan otra cosa. La coma final (`[1,2,]`) no llega aquí.
+            items.push({ spread: false, hueco: true, e: { k: "undef", line: this.peek().line } });
+            continue;
           }
           if (this.es("...")) {
             this.i++;

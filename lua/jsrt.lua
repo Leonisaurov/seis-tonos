@@ -2313,6 +2313,11 @@ local function indiceInstancia(inst, k)
   local C = getmetatable(inst)
   local v, donde = buscaEnClase(C, k)
   if v == nil then return nil end
+  -- `constructor` NO se enlaza: en JavaScript es el valor tal cual
+  -- (`e.constructor === TypeError`, `C.prototype.constructor === C`) y llamarlo
+  -- no pasa el receptor. Enlazada rompa la identidad y perda el nombre
+  -- (`e.constructor.name` sala vaco).
+  if k == "constructor" then return v end
   if type(v) == "function" then return enlazada(v, inst, donde) end
   return v
 end
@@ -2661,6 +2666,10 @@ end
 function ErrorBase:valueOf() return J.str(self) end
 ErrorBase.stack = ""
 ErrorBase:fin()
+-- `e.constructor.name` tiene que dar el nombre de la clase. El constructor que
+-- fabrica `J.clase` es una funcin annima y `Function.prototype.name` sala vaco;
+-- se renombra aqu, que es donde se conoce el nombre de cada clase de error.
+escribeFunc(rawget(ErrorBase, "constructor"), "name", "Error")
 
 local CLASES_ERROR = { Error = ErrorBase }
 
@@ -2670,6 +2679,7 @@ local function subError(nombre)
   end)
   C.name = nombre
   C:fin()
+  escribeFunc(rawget(C, "constructor"), "name", nombre)
   CLASES_ERROR[nombre] = C
   return C
 end
