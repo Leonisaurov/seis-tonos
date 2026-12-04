@@ -149,6 +149,13 @@ export class LuaHost {
     this.nextTimeCheck = this.steps;
   }
 
+  /**
+   * Frontera C: `true` mientras una función de la biblioteca llama a código Lua.
+   * `applyInner` la consume y la deja en `enC` (lo que miran las nativas).
+   */
+  fronteraC = false;
+  enC = false;
+
   newTable(arr: LuaValue[] = []): LuaTable {
     const t = new LuaTable(++this.tableSeq);
     t.arr = arr;
@@ -469,6 +476,7 @@ export class LuaHost {
   // -------------------------------------------------------------- llamadas
 
   callValue(fn: LuaValue, args: LuaValue[]): LuaValue[] {
+    this.fronteraC = true;
     const g = this.apply(fn, args);
     const r = g.next();
     if (!r.done) throw luaCCallError("attempt to yield across a C-call boundary");
@@ -486,6 +494,8 @@ export class LuaHost {
 
   *applyInner(fn: LuaValue, args: LuaValue[], hint = ""): Gen<LuaValue[]> {
     this.tick();
+    this.enC = this.fronteraC;
+    this.fronteraC = false;
     if (!isFunction(fn)) {
       const mm = this.metaOf(fn, "__call");
       if (mm !== null) return yield* this.apply(mm, [fn, ...args]);
@@ -517,9 +527,53 @@ export class LuaHost {
   //     cierres siguientes lo reciben como segundo argumento, y al salir del
   //     bloque se propaga el ÚLTIMO error.
   //
-  // `closeList` (código traducido síncrono), `closeListG` (código traducido en
-  // generador, donde un `__close` puede ceder) y `closeScopeOf` (walk-AST) son
-  // tres caminos sobre la misma regla; la regla vive aquí, no tres veces.
+  // `closeList` (traducido síncrono), `closeListG` (traducido en generador),
+  // `closeScopeOf` (walk-AST) y `drenar` son cuatro caminos de una regla medida
+  // contra el binario y escrita en AGENTS: un error que huye de una corrutina sin
+  // frontera protegida no corre ningún `__close`; esperan en `thread.closing` a
+  // `coroutine.close`, con el mensaje de muerte como error en vuelo.
+
+  /**
+   * Si hay error en vuelo y el hilo actual es una corrutina sin llamadas
+   * protegidas vivas, mueve los valores a `thread.closing` (en orden de cierre)
+   * y devuelve `true`: ahí no se cierra. En el main y dentro de `pcall`/`xpcall`
+   * los cierres corren. Los tres caminos llaman aquí, por eso la regla no está
+   * tres veces.
+   */
+  aplaza(huyendo: boolean, valores: LuaValue[]): boolean {
+    const t = huyendo ? this.current : null;
+    if (t === null || t === this.mainThread || t.pcalls > 0) return false;
+    for (let i = valores.length - 1; i >= 0; i--) t.closing.push(valores[i]);
+    return true;
+  }
+
+  /**
+   * Corre los `<close>` aplazados de un hilo, del interior al exterior, con `err`
+   * como error en vuelo; si uno falla, los siguientes reciben su error. Es
+   * frontera protegida (no aplaza). Devuelve el último error en vuelo o `null`.
+   */
+  drenar(thread: LuaThread, err: LuaValue | null): LuaValue | null {
+    let actual = err;
+    let ultimo: LuaValue | null = null;
+    const anterior = this.current;
+    const linea = this.currentLine;
+    this.current = thread;
+    try {
+      while (thread.closing.length) {
+        const cola = thread.closing.splice(0, thread.closing.length);
+        for (const v of cola) {
+          const r = this.cierra(v, actual);
+          if (r === null) continue;
+          ultimo = r.valor;
+          actual = r.valor;
+        }
+      }
+    } finally {
+      this.current = anterior;
+      this.currentLine = linea;
+    }
+    return ultimo;
+  }
 
   /** El check de `checkclosemth` al declarar `local x <close> = v`. */
   closable(v: LuaValue, name: string): LuaValue {
@@ -538,9 +592,10 @@ export class LuaHost {
    * `coroutine.close` puede llamar a los cierres pendientes de un hilo
    * suspendido sin cerrar dos veces al terminar el `finally`.
    */
-  closeList(list: LuaValue[], err: LuaValue | null): unknown {
+  closeList(list: LuaValue[], err: LuaValue | null, huyendo = false): unknown {
     if (!list.length) return null;
     const cola = list.splice(0, list.length);
+    if (this.aplaza(huyendo, cola)) return null;
     let actual = err;
     let propagar: unknown = null;
     for (let i = cola.length - 1; i >= 0; i--) {
@@ -553,9 +608,10 @@ export class LuaHost {
   }
 
   /** La versión cedente: bloques `<close>` dentro de una corutina traducida. */
-  *closeListG(list: LuaValue[], err: LuaValue | null): Gen<unknown> {
+  *closeListG(list: LuaValue[], err: LuaValue | null, huyendo = false): Gen<unknown> {
     if (!list.length) return null;
     const cola = list.splice(0, list.length);
+    if (this.aplaza(huyendo, cola)) return null;
     let actual = err;
     let propagar: unknown = null;
     for (let i = cola.length - 1; i >= 0; i--) {
@@ -597,15 +653,21 @@ export class LuaHost {
    * `err` es el error en curso (o null si la salida es normal), como en Lua.
    * Devuelve el error que hay que propagar en lugar del original, o `null`.
    */
-  *closeScope(sc: Scope, err: LuaValue): Gen<unknown> {
+  *closeScope(sc: Scope, err: LuaValue, huyendo = false): Gen<unknown> {
     const list = sc.toClose;
     if (!list.length) return null;
     sc.toClose = [];
-    return yield* this.closeScopeOf(sc, list, err);
+    return yield* this.closeScopeOf(sc, list, err, huyendo);
   }
 
   /** Cierra una lista concreta de locales `<close>`. */
-  *closeScopeOf(_sc: Scope, list: { name: string; value: LuaValue }[], err: LuaValue): Gen<unknown> {
+  *closeScopeOf(
+    _sc: Scope,
+    list: { name: string; value: LuaValue }[],
+    err: LuaValue,
+    huyendo = false,
+  ): Gen<unknown> {
+    if (this.aplaza(huyendo, list.map((e) => e.value))) return null;
     let actual = err;
     let propagar: unknown = null;
     for (let i = list.length - 1; i >= 0; i--) {
@@ -683,16 +745,22 @@ export class LuaHost {
 
 
   protectedCall(fn: LuaValue, args: LuaValue[]): { ok: boolean; values: LuaValue[] } {
+    const hilo = this.current;
+    hilo.pcalls++;
+    this.fronteraC = true;
     try {
       return { ok: true, values: this.callValue(fn, args) };
     } catch (err) {
       return { ok: false, values: [this.errorValue(err)] };
+    } finally {
+      hilo.pcalls--;
     }
   }
 
   errorValue(err: unknown): LuaValue {
     if (err instanceof LuaError) {
-      if (err.value !== undefined && err.value !== null) return err.value as LuaValue;
+      // `error(nil, 0)` propaga nil, no el mensaje: `null` fue puesto a propósito.
+      if (err.value !== undefined) return err.value as LuaValue;
       return err.message;
     }
     if (err instanceof RangeError) return "stack overflow";

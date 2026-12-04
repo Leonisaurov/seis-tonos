@@ -88,7 +88,13 @@ export class Interpreter extends LuaHost {
       // El `finally` es tambien el camino de `gen.return()`, que es como
       // `coroutine.close` corta una corutina suspendida: las `<close>` que
       // quedaron abiertas se tienen que cerrar ahi tambien.
-      const nuevo = yield* this.closeScope(sc, fallo === null ? null : this.errorValue(fallo));
+      // Con error en vuelo y sin frontera protegida en el hilo, `closeScope`
+      // no cierra: aplaza (regla de `lua_resume`, ver `LuaHost.aplaza`).
+      const nuevo = yield* this.closeScope(
+        sc,
+        fallo === null ? null : this.errorValue(fallo),
+        fallo !== null,
+      );
       if (nuevo !== null) throw nuevo;
       if (fallo !== null) throw fallo;
     }
@@ -147,7 +153,12 @@ export class Interpreter extends LuaHost {
       // este bloque: quien lo reutiliza (el `repeat`, el bucle generic) cierra
       // lo suyo aparte.
       const closed = sc.toClose.splice(mark);
-      const nuevo = yield* this.closeScopeOf(sc, closed, fallo === null ? null : this.errorValue(fallo));
+      const nuevo = yield* this.closeScopeOf(
+        sc,
+        closed,
+        fallo === null ? null : this.errorValue(fallo),
+        fallo !== null,
+      );
       if (nuevo !== null) throw nuevo;
       if (fallo !== null) throw fallo;
     }

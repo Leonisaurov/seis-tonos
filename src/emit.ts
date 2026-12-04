@@ -471,7 +471,7 @@ class Translator {
    *   ```js
    *   const _$c3 = [];
    *   try { ...cuerpo... }
-   *   catch (_$err) { _$t[7] = H.closeList(_$c3, _$err); throw _$t[7] === null ? _$err : _$t[7]; }
+   *   catch (_$err) { _$t[7] = H.closeList(_$c3, H.errorValue(_$err), true); throw _$t[7] === null ? _$err : _$t[7]; }
    *   finally { _$t[8] = H.closeList(_$c3, null); if (_$t[8] !== null) throw _$t[8]; }
    *   ```
    *
@@ -504,7 +504,12 @@ class Translator {
     // `luaG_runerror` pone la posicion al lanzar, y `__close` recibe el mensaje
     // ya compuesto.
     this.emit("_$err = H.atError(_$err);");
-    this.emit(`${val} = ${cierra ? `yield* H.closeListG(${c}, H.errorValue(_$err))` : `H.closeList(${c}, H.errorValue(_$err))`};`);
+    // El tercer argumento dice que hay un error en vuelo: `closeList` lo mira
+    // para decidir si cierra o si aplaza (un hilo que muere sin frontera
+    // protegida deja los `<close>` pendientes, como `lua_resume`).
+    this.emit(
+      `${val} = ${cierra ? `yield* H.closeListG(${c}, H.errorValue(_$err), true)` : `H.closeList(${c}, H.errorValue(_$err), true)`};`,
+    );
     this.emit(`throw ${val} === null ? _$err : ${val};`);
     this.ind--;
     this.emit("} finally {");

@@ -46,11 +46,11 @@ Pages) o no ejecutando `node scripts/build-client.mjs`.
 - El intérprete es Lua 5.4 completo (trece librerías, `goto`, `<const>`,
   `<close>`, corrutinas que suspenden a través de `pcall`). Los enteros son
   `bigint` y los flotantes `number`; las cadenas son bytes UTF-8.
-- Las pruebas diferenciales son `node scripts/test-lua.mjs` (**194 casos** contra
-  el Lua 5.4 oficial; `LUA_BIN` si el binario está en otro sitio): 181 correctas y
+- Las pruebas diferenciales son `node scripts/test-lua.mjs` (**228 casos** contra
+  el Lua 5.4 oficial; `LUA_BIN` si el binario está en otro sitio): 215 correctas y
   13 marcados `skip`, que sólo ejecuta el traductor.
   `node scripts/test-js.mjs` hace lo mismo con el código **traducido a JS**
-  (**189/189** idénticos a la referencia, con 5 rechazos esperados) y
+  (**223/223** idénticos a la referencia, con 5 rechazos esperados) y
   `node scripts/test-dom.mjs` prueba el
   puente de DOM contra un DOM de juguete, sin navegador, pasándole los
   `client/*.lua` de verdad.
@@ -65,7 +65,10 @@ Pages) o no ejecutando `node scripts/build-client.mjs`.
   import que no resuelve, export inexistente, `import * as`, `export default` o
   círculos: no enlaza a medias.
 - `node scripts/check-lua.mjs` tiene dos comprobaciones que ya han mordido:
-  el **presupuesto** del paquete (1 archivo, tope de bytes con gzip incluido) y
+  el **presupuesto** del paquete (1 archivo, tope de bytes con gzip incluido;
+  `TOPE_BYTES` está en 204 000 sobre ~144 800 de hoy con el recorte por defecto —
+  se subió desde 200 000 cuando llegó el `<close>` aplazado, y el minificador
+  devolvió el margen) y
   la **equivalencia** de los dos modos, que normaliza los seis
   sitios con permiso de diferir y exige que el resto del documento sea idéntico
   byte a byte. Si alguien añade un séptimo sitio dependiente de JS, falla.
@@ -241,7 +244,7 @@ hacen nada) y `win`/`ventana`.
 ### Comprobaciones
 
 - `node scripts/test-js.mjs` — los mismos casos de `lua-cases.mjs`, traducidos y
-  ejecutados con `LuaHost`, comparados con el Lua 5.4 oficial: **189/189** con
+  ejecutados con `LuaHost`, comparados con el Lua 5.4 oficial: **223/223** con
   salida idéntica (más 5 rechazos esperados: 2× `load`, el `goto` que cruza un
   local, y 2× `yield` que alcanza un metamétodo por función conocida o por
   parámetro). Al comparar se normalizan las direcciones `0x…` de
@@ -275,23 +278,59 @@ hacen nada) y `win`/`ventana`.
   coincide.
 - Rendimiento: bucle de 3 M sin corrutinas 152 ms traducido (no es generador); 1 M
   de `yield`/`resume` 877 ms traducido frente a 4 300 ms interpretado.
-- **Divergencia encontrada al integrar (en los dos motores, sin arreglar):** cuando
-  un error **escapa del cuerpo de una corrutina**, el binario **no corre ningún
-  `__close` en ese momento** —los deja pendientes— y aquí sí. Medido contra el
-  binario (`/tmp/cierre-dif.lua`): tras `resume` que muere por error no se imprime
-  nada; una `coroutine.close(co)` posterior sobre ese hilo **ya muerto** sí corre
-  los cierres, del interior al exterior, pasando a cada `__close` el mensaje con el
-  que murió la corrutina como segundo argumento, y devuelve `(false, mensaje)`
-  (aridad 2); la segunda `coroutine.close` devuelve `(true)` (aridad 1): el hilo ya
-  está reiniciado. O sea: el cierre no se pierde, se **aplaza** sobre el hilo. Los
-  tres casos que hay que distinguir: `pcall(g)` dentro del cuerpo (cierra al
-  instante ✓), error que sale del cuerpo (no cierra ahí ✓) y `coroutine.close`
-  (cierra ✓). Además `cannot resume dead coroutine` lanzado desde un iterador `for`
-  pierde la posición (`stdin:5: …`). Arreglar en `luaHost`/`luaLibs`/`interp` y
-  casearlo: en el camino traducido el cierre sale por `gen.throw()`, que sí corre
-  los `finally` del generador; hace falta una marca en el hilo («muriendo con este
-  error») que haga a `closeList`/`closeListG`/`closeScope` **guardar** el pendiente
-  en vez de ejecutarlo, y que `coroutine.close` lo vacíe con ese mensaje.
+- **`<close>` aplazado cuando el error huye del cuerpo (arreglado, medido contra
+  el binario):** `lua_resume` corre con `luaD_rawrunprotected`, **no** con
+  `luaD_pcall`, así que su ruta de error no llama a `lua_closethread`: un error que
+  sale del cuerpo de una corrutina **no corre ningún `__close`**, los deja
+  pendientes *sobre el hilo*. Los tres casos, y así están:
+
+  · `pcall(g)` dentro del cuerpo → cierra al instante en la frontera (`luaB_pcall`
+    sí es `luaD_pcall`);
+  · error que sale del cuerpo → no cierra nada: `LuaHost.aplaza` mueve los valores
+    a `thread.closing` (orden interior→exterior) y guarda el mensaje en
+    `thread.error` con `thread.muere`;
+  · `coroutine.close` de ese hilo muerto → los corre con ese mensaje como error en
+    vuelo, **sustituyéndolo** si alguno falla, y devuelve `(false, mensaje)`
+    (aridad 2); la segunda vez el hilo ya está reiniciado → `(true)` (aridad 1).
+
+  El contador que lo decide es `LuaThread.pcalls` (vivas de `pcall`/`xpcall` en el
+  hilo): con `pcalls > 0` hay frontera donde cerrar y no se aplaza. En el
+  traducido la marca llega porque `conCierres` pasa `true` a `closeList` sólo en el
+  `catch` (el `finally` es el camino normal y cierra siempre) — y como un error
+  propagado SÍ recorre los `finally` de los generadores, el orden interior→exterior
+  sale solo. `coroutine.wrap` sí drena al instante (`luaB_auxwrap` llama a
+  `lua_closethread`): los `__close` reciben el mensaje tal como mató al hilo, y la
+  posición del *llamador* se añade después, sólo si el valor es cadena. La GC no
+  corre pendientes: un hilo muerto que nadie cierra no cierra nada (medido, con dos
+  `collectgarbage("collect")` y `__gc` y `__close` juntos).
+
+  Los casos están en `scripts/lua-cases.mjs` (familias `aplazado:` y `posicion:`).
+  Los `print` de esos casos no pueden mostrar el hilo ni una tabla: `test-lua.mjs`
+  compara stdout sin normalizar direcciones, así que se imprime `#r`, `r[2]` y
+  `coroutine.status(co)` en vez de `{coroutine.close(co)}`.
+
+- **Divergencia que queda en el camino traducido (documentada con `expectJs`, no
+  arreglada):** un `__close` que **cede** en la frontera de un `pcall` debe
+  suspender la corrutina (`CIST_CLSRET`); el walk-AST lo hace igual que el binario,
+  pero el traducido saca `attempt to yield across a C-call boundary` porque
+  `emitYield` no sabe que ese cierre puede ceder — la procedencia del cedente
+  entra por el *valor devuelto* por una función (`clY()` devuelve la tabla con su
+  `__close`), no por un `yield` visible en el flujo. Es el mismo límite de los dos
+  rechazos de `__index`, con la diferencia de que aquí no se puede rechazar: el
+  chunk compila y corre. Arreglarlo pide que `emitYield` marque toda función con un
+  bloque `<close>` (hoy `client/*.lua` no tiene ninguno, así que el coste en el
+  paquete sería cero), y no se hizo en este arreglo para no mezclar las dos cosas.
+
+- **La posición en los errores de corrutina** (el otro defecto que había aquí):
+  `atError` ya ponía `stdin:N:` en `cannot resume dead coroutine`; lo que faltaba
+  era `coroutine.wrap`, que en `luaB_auxwrap` escribe `luaL_where(L, 1)` delante
+  **sólo si el llamador es código Lua** y **sólo si el error es cadena** (una tabla
+  de `error({t=1}, 0)` pasa tal cual, por eso `pcall(w)` puede devolver una tabla).
+  Para saber lo primero el host lleva `fronteraC`/`enC`: lo marcan `callValue` y
+  `pcall`/`xpcall` al entrar, y lo consume `applyInner`. Con esto el iterador `for`
+  sobre un `wrap` agotado da `stdin:41: cannot resume dead coroutine` como el
+  binario.
+
 - `node scripts/test-dom.mjs` — DOM de juguete (elementos, burbujeo de eventos,
   reloj falso, `Audio`, `localStorage`) e instala el puente de verdad sobre un
   `LuaHost`. Corre los `client/*.lua` traducidos: el barrido de 7 cuerdas y el

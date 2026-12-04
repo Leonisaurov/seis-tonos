@@ -135,30 +135,43 @@ function installBase(I: LuaHost) {
 
   put("pcall", function* (args) {
     const fn = args[0] ?? null;
+    // `luaB_pcall` es `luaD_pcall`: frontera protegida, donde Lua sí cierra;
+    // mientras vive nada se aplaza (`LuaHost.aplaza`).
+    const hilo = I.current;
+    hilo.pcalls++;
+    I.fronteraC = true;
     try {
       const values = yield* I.apply(fn, args.slice(1));
       return [true, ...values];
     } catch (err) {
       if (err instanceof LuaExit) throw err;
       return [false, I.errorValue(err)];
+    } finally {
+      hilo.pcalls--;
     }
   });
 
   put("xpcall", function* (args) {
     const fn = args[0] ?? null;
     const handler = args[1] ?? null;
+    const hilo = I.current;
+    hilo.pcalls++;
+    I.fronteraC = true;
     try {
       const values = yield* I.apply(fn, args.slice(2));
       return [true, ...values];
     } catch (err) {
       if (err instanceof LuaExit) throw err;
       let original: LuaValue[];
+      I.fronteraC = true;
       try {
         original = yield* I.apply(handler, [I.errorValue(err)]);
       } catch {
         return [false, "error in error handling"];
       }
       return [false, original[0] ?? null];
+    } finally {
+      hilo.pcalls--;
     }
   });
 

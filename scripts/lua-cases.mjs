@@ -281,6 +281,421 @@ línea 2]], [==[con ]] dentro]==])`),
   t("mutuos (compilado)", `local par, impar function par(n) if n == 0 then return true end return impar(n-1) end function impar(n) if n == 0 then return false end return par(n-1) end print(par(501), impar(501))`, { skip: true }),
   t("tabla con metamétodo __index (compilado)", `local base = {x=1} local t = setmetatable({}, {__index=base}) print(t.x, t.y)`, { skip: true }),
   t("pila propia de Lua (compilado)", `local t = {} for i = 1, 4000 do t[i] = i end local s = 0 for _, v in ipairs(t) do s = s + v end print(s)`, { skip: true }),
+
+  // ------------------------------------------------- <close> sobre corrutinas
+  /*
+    La regla, medida contra el binario (`/tmp/close-plow/exp1..7.lua`):
+
+      1. `pcall` dentro del cuerpo: el cierre corre en ese instante, con el
+         mensaje como error en vuelo;
+      2. error que sale del cuerpo sin frontera protegida: NO corre ninguno.
+         `lua_resume` va por `luaD_rawrunprotected`, no por `luaD_pcall`, y su
+         ruta de error no llama a `lua_closethread`; los valores quedan
+         pendientes sobre el hilo, del interior al exterior, con ese mensaje;
+      3. `coroutine.close` sobre ese hilo muerto los corre con el mensaje de
+         muerte y devuelve `(false, mensaje)` — aridad 2; la segunda vez ya está
+         reiniciado y devuelve `(true)` — aridad 1.
+
+    Los casos `posicion:` van aparte porque son el otro defecto anotado en el
+    brief: `cannot resume dead coroutine` sin posición cuando lo lanza un
+    iterador `for`.
+  */
+  t("aplazado: huir del cuerpo no cierra, close sí", `
+local function cl(n) return setmetatable({}, {__close=function(_, e) print("  cierra", n, type(e), tostring(e)) end}) end
+local co = coroutine.create(function() local a <close> = cl("a") error("boom") end)
+print("R", coroutine.resume(co))
+print("entre resume y close no hay nada")
+local r = {coroutine.close(co)}
+print("close#1:", #r, table.unpack(r))
+local r2 = {coroutine.close(co)}
+print("close#2:", #r2, table.unpack(r2), coroutine.status(co))
+`),
+  t("aplazado: anidado, del interior al exterior", `
+local function cl(n) return setmetatable({}, {__close=function(_, e) print("  cierra", n, tostring(e)) end}) end
+local function g() local c <close> = cl("c") error("boom desde g") end
+local co = coroutine.create(function() local a <close> = cl("a") g() end)
+print("R", coroutine.resume(co))
+local r317 = {coroutine.close(co)}
+print("close:", #r317, r317[2], coroutine.status(co))
+`),
+  t("aplazado: dos closers por bloque y dos hilos", `
+local function cl(n) return setmetatable({}, {__close=function(_, e) print("x", n, tostring(e)) end}) end
+local uno = coroutine.create(function()
+  local a <close> = cl("a")
+  local b <close> = cl("b")
+  local t = {1}
+  for _, v in ipairs(t) do local h <close> = cl("h") error("salgo del for") end
+end)
+print(coroutine.resume(uno))
+print(coroutine.close(uno))
+local otro = coroutine.create(function()
+  local k <close> = cl("k")
+  while true do local m <close> = cl("m") error("desde while") end
+end)
+print(coroutine.resume(otro))
+print(coroutine.close(otro))
+print(coroutine.close(otro))
+`),
+  t("aplazado: __close que falla sobre hilo muerto", `
+local function cl(n) return setmetatable({}, {__close=function(_, e) print("  cierra", n, tostring(e)) end}) end
+local function mala(n) return setmetatable({}, {__close=function() print("  cierra", n, "y falla") error("fallo-" .. n) end}) end
+local co = coroutine.create(function()
+  local a <close> = cl("a")
+  local b <close> = mala("b")
+  local c <close> = cl("c")
+  error("muere")
+end)
+print("R", coroutine.resume(co))
+local r = {coroutine.close(co)}
+print("close:", #r, table.unpack(r))
+local r2 = {coroutine.close(co)}
+print("close de nuevo:", #r2, table.unpack(r2))
+`),
+  t("aplazado: __close que cede sobre hilo muerto", `
+local co = coroutine.create(function()
+  local a <close> = setmetatable({}, {__close=function() coroutine.yield("no puedo ceder") end})
+  error("muere")
+end)
+print("R", coroutine.resume(co))
+print("close:", pcall(coroutine.close, co))
+print("status:", coroutine.status(co))
+`),
+  t("aplazado: el valor de muerte es una tabla", `
+local co = coroutine.create(function()
+  local t <close> = setmetatable({}, {__close=function(_, e) print("  cierra:", type(e), e and e.code) end})
+  error({code = 42}, 0)
+end)
+do local ok, e = coroutine.resume(co) print("R", ok, type(e), e and e.code) end
+local r = {coroutine.close(co)}
+print("close:", #r, type(r[2]), r[2] and r[2].code)
+local r3 = {coroutine.close(co)}
+print("close de nuevo:", #r3, r3[2], coroutine.status(co))
+`),
+  t("aplazado: error(nil, 0) deja nil pendiente", `
+local co = coroutine.create(function()
+  local a <close> = setmetatable({}, {__close=function(_, e) print("  cierra:", type(e), tostring(e)) end})
+  error(nil, 0)
+end)
+print("R", coroutine.resume(co))
+local r = {coroutine.close(co)}
+print("close:", #r, table.unpack(r))
+`),
+  t("aplazado: pcall dentro del cuerpo cierra, fuera no", `
+local function cl(n) return setmetatable({}, {__close=function(_, e) print("  cierra", n, type(e), tostring(e)) end}) end
+local co = coroutine.create(function()
+  local fuera <close> = cl("fuera")
+  local ok = pcall(function() local dentro <close> = cl("dentro") error("dentro5") end)
+  print("  capturado", ok)
+  error("boom")
+end)
+print("R", coroutine.resume(co))
+local r389 = {coroutine.close(co)}
+print("close:", #r389, r389[2], coroutine.status(co))
+`),
+  t("aplazado: pcalls anidados, el cierre espera al mas externo", `
+local function cl(n) return setmetatable({}, {__close=function(_, e) print("  cierra", n, tostring(e)) end}) end
+local co = coroutine.create(function()
+  pcall(function()
+    pcall(function()
+      local a <close> = cl("a")
+      error("x")
+    end)
+    print("  intermedio")
+  end)
+  print("  exterior")
+end)
+print(coroutine.resume(co))
+print(coroutine.status(co))
+`),
+  t("aplazado: hilo muerto que nadie cierra no cierra nada", `
+local function cl(n) return setmetatable({}, {__close=function() print("  cierra", n) end}) end
+local co = coroutine.create(function() local a <close> = cl("a") error("boom") end)
+print(coroutine.resume(co))
+co = nil
+collectgarbage("collect")
+collectgarbage("collect")
+print("  ni uno: la GC no corre __close")
+`),
+  t("aplazado: coroutine.wrap sí cierra al instante", `
+local function cl(n) return setmetatable({}, {__close=function(_, e) print("  cierra", n, tostring(e)) end}) end
+local w = coroutine.wrap(function() local a <close> = cl("a") error("boom") end)
+print("pcall:", pcall(w))
+local virgen = coroutine.create(function() end)
+local r420 = {coroutine.close(virgen)}
+print("close de uno nuevo:", #r420, r420[2], coroutine.status(virgen), coroutine.status(virgen))
+`),
+  t("aplazado: resume de hilo muerto no corre los pendientes", `
+local function cl(n) return setmetatable({}, {__close=function(_, e) print("  cierra", n, tostring(e)) end}) end
+local co = coroutine.create(function() local a <close> = cl("a") error("boom") end)
+print("R1", coroutine.resume(co))
+print("R2", coroutine.resume(co))
+print("status", coroutine.status(co))
+local r428 = {coroutine.close(co)}
+print(#r428, r428[2], coroutine.status(co))
+`),
+  t("aplazado: goto hacia atras con cierre, luego huye", `
+local function cl(n) return setmetatable({}, {__close=function(_, e) print("  cierra", n, tostring(e)) end}) end
+local co = coroutine.create(function()
+  local fuera <close> = cl("fuera")
+  local i = 0
+  do
+    ::top::
+    local t <close> = cl("t" .. i)
+    i = i + 1
+    coroutine.yield(i)
+    if i < 3 then goto top end
+  end
+  error("fin")
+end)
+for k = 1, 3 do print(coroutine.resume(co)) end
+print(coroutine.status(co))
+local r = {coroutine.close(co)}
+print("close:", #r, table.unpack(r))
+`),
+  t("aplazado: valores nil y false no cuentan", `
+local co = coroutine.create(function()
+  local n <close> = nil
+  local b <close> = false
+  error("nada que cerrar")
+end)
+print(coroutine.resume(co))
+local r456 = {coroutine.close(co)}
+print(#r456, r456[2], coroutine.status(co))
+`),
+  t("aplazado: hijo muerto dentro de otro hilo vivo", `
+local function cl(n) return setmetatable({}, {__close=function(_, e) print("  cierra", n, tostring(e)) end}) end
+local hijo = coroutine.create(function() local h <close> = cl("h") error("muere hijo") end)
+local madre = coroutine.create(function()
+  print("  resume hijo:", coroutine.resume(hijo))
+  local m <close> = cl("m")
+  coroutine.yield("sigue madre")
+  print("  no llega")
+end)
+print("R madre:", coroutine.resume(madre))
+print("status hijo:", coroutine.status(hijo), "madre:", coroutine.status(madre))
+local r469 = {coroutine.close(madre)}
+print("close madre:", #r469, r469[2], coroutine.status(madre))
+local r470 = {coroutine.close(hijo)}
+print("close hijo:", #r470, r470[2], coroutine.status(hijo))
+`),
+  t("aplazado: cierre dentro de un for generico del cuerpo", `
+local function cl(n) return setmetatable({}, {__close=function(_, e) print("  cierra", n, tostring(e)) end}) end
+local co = coroutine.create(function()
+  for i = 1, 3 do
+    local a <close> = cl("a" .. i)
+    if i == 2 then error("corte") end
+  end
+end)
+print(coroutine.resume(co))
+local r481 = {coroutine.close(co)}
+print(#r481, r481[2], coroutine.status(co))
+`),
+  t("aplazado: __close que falla sobre suspendido y segunda vez", `
+local co = coroutine.create(function()
+  local a <close> = setmetatable({}, {__close=function() error("adios") end})
+  coroutine.yield(1)
+end)
+print(coroutine.resume(co))
+local r = {coroutine.close(co)}
+print("close:", #r, table.unpack(r))
+local r491 = {coroutine.close(co)}
+print("otro close:", #r491, r491[2], coroutine.status(co))
+print(coroutine.status(co))
+`),
+  t("aplazado: error desde metametodo en frontera C", `
+local function cl(n) return setmetatable({}, {__close=function(_, e) print("  cierra", n, tostring(e)) end}) end
+local co = coroutine.create(function()
+  local a <close> = cl("a")
+  table.sort({3, 1, 2}, function(x, y) error("orden") return x < y end)
+end)
+print("R", coroutine.resume(co))
+local r501 = {coroutine.close(co)}
+print("close:", #r501, r501[2], coroutine.status(co))
+`),
+  t("aplazado: error en __index con cierre pendiente", `
+local function cl(n) return setmetatable({}, {__close=function(_, e) print("  cierra", n, tostring(e)) end}) end
+local obj = setmetatable({}, {__index=function() error("lea") end})
+local co = coroutine.create(function()
+  local a <close> = cl("a")
+  local x = obj.noExiste
+  return x
+end)
+print(coroutine.resume(co))
+local r512 = {coroutine.close(co)}
+print(#r512, r512[2], coroutine.status(co))
+`),
+  t("aplazado: hilo normal (desde su propio cierre) no puede cerrarse", `
+local co
+co = coroutine.create(function()
+  local o = coroutine.create(function()
+    local x <close> = setmetatable({}, {__close=function() print("  cierra x") end})
+    coroutine.yield("dentro")
+  end)
+  local ok, e = pcall(coroutine.close, o)
+  print("  desde dentro:", ok, tostring(e))
+  coroutine.yield("sigue")
+end)
+print(coroutine.resume(co))
+print("status:", coroutine.status(co))
+local r527 = {coroutine.close(co)}
+print("close:", #r527, r527[2], coroutine.status(co))
+`),
+  t("aplazado: yield dentro de __close al cerrar suspendido", `
+local function clY()
+  return setmetatable({}, {__close=function() return coroutine.yield("no") end})
+end
+local co = coroutine.create(function()
+  local a <close> = clY()
+  coroutine.yield(1)
+end)
+print(coroutine.resume(co))
+print("close:", pcall(coroutine.close, co))
+print(coroutine.status(co))
+`),
+  t("aplazado: cerrar dos veces un suspendido con cierre que falla", `
+local co = coroutine.create(function()
+  local a <close> = setmetatable({}, {__close=function(_, e) error("mal") end})
+  for i = 1, 4 do coroutine.yield(i) end
+end)
+for k = 1, 2 do print(coroutine.resume(co)) end
+local r547 = {coroutine.close(co)}
+print("close:", #r547, r547[2], coroutine.status(co))
+local r548 = {coroutine.close(co)}
+print("de nuevo:", #r548, r548[2], coroutine.status(co))
+print(coroutine.status(co))
+print("resume:", coroutine.resume(co))
+`),
+  t("aplazado: string.gsub cuyo patron hace cerrar", `
+local function cl(n) return setmetatable({}, {__close=function(_, e) print("  cierra", n, type(e), tostring(e)) end}) end
+local co = coroutine.create(function()
+  local a <close> = cl("a")
+  local s = string.gsub("hola", "o", function(m) error("en gsub") return m end)
+  return s
+end)
+print(coroutine.resume(co))
+local r560 = {coroutine.close(co)}
+print(#r560, r560[2], coroutine.status(co))
+`),
+  t("aplazado: pcalls dentro del hilo y pendientes fuera", `
+local function cl(n) return setmetatable({}, {__close=function(_, e) print("  cierra", n, tostring(e)) end}) end
+local co = coroutine.create(function()
+  local a <close> = cl("a")
+  for i = 1, 2 do
+    local b <close> = cl("b" .. i)
+    pcall(function() error("x" .. i) end)
+    if i == 2 then error("ultima") end
+  end
+end)
+print("R", coroutine.resume(co))
+local r573 = {coroutine.close(co)}
+print("close:", #r573, r573[2], coroutine.status(co))
+`),
+  t("aplazado: bucle con cierre y yield, cierre por close con nil", `
+local function cl(n) return setmetatable({}, {__close=function(_, e) print("  cierra", n, type(e), tostring(e)) end}) end
+local co = coroutine.create(function()
+  local a <close> = cl("a")
+  for i = 1, 3 do
+    local b <close> = cl("b" .. i)
+    coroutine.yield(i)
+  end
+  return "fin"
+end)
+for k = 1, 4 do print(coroutine.resume(co)) end
+print(coroutine.status(co))
+`),
+  t("close de suspendido: el cierre ve su propio hilo", `
+local co
+co = coroutine.create(function()
+  local s <close> = setmetatable({}, {__close=function()
+    print("  cierre dentro de", coroutine.running() == co, coroutine.status(co))
+  end})
+  coroutine.yield("pausa")
+end)
+print(coroutine.resume(co))
+local r597 = {coroutine.close(co)}
+print("close:", #r597, r597[2], coroutine.status(co), coroutine.status(co))
+`),
+  // El camino traducido no puede suspender la corrutina desde un `__close` que
+  // cede en la frontera de un `pcall`: el análisis de procedencia no sabe que el
+  // cierre de `clY()` puede ceder (la función cesante llega por el valor
+  // devuelto por `clY`, no por un `yield` visible), así que llama en frontera C
+  // y ahí un `yield` no puede suspender: saca `attempt to yield across a C-call
+  // boundary`. Es el mismo límite de los rechazos `__index` de arriba, sólo que
+  // aquí no se puede rechazar: el chunk compila. `test-lua` va verde (el
+  // walk-AST sí suspende como el binario) y `expectJs` documenta la salida del
+  // otro camino.
+  t("aplazado: ceder dentro de un cierre en p-call", `
+local function clY() return setmetatable({}, {__close=function() return coroutine.yield("cedo") end}) end
+local co = coroutine.create(function()
+  local ok, e = pcall(function()
+    local y <close> = clY()
+    error("boom")
+  end)
+  print("  capturado", ok, tostring(e))
+  return "luego"
+end)
+print(coroutine.resume(co))
+print(coroutine.status(co))
+print(coroutine.resume(co))
+print(coroutine.resume(co))
+print(coroutine.status(co))
+`, {
+    expectJs: /  capturado\s+false\s+attempt to yield across a C-call boundary/,
+  }),
+
+  t("posicion: wrap muerto desde un for", `
+local w = coroutine.wrap(function() return 1 end)
+local function it()
+  local n = 0
+  for v in w do n = n + 1 end
+  return n
+end
+print(pcall(it))
+`),
+  t("posicion: wrap desde pcall no lleva la del llamador", `
+local w = coroutine.wrap(function() return 1 end)
+w()
+print(pcall(w))
+print(coroutine.resume(coroutine.create(function() end)))
+`),
+  t("posicion: wrap llamado por codigo Lua lleva la del llamador", `
+local function lvl()
+  local w = coroutine.wrap(function() error("cruda") end)
+  return w()
+end
+print(pcall(lvl))
+`),
+  t("posicion: error(nil) propagado por wrap", `
+local function lvl()
+  local w = coroutine.wrap(function() error(nil, 0) end)
+  return w()
+end
+print(pcall(lvl))
+`),
+  t("posicion: wrap dentro de pcall llamado por Lua", `
+local function dentro()
+  local w = coroutine.wrap(function() error("x") end)
+  return pcall(w)
+end
+print(dentro())
+`),
+  t("posicion: funcion Lua llamada por pcall, wrap directo", `
+local function lvl()
+  local w = coroutine.wrap(function() error("y") end)
+  return w()
+end
+local ok, e = pcall(lvl)
+print(ok, e)
+`),
+  t("posicion: wrap agotado en for dentro de funcion", `
+local function conta()
+  local w = coroutine.wrap(function() coroutine.yield(1) coroutine.yield(2) end)
+  local n = 0
+  for v in w do n = n + v end
+  return n
+end
+print(conta())
+`),
 ];
 
 export default cases;
