@@ -26,6 +26,8 @@ cada una de las tres páginas).
 - Gráfico de los seis contornos, con el color ligado a la altura de la voz.
 - Guqin de siete cuerdas dibujado con Lua y tocable: 49 puntos, cada uno su WAV, en su propia página.
 - Partitura de tres piezas cortas que te sigue mientras las tocas.
+- Juego de notas sobre el guqin, en dos modos: Práctica (no se pierde) y Concierto
+  (tres vidas, combo y récord por pieza).
 - Práctica con respuestas plegables, sin JavaScript: usa `<details>` y `<summary>`.
 - Audio de cada tono generado con Lua y servido como WAV estático.
 - Modo claro y oscuro según la preferencia del sistema.
@@ -38,11 +40,12 @@ lua/chart.lua      el gráfico SVG y las miniaturas de cada ficha
 lua/audio.lua      síntesis del WAV de cada tono (22 050 Hz, 16 bits, mono)
 lua/qin.lua        el guqin: perfil, cuerdas, 49 puntos y sus enlaces
 lua/partitura.lua  las tres piezas y el modo práctica
+lua/ritmo.lua      el juego de notas: tablero, modos y marcadores
 lua/client.lua     la llave: si la página lleva el paquete traducido o no
 lua/page.lua       el armazón (cabecera, estilos, mapa, page.doc) + la página del cantonés
 lua/indice.lua     la portada del sitio
 lua/pagina-guqin.lua  la página del guqin: timbres, afinación, manos, partes, historia
-client/*.lua       los tres programas de la página (barrido, partitura, teclas)
+client/*.lua       los cuatro programas de la página (barrido, partitura, teclas, juego)
 
 src/lexer.ts       analizador léxico de Lua
 src/parser.ts      analizador sintáctico
@@ -81,7 +84,7 @@ La prueba del inverso (`npm run test:j2l`) ejecuta cada caso con Node y el Lua
 traducido con el **binario oficial** de Lua 5.4, y compara byte a byte: eso comprueba
 a la vez la semántica y que el generado sea Lua estándar.
 
-El paquete del navegador es **un archivo**: `scripts/bundle.mjs` enlaza los 18
+El paquete del navegador es **un archivo**: `scripts/bundle.mjs` enlaza los 19
 módulos (el motor copiado y el Lua traducido) en `public/lua/page.js`, un script
 clásico con una IIFE por módulo en orden de dependencias. Eran 18 peticiones al
 cargar la página; ahora es una, con un solo hash de caché. El enlazador se niega
@@ -123,7 +126,7 @@ npm run test:lua   # 228 casos diferenciales contra el Lua 5.4 oficial (13 omiti
 npm run test:js    # los mismos casos, traducidos a JavaScript (223/223)
 npm run test:dom   # el puente de DOM contra un DOM de juguete, sin navegador
 npm run test:jsrt  # el prelude `J`: los mismos programas, en Node y en Lua
-npm run test:j2l   # 32 casos JS → Lua (rechazos comprobados + salida idéntica)
+npm run test:j2l   # 35 casos JS → Lua (rechazos comprobados + salida idéntica)
 npm run fuzz:j2l   # fuzzador diferencial JS → Lua (semilla, delta-debugging)
 npm run test:page  # Chromium real, con gestos que el navegador acepta
 npm run check      # todas las suites sin navegador (~13 s)
