@@ -119,11 +119,12 @@ npm run site:js    # con el Lua traducido
 ## Probar
 
 ```bash
-npm run test:lua   # 194 casos diferenciales contra el Lua 5.4 oficial
-npm run test:js    # los mismos casos, traducidos a JavaScript (189/189)
+npm run test:lua   # 228 casos diferenciales contra el Lua 5.4 oficial (13 omitidas)
+npm run test:js    # los mismos casos, traducidos a JavaScript (223/223)
 npm run test:dom   # el puente de DOM contra un DOM de juguete, sin navegador
 npm run test:jsrt  # el prelude `J`: los mismos programas, en Node y en Lua
 npm run test:j2l   # 32 casos JS → Lua (rechazos comprobados + salida idéntica)
+npm run fuzz:j2l   # fuzzador diferencial JS → Lua (semilla, delta-debugging)
 npm run test:page  # Chromium real, con gestos que el navegador acepta
 npm run check      # todas las suites sin navegador (~13 s)
 npm run check:rapida  # sólo la página, en los dos modos
@@ -142,7 +143,7 @@ en el dedo de alguien. Los topes están a ~5× sobre lo medido.
 comprobar que el barrido suena, porque el navegador solo deja reproducir audio tras
 un gesto verdadero.
 
-`npm run check` corre las cinco suites de arriba y luego la página. En la página
+`npm run check` corre todas las suites de arriba y luego la página. En la página
 falla si la versión estática lleva una etiqueta `<script>`, si la
 versión en vivo lleva más de una, si faltan los seis tonos o los doce contornos, si
 el paquete traducido pasa de su presupuesto, o si las dos variantes dejan de ser

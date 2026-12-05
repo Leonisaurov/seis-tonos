@@ -66,7 +66,7 @@ Pages) o no ejecutando `node scripts/build-client.mjs`.
   círculos: no enlaza a medias.
 - `node scripts/check-lua.mjs` tiene dos comprobaciones que ya han mordido:
   el **presupuesto** del paquete (1 archivo, tope de bytes con gzip incluido;
-  `TOPE_BYTES` está en 204 000 sobre ~144 800 de hoy con el recorte por defecto —
+  `TOPE_BYTES` está en 204 000 sobre ~146 700 de hoy con el recorte por defecto —
   se subió desde 200 000 cuando llegó el `<close>` aplazado, y el minificador
   devolvió el margen) y
   la **equivalencia** de los dos modos, que normaliza los seis
@@ -388,6 +388,32 @@ proyecto escrito en JavaScript puede pasar a Lua y trabajar desde ahí.
   de decidir si puede). `for (a in b)` se parsea con el flag `sinIn`, porque si
   no el `in` se come el resto.
 - El AST usa `k:` como el de `parser.ts`, y los campos son los mínimos.
+
+### El fuzzador (`scripts/fuzz-*.mjs`)
+
+`node scripts/fuzz-j2l.mjs --prueba` genera programas JavaScript, los traduce,
+los ejecuta con Node y con el Lua 5.4 oficial y compara stdout byte a byte; si
+divergen, minimiza con delta-debugging sobre sentencias, líneas y literales, y
+agrupa por firma (tipo + primera línea divergente + clases de error) para no
+minimizar hacia otro bug.
+
+- `fuzz-gen.mjs` — generador dirigido por tipo (precedencia y ASI, `++` con
+  efecto, arreglos con huecos, spread, closures con binding por iteración,
+  `switch` con caída, `try/finally`, etiquetas, clases con `super`, métodos de
+  nombre reservado en Lua).
+- `fuzz-run.mjs` — ejecuta y compara. Cada hijo (traducción, Node, Lua) lleva
+  timeout.
+- `fuzz-j2l.mjs` — conduce el lote (semilla, jobs, agrupación) y escribe
+  `test-results/fuzz-j2l.md`. Código 1 si hay divergencia **nueva**; las que
+  coinciden con los límites escritos (astral, `J.despl`, propiedades sobre
+  funciones) se marcan como conocidas.
+- **Deuda actual, no verde:** `--prueba` (semilla 1234, 40 programas) da **31
+  divergencias nuevas** y 3 rechazos del analizador sobre JS válido. Es el mismo
+  número en el worktree de la rama, así que no es daño de la fusión. Por eso
+  **no está en CI** ni en `npm run check`; `npm run fuzz:j2l` lo ejecuta a mano.
+  Las que se ven son de dos familias: `1/false` frente a `1/false/true/…` (el
+  formato de `String` de un booleano en una concatenación) y objetos con claves
+  numéricas que se pierden (`{"2":100,"-1000":true}` → `{"2":100}`).
 
 ## El traductor JavaScript → Lua (`src/jsToLua.ts`)
 

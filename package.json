@@ -28,6 +28,7 @@
     "build": "node scripts/build-audio.mjs && node scripts/build-client.mjs && node scripts/check-lua.mjs && node scripts/embed-lua.mjs",
     "test:j2l": "node scripts/test-j2l.mjs",
     "test:jsrt": "node scripts/test-jsrt.mjs",
+    "fuzz:j2l": "node scripts/fuzz-j2l.mjs --prueba",
     "minify": "node scripts/minify.mjs public/lua/page.js"
   }
 }
