@@ -38,7 +38,6 @@ function correr(...args) {
 if (!sinBuild) {
   // El paquete traducido tiene que existir si la página lleva JavaScript.
   if (conJs) correr("node", "scripts/build-client.mjs");
-  correr("node", "scripts/embed-lua.mjs");
   correr("node", "scripts/build-site.mjs", ...(conJs ? ["--js"] : []));
 }
 
@@ -84,6 +83,14 @@ if (copiados.length !== listados.length) {
 if (!fs.existsSync(path.join(site, "og.png"))) {
   console.error("falta site/og.png: el enlace compartido saldría sin imagen");
   process.exit(1);
+}
+// Cada página tiene su tarjeta social y su `og:image` la referencia: si falta una,
+// ese enlace se comparte sin imagen.
+for (const nombre of ["og-tonos.png", "og-guqin.png"]) {
+  if (!fs.existsSync(path.join(site, nombre))) {
+    console.error(`falta site/${nombre}: esa página se compartiría sin imagen`);
+    process.exit(1);
+  }
 }
 
 const origen = git("rev-parse", "--short", "HEAD");

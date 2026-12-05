@@ -58,10 +58,15 @@ function ritmo.piezas()
   for _, pieza in ipairs(partitura.pieces) do
     local celdas = {}
     for k, nota in ipairs(pieza.notes) do
+      -- El punto (`p`) no cambia la altura, cambia el timbre: cerca del puente
+      -- brilla y corto, hacia el centro es redondo y largo. El tablero fijaba
+      -- `-4` y 20 de las 39 notas perdían el suyo (y su leve afinación); la
+      -- partitura sí lo respetaba.
+      local p = nota.p or 4
       celdas[#celdas + 1] = string.format(
-        '<a class="rn rn-%d" data-c="%d" data-i="%d" data-t="%d" style="--t:%d;--c:%s" href="audio/qin-%d-4.wav" target="qin-%d-4" draggable="false" aria-label="Cuerda %d, nota %d de %d de %s">%d</a>',
+        '<a class="rn rn-%d" data-c="%d" data-i="%d" data-t="%d" style="--t:%d;--c:%s" href="audio/qin-%d-%d.wav" target="qin-%d-%d" draggable="false" aria-label="Cuerda %d, nota %d de %d de %s">%d</a>',
         nota.s, nota.s, k, (k - 1) * ritmo.bat, (k - 1) * ritmo.bat, COLORS[nota.s],
-        nota.s, nota.s, nota.s, k, #pieza.notes,
+        nota.s, p, nota.s, p, nota.s, k, #pieza.notes,
         qin.strings[nota.s].name, nota.s)
     end
     out[#out + 1] = {

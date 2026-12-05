@@ -46,8 +46,8 @@ local NOTE = { "la2", "do3", "mi3", "sol3", "la3" }
 -- El sitio ya no es una sola página: hay un índice, el cantonés y el guqin. La
 -- cabecera recibe título y descripción porque cada página es una cosa distinta y
 -- comparte estilos, fuente y la imagen que sale al compartir el enlace.
--- `og:image` es la de la página de tonos (recortada por geometría en
--- `scripts/build-og.mjs`); las otras dos todavía no tienen la suya.
+-- Cada página tiene su `og:image` (recortada por geometría en
+-- `scripts/build-og.mjs`): el gráfico de los tonos no describe el guqin.
 function page.head(o)
   o = o or {}
   local titulo = o.titulo or "Seis tonos del cantonés — una página escrita en Lua"
@@ -63,7 +63,7 @@ function page.head(o)
     '<meta property="og:site_name" content="Seis tonos — cultura china, empezando por el cantonés">',
     '<meta property="og:title" content="' .. esc(titulo) .. '">',
     '<meta property="og:description" content="' .. esc(descripcion) .. '">',
-    '<meta property="og:image" content="https://leonisaurov.github.io/seis-tonos/og.png">',
+    '<meta property="og:image" content="https://leonisaurov.github.io/seis-tonos/' .. esc(o.imagen or "og.png") .. '">',
     '<meta property="og:image:width" content="1200">',
     '<meta property="og:image:height" content="630">',
     '<meta property="og:image:alt" content="' .. esc(o.imagenAlt or "Gráfico con los seis contornos de tono del cantonés: seis líneas que suben, bajan o se mantienen, cada una con su número y su forma.") .. '">',
@@ -1481,6 +1481,7 @@ function page.render()
   return page.doc({
     activa = "canton",
     pagina = "cantones.html",
+    imagen = "og-tonos.png",
     cuerpo = table.concat({
       page.hero(),
       page.chartPanel(),

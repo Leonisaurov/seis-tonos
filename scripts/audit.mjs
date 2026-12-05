@@ -118,22 +118,60 @@ const probe = `(() => {
     if (draw.getBoundingClientRect().width < 200) problems.push("el guqin se ve demasiado pequeño");
   }
 
-  // 6. contraste del texto principal (aproximado)
-  const parse = (c) => (c.match(/[\\d.]+/g) || []).map(Number);
+  // 6. contraste del texto principal
+  //
+  // getComputedStyle devuelve dos sintaxis: rgb(1, 2, 3) y, en cuanto hay
+  // color-mix o un color de oklch, color(srgb 0.15 0.25 0.32). La regex de
+  // números de antes leía la segunda como si fueran 0-255 (0.15 -> 0.15) y daba
+  // una luminancia falsa: fichas y títulos no se auditaban de verdad. Aquí las
+  // dos se pasan a 0-255.
+  const canales = (c) => {
+    const nums = (c.match(/-?[\\d.]+(?:e-?\\d+)?/gi) || []).map(Number);
+    if (nums.length < 3) return null;
+    const rgb = c.startsWith("color(") ? nums.slice(0, 3).map((v) => v * 255) : nums.slice(0, 3);
+    const alfa = c.startsWith("color(") ? (nums.length > 3 ? nums[3] : 1) : (nums[3] ?? 1);
+    return [...rgb, alfa];
+  };
   const lum = (rgb) => {
     const [r, g, b] = rgb.slice(0, 3).map((v) => {
-      const s = v / 255;
+      const s = Math.min(255, Math.max(0, v)) / 255;
       return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
     });
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   };
-  const bodyBg = parse(getComputedStyle(document.body).backgroundColor);
+  // Si el color no es opaco, se mezcla sobre el fondo antes de comparar.
+  const sobre = (f, fondo) => {
+    if (!f || f[3] === undefined || f[3] >= 1) return f;
+    const a = f[3];
+    return [f[0] * a + fondo[0] * (1 - a), f[1] * a + fondo[1] * (1 - a), f[2] * a + fondo[2] * (1 - a), 1];
+  };
+  // El fondo que se ve DETRÁS del elemento: no siempre es el del body. Una ficha
+  // de la partitura lleva su propio fondo de color, y comparar su tinta blanca
+  // contra el papel del body daba 1:1 falso. Se sube por los ancestros hasta el
+  // primer fondo que no sea transparente.
+  const fondoDe = (el) => {
+    for (let n = el; n; n = n.parentElement) {
+      const c = canales(getComputedStyle(n).backgroundColor);
+      if (c && (c[3] === undefined || c[3] > 0.01)) return c;
+    }
+    return [255, 255, 255, 1];
+  };
+  // Lo que de verdad lleva texto: párrafos, listas, fichas de los tonos, títulos
+  // de sección, botones y notas del juego. Antes se miraban cinco selectores y
+  // las fichas y los títulos no entraban.
   const lowContrast = [];
-  for (const el of document.querySelectorAll("p, li, .tone-meta, .audio-note, .listen-note, .hold-top span")) {
+  const muestra = document.querySelectorAll(
+    "p, li, .tone-meta, .audio-note, .listen-note, .hold-top span, .tarjeta, .ficha, " +
+    ".tone-num, .tone-name, h1, h2, h3, .rk, .name, .pplay, .rplay, .rn, .word",
+  );
+  for (const el of muestra) {
+    if (!(el.textContent || "").trim()) continue;
     const cs = getComputedStyle(el);
-    const fg = parse(cs.color);
-    if (fg.length < 3 || bodyBg.length < 3) continue;
-    const l1 = lum(fg), l2 = lum(bodyBg);
+    if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) === 0) continue;
+    const fondo = fondoDe(el);
+    const fg = sobre(canales(cs.color), fondo);
+    if (!fg) continue;
+    const l1 = lum(fg), l2 = lum(fondo);
     const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
     const size = parseFloat(cs.fontSize);
     const large = size >= 18.66 || (size >= 14 && parseInt(cs.fontWeight, 10) >= 700);

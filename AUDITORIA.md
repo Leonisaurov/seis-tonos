@@ -402,3 +402,48 @@ Para no deshacer decisiones deliberadas que esta pasada confirma:
 # N8: npm run test:dom      → 17/17
 #     npm run test:page     → 12 pruebas
 ```
+
+---
+
+## Estado tras la implementación (2026-12-05, tercera pasada)
+
+N1–N12 se cerraron en el mismo día, verificados con `npm run check`,
+`tsc --noEmit`, `test:dom` 18/18, `check-client` 12/12 en Chromium real y
+`audit.mjs` sin problemas en las tres páginas × dos temas × cuatro anchos.
+
+### Hecho
+
+- **N1** `client/barrido.lua` deja de mirar `tocando` en el `click` (que
+  `pointerup` ya había apagado) y usa una marca del `pointerdown`: el clic tras un
+  toque ya no navega el `<iframe>`, así que la cuerda no suena dos veces. Un
+  `Enter` sin `pointerdown` sigue navegando. Caso nuevo en `test-dom`.
+- **N2** Igual en el juego: el `click` sobre una `.rn` no navega su marco. Caso
+  nuevo en `test-dom` con el clic comprobado.
+- **N3** `lua/ritmo.lua` respeta el punto de la pieza (`nota.p or 4`) y
+  `client/ritmo.lua` suena el `href` de cada ficha: 20 de 39 notas recuperan su
+  timbre. Comprobado con las claves de punto en el DOM generado y en `test-dom`.
+- **N4** Partitura y juego se paran mutuamente al empezar; caso nuevo con los dos
+  programas cargados.
+- **N5** La portada dice la verdad: el sitio publicado sirve el paquete y la
+  variante estática es la misma página salvo los seis sitios de `SOLO_CON_JS`.
+- **N6** `audit.mjs` interpreta `color(srgb …)` (0–1, no 0–255), compone el color
+  sobre el fondo real de cada elemento y audita fichas, títulos, botones y notas;
+  0 problemas reales.
+- **N7** `embed-lua.mjs` y `src/luaSources.ts` se retiraron: script, entradas npm,
+  paso de publicación y de CI, `FORBIDDEN` y docs. Los builds leen `lua/` del disco.
+- **N8** README y AGENTS.md al día (18/18 de DOM, ~167 KiB / ~38,4 KiB gzip, sin
+  `embed`).
+- **N9** Grafías unificadas en tradicional: 減字, 鍾子期, 廣陵散, 陽關三疊, 瀟湘水雲,
+  正調, 南風, 五知齋琴譜, 漢字.
+- **N10** Una tarjeta social por página (`og.png`, `og-tonos.png`, `og-guqin.png`),
+  cada una elegida por geometría y verificada; `check-lua` exige tres imágenes
+  distintas de 1200×630.
+- **N12** `serve.mjs` responde 400 a una ruta mal formada en vez de morir.
+
+### Abierto (a propósito)
+
+- **N11** Publicar: el lote está en `main` pero `gh-pages` (y lo que ve el público)
+  sigue siendo la versión anterior. Es un `npm run publish`, no código.
+- Los 49 `<iframe>`, el CSS en línea y `strict: false` siguen como estaban: son
+  B7/B8/B4 de `MEJORAS.md`, que piden medición o un trabajo aparte.
+- Sigue sin probarse en un móvil real.

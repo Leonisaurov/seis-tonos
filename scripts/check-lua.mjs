@@ -207,7 +207,7 @@ if (!failures) {
     }
     const archivo = path.join(root, "public", m[1].split("/").pop());
     if (!fs.existsSync(archivo)) {
-      fail(`${etiqueta}: og:image apunta a ${m[1]} y no existe ${archivo}`);
+      fail(`${etiqueta}: og:image apunta a ${m[1]} y no existe ${archivo} (npm run og)`);
       continue;
     }
     const buf = fs.readFileSync(archivo);
@@ -224,8 +224,7 @@ if (!failures) {
       fail(`${etiqueta}: twitter:card no es summary_large_image: la imagen saldría pequeña`);
     }
   }
-  if (!failures) console.log("  ✓ og:image 1200×630, absoluta, referenciada en las dos páginas");
-
+  if (!failures) console.log("  ✓ tarjetas sociales 1200×630 y absolutas");
   // ------------------------------------------------- las tres páginas del sitio
   //
   // El índice y el guqin usan el mismo armazón que el cantonés, así que arrastran
@@ -233,6 +232,7 @@ if (!failures) {
   // `<script>` en el vivo, el mismo documento byte a byte por los demás, y el
   // mapa del sitio completo en las tres.
   const oidas = new Set();
+  const imgs = new Set();
   for (const [archivo, chunk] of PAGINAS) {
     if (!files[chunk]) {
       fail(`falta lua/${chunk} (lo pide ${archivo})`);
@@ -276,6 +276,23 @@ if (!failures) {
     if (oidas.has(titulo)) fail(`${archivo}: repite el título de otra página («${titulo}»)`);
     oidas.add(titulo);
     if (!/og:image/.test(fija)) fail(`${archivo}: sin og:image`);
+    // Cada página, su imagen social: compartir el guqin no puede enseñar el
+    // gráfico de los tonos. Se sigue la cadena imagen → archivo y se comprueba
+    // tamaño y que ninguna repita la de otra página.
+    const og = (fija.match(/<meta property="og:image" content="([^"]+)">/) || [])[1];
+    if (og) {
+      const nombre = og.split("/").pop();
+      const rutaImg = path.join(root, "public", nombre);
+      if (!fs.existsSync(rutaImg)) {
+        fail(`${archivo}: og:image apunta a ${og} y falta public/${nombre} (npm run og)`);
+        continue;
+      }
+      const buf = fs.readFileSync(rutaImg);
+      imgs.add(nombre);
+      const w = buf.readUInt32BE(16);
+      const h = buf.readUInt32BE(20);
+      if (w !== 1200 || h !== 630) fail(`${archivo}: ${nombre} es ${w}×${h}, se pide 1200×630`);
+    }
     // Icóno, canonical y los dos `theme-color`: sin ellos el navegador pide un
     // favicon que no existe y la barra de Android se queda clara sobre página
     // oscura.
@@ -455,7 +472,7 @@ if (!failures) {
     }
     const anunciado = runtime.match(/bytes = (\d+)/)?.[1];
     if (anunciado && Number(anunciado) !== bundleBytes) {
-      fail(`lua/runtime.lua dice ${anunciado} bytes y el bundle tiene ${bundleBytes}: rerun build-client.mjs y embed-lua.mjs`);
+      fail(`lua/runtime.lua dice ${anunciado} bytes y el bundle tiene ${bundleBytes}: rerun build-client.mjs y build-site.mjs --js`);
     }
     console.log(`  ✓ presupuesto: ${paquetes.length} archivo, ${(bytes / 1024).toFixed(1)} KiB sin comprimir, ${(bundleGzip / 1024).toFixed(1)} KiB con gzip`);
 
@@ -476,6 +493,9 @@ if (!failures) {
     } else {
       console.log(`  ✓ la versión estática y la viva son la misma página (6 sitios con permiso de diferir)`);
     }
+  }
+  if (imgs.size !== PAGINAS.length) {
+    fail(`las tres páginas comparten ${imgs.size} imagen(es) social(es): cada una necesita la suya`);
   }
 }
 

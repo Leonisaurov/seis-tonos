@@ -95,7 +95,7 @@ end
 
 function indice.faltas()
   local cosas = {
-    { "汉字", "hànzì", "Los caracteres por dentro: radicales, cuántos hay de verdad, y por qué «aprenderse 3.000» es una frase mal contada." },
+    { "漢字", "hànzì", "Los caracteres por dentro: radicales, cuántos hay de verdad, y por qué «aprenderse 3.000» es una frase mal contada." },
     { "平仄", "píngzè", "El tono como material del verso: el pareado, el 近體詩, y por qué el cantonés conserva cosas que el mandarino ya no se oye a sí mismo." },
     { "文言", "wényán", "El chino clásico escrito: veinte caracteres que son un párrafo." },
     { "茶", "chá", "El té, pero por la parte que se puede comprobar: seis clases, qué les pasa con el agua." },
@@ -130,7 +130,7 @@ function indice.hecho()
     '</div>',
     '<div class="prosa">',
     '<p>El HTML de estas tres páginas lo escribe un <strong>intérprete Lua</strong> que corre en el build: hay un Lua 5.4 completo (trece librerías, corrutinas, saltos con etiqueta y variables con cierre automático) ejecutando el contenido, y lo que sale son archivos estáticos. No hay generador de sitios ni servidor: <span class="hanzi">site/</span> se puede tirar a cualquier alojamiento.</p>',
-    '<p>La página funciona <strong>sin JavaScript</strong>. El guqin suena porque cada punto es un enlace que carga su WAV en un reproductor que crea el propio navegador dentro de un marco oculto; la partitura sigue a quien pulsa porque eso lo hace CSS. Hay un paso más — los programas de la página se escriben en Lua y se <strong>traducen a JavaScript</strong> —, pero está apagado en el sitio publicado y es opcional: apagarlo no cambia una coma del documento, y eso lo comprueba la batería de pruebas.</p>',
+    '<p>La página funciona <strong>sin JavaScript</strong>. El guqin suena porque cada punto es un enlace que carga su WAV en un reproductor que crea el propio navegador dentro de un marco oculto; la partitura sigue a quien pulsa porque eso lo hace CSS. Hay un paso más — los programas de la página se escriben en Lua y se <strong>traducen a JavaScript</strong> —: el sitio publicado los sirve para el barrido, la partitura y el juego, y compilado sin ellos (<span class="hanzi">SEIS_TONOS_STATIC=1</span>) sale la misma página byte a byte salvo los seis sitios que preguntan por el paquete, y eso lo comprueba la batería de pruebas.</p>',
     '<p>El audio (67 archivos, 8,7 MiB) se sintetiza en el build con cuerdas de Karplus-Strong a 22 050 Hz, no se genera al pedir la página. Todo está en <a href="https://github.com/Leonisaurov/seis-tonos">GitHub</a> bajo licencia MIT.</p>',
     '</div>',
     '</section>',
@@ -142,6 +142,7 @@ function indice.render()
     activa = "inicio",
     pagina = "index.html",
     titulo = "Seis tonos — cultura china, empezando por el cantonés y el guqin",
+    imagen = "og.png",
     imagenAlt =
       "Seis líneas que suben, bajan o se mantienen: los contornos de los tonos del cantonés, con el título «Seis tonos».",
     descripcion =

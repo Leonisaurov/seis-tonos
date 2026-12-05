@@ -34,7 +34,7 @@ const outDir = path.join(root, "public", "lua");
 const ENTRY = "page.js";
 
 const ENTRIES = ["boot.ts", "domLib.ts", "luaHost.ts"];
-const FORBIDDEN = ["parser", "interp", "worker", "luaSources", "emit"];  // "worker" ya no existe: si vuelve, tampoco viaja
+const FORBIDDEN = ["parser", "interp", "worker", "emit"];  // "worker" ya no existe: si vuelve, tampoco viaja
 
 const die = (message) => {
   console.error(`✗ ${message}`);
@@ -366,4 +366,4 @@ console.log(
 );
 console.log(`  peticiones del paquete: ${requestsAntes} → ${peticiones} (${requestsAntes - peticiones} evitadas)`);
 console.log(`  hash ${digest} (va en lua/page.js?v=${digest})`);
-console.log("  lua/runtime.lua escrito (recuerda: node scripts/embed-lua.mjs && node scripts/build-site.mjs --js)");
+console.log("  lua/runtime.lua escrito (recuerda: node scripts/build-site.mjs --js)");

@@ -33,7 +33,16 @@ if (!fs.existsSync(path.join(raiz, "index.html"))) {
 }
 
 const servidor = http.createServer((req, res) => {
-  const url = decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname);
+  // `decodeURIComponent` lanza `URIError` con un `%` mal formado (`GET /%ZZ`) y la
+  // excepción, sin capturar, mata el servidor. Un enlace roto de otra pestaña
+  // bastaba. Se trata como lo que es: una petición mal formada.
+  let url;
+  try {
+    url = decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname);
+  } catch {
+    res.writeHead(400, { "content-type": "text/plain; charset=utf-8" }).end("petición mal formada");
+    return;
+  }
   let archivo = path.join(raiz, path.normalize(url === "/" ? "/index.html" : url));
   // path.normalize ya quita los "..", pero una ruta escapada sigue siendo posible
   // si el directorio raíz es un enlace.

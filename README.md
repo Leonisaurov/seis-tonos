@@ -69,11 +69,9 @@ public/lua/        el paquete traducido, enlazado en un solo archivo (generado)
 
 No hay servidor propio: **no hace falta**. `scripts/build-site.mjs` renderiza la página
 ejecutando el Lua —leyendo `lua/` del disco— y deja en `site/` exactamente lo que se
-sirve. `src/luaSources.ts` es una copia **generada** del texto de `lua/*.lua` que hoy
-**no importa ningún script**: se deja como puente para un build sin sistema de
-archivos, pero no se versiona (está en `.gitignore`), así que nunca se queda vieja en
-el repo. Lo que sí se produce en cada build es `lua/runtime.lua` y `public/lua/page.js`,
-que genera `npm run client`; los dos también están ignorados y se reconstruyen.
+sirve. Lo que se produce en cada build es `lua/runtime.lua` y `public/lua/page.js`, que
+genera `npm run client`; los dos están ignorados y se reconstruyen. No hay una copia
+intermedia del texto de `lua/`: los scripts lo leen del disco.
 
 Y hay **dos traductores**, no uno. `src/emit.ts` va de Lua a JavaScript (es el
 que produce el paquete de la página); `src/jsToLua.ts` va de JavaScript a Lua, sobre
@@ -113,7 +111,6 @@ Otros comandos:
 ```bash
 npm run check        # analiza los Lua y comprueba el HTML en los dos modos
 npm run typecheck    # tipos de src/*.ts (tsc --noEmit)
-npm run embed        # regenera src/luaSources.ts desde lua/ (ignorado)
 npm run audio        # reescribe public/audio/*.wav (unos 5 min)
 npm run client       # traduce client/*.lua y enlaza public/lua/page.js
 npm run build        # audio si falta, paquete, comprobación y site/ listo

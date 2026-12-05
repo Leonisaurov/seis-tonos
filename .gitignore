@@ -12,9 +12,5 @@ site/
 public/lua/
 lua/runtime.lua
 
-# Generado por scripts/embed-lua.mjs. Ningún script lo importa hoy (todos leen
-# lua/ del disco), así que versionarlo sólo añadía un diff en cada commit.
-src/luaSources.ts
-
 # worktree temporal de la rama gh-pages (scripts/publish-pages.mjs)
 .gh-pages/

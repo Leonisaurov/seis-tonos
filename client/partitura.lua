@@ -22,6 +22,20 @@ local function Botones()
   return dom.all(".pplay")
 end
 
+--[[
+  Dos programas en la misma página: si el juego está en marcha, empezar la
+  partitura lo para. Antes seguían los dos —el juego moviendo el foco de sus
+  notas y sonando, la partitura arrastrando el scroll y robándole las teclas— y
+  no había forma de saber qué mandaba. El botón del juego sabe pararse solo; se le
+  da el clic que daría una persona.
+]]
+local function pararJuego()
+  local caja = dom.query(".rcaja")
+  if caja == nil or not caja:hasClass("juego") then return end
+  local boton = dom.query(".rplay")
+  if boton ~= nil then boton:click() end
+end
+
 local function parar()
   if activo ~= nil then
     timer.clear(activo.tiempo)
@@ -59,6 +73,7 @@ local function reproducir(bloque, boton)
   end
 
   parar()
+  pararJuego()
   activo = { bloque = bloque, tiempo = 0 }
   boton.text = "Parar"
   -- El nombre accesible sigue al texto: «Parar» mientras suena.

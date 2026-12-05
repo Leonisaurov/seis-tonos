@@ -18,11 +18,9 @@ Sitio estático de **tres páginas escritas en Lua** (`lua/indice.lua`, `lua/pag
 | --- | --- | --- |
 | `site/` | `scripts/build-site.mjs` | no (ignorado) |
 | `public/lua/page.js` + `lua/runtime.lua` | `scripts/build-client.mjs` | no |
-| `src/luaSources.ts` | `scripts/embed-lua.mjs` | no (ignorado) |
 
-`src/luaSources.ts` hoy no lo importa ningún script (todos leen `lua/` del disco) y está
-ignorado: se regenera igual, pero no ensucia el diff. **Nunca copies estos generados entre
-árboles**: se reconstruyen con `npm run site:js`.
+Los builds leen `lua/` y `client/` del disco; no hay un tercer generado. **Nunca
+copies los generados entre árboles**: se reconstruyen con `npm run site:js`.
 
 ## Arranque y comandos
 
@@ -34,7 +32,7 @@ npm run dev        # build-client → build-site --js → serve en :8123
 npm run serve      # sirve site/ (no regenera)
 npm run build      # audio si falta, paquete, check-lua y site/ listo
 npm run typecheck  # tsc -p tsconfig.json (0 errores; sólo tipos)
-npm run site:js    # build-client → embed-lua → build-site --js
+npm run site:js    # build-client → build-site --js
 npm run site       # variante estática sin <script>
 npm run check      # suites sin navegador (NO incluye check-client)
 npm run check:rapida  # sólo check-lua
@@ -64,7 +62,7 @@ una está declarada en el caso, no contada a ojo.
 | `npm run test:js` | los mismos casos traducidos a JS | **223/223**, y **5 rechazos declarados** con `refuse` |
 | `npm run test:jsrt` | prelude `lua/jsrt.lua` (`J`) en Node vs Lua | 153 casos: **150 ✓ + 3 límites documentados** |
 | `npm run test:j2l` | JS → Lua contra **Node** y el **binario** de Lua | **36/36** (12 rechazos comprobados) |
-| `npm run test:dom` | puente de DOM con DOM de juguete; corre los `client/*.lua` reales | **17/17** |
+| `npm run test:dom` | puente de DOM con DOM de juguete; corre los `client/*.lua` reales | **18/18** |
 | `npm run check:rapida` | HTML en los dos modos, presupuestos, CI | verde |
 | `npm run test:page` | Chromium real por CDP + sitio servido | **12 pruebas** |
 | `node scripts/audit.mjs` | 3 páginas × 4 anchos (1280/820/390/320) × 2 temas | 0 desbordes/contrastes |
@@ -90,7 +88,7 @@ una está declarada en el caso, no contada a ojo.
   `client.css()`, botón Sonar, botón Empezar, aviso de teclas, pie). **Si añades un séptimo
   sitio dependiente de JS, actualiza esa lista o `check-lua` falla.**
 - El paquete es **un archivo** (hoy 19 módulos enlazados); tope `TOPE_BYTES = 204_000` en
-  `check-lua.mjs` sobre ~163 KiB / ~38,2 KiB gzip. Para subirlo hay que decirlo en el
+  `check-lua.mjs` sobre ~167 KiB / ~38,4 KiB gzip. Para subirlo hay que decirlo en el
   commit.
 - 49 marcos del guqin y **98 zonas táctiles** (49 × 2 maquetas) en cantonés y guqin.
 - `public/audio`: máximo 90 WAV y 12 MiB (hoy 67 y 8,7 MiB); todos referenciados por el HTML.
@@ -168,8 +166,8 @@ una está declarada en el caso, no contada a ojo.
 
 - Partes: `luaHost.ts` (mundo de valores y stdlib), `interp.ts` (walk-AST, sólo servidor),
   `emit.ts` (AST → JS), `emitYield.ts` (procedencia de `yield`). **`parser.ts`, `interp.ts`,
-  `emit.ts` y `luaSources.ts` no viajan al navegador**: `build-client.mjs` los tiene en
-  `FORBIDDEN` y aborta si un `import` los arrastra.
+  `emit.ts` no viajan al navegador**: `build-client.mjs` los tiene en `FORBIDDEN` y aborta
+  si un `import` los arrastra.
 - Traduce el lenguaje entero, incluidos `goto`, `<close>` y corrutinas. Sólo rechaza
   `load`, `loadfile`, `dofile`, `require` y `package`.
 - `goto` sólo tiene tres traducciones exactas: etiqueta al final → `LBL: { … break LBL }`;
@@ -211,8 +209,7 @@ una está declarada en el caso, no contada a ojo.
   `jsrt.lua` las cadenas no se manejan con `s:metodo(...)` sino con `J.met("metodo", s)`.
 - El chunk de `jsrt.lua` está en el **tope de 200 locales activos**: el estado nuevo cuelga
   de `J` (`J._algo`) en vez de un `local` nuevo, o el chunk no compila.
-- Tras tocar `lua/jsrt.lua`: `npm run embed` y `npm run check:rapida` (el prelude no va al
-  paquete del navegador).
+- Tras tocar `lua/jsrt.lua`: `npm run check:rapida` (el prelude no va al paquete del navegador).
 
 ## Intérprete: detalles que no se ven en los nombres
 

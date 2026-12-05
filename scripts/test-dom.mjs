@@ -1046,10 +1046,40 @@ await prueba("el barrido de client/barrido.lua", async (doc, win) => {
   if (tocadas.size < 7) throw new Error(`el barrido tocó ${tocadas.size} cuerdas, se esperaban 7`);
   igual(zonas.some((z) => z.classList.contains("sonando")), false, "al soltar no queda ninguna marcada");
   igual(alPulsar.defaultPrevented, true, "la pulsación se queda con el clic de después");
+
+  /*
+   * El clic que el navegador emite después de soltar no debe navegar el
+   * `<iframe>` del enlace: con la guarda vieja, `pointerup` ya había dejado
+   * `tocando` a false y el `click` nunca se anulaba, así que la cuerda sonaba dos
+   * veces (pila de `Audio` y marco). La marca vive ahora en el `pointerdown`.
+   */
+  const soltarConClic = (z) => {
+    const pulsar = new MiniEvent("pointerdown", {
+      clientX: 150,
+      clientY: z.rect.top + 10,
+      target: z,
+      pointerId: 1,
+      isPrimary: true,
+    });
+    z.dispatchEvent(pulsar);
+    doc.body.dispatchEvent(new MiniEvent("pointerup", { pointerId: 1, target: doc.body }));
+    const clic = new MiniEvent("click", { target: z });
+    z.dispatchEvent(clic);
+    return clic;
+  };
+  const clic = soltarConClic(zonas[0]);
+  igual(clic.defaultPrevented, true, "el clic tras un toque no navega el iframe: la cuerda no suena dos veces");
+
+  // Pero un `Enter` sobre el enlace (sin `pointerdown`) sí navega: el teclado no
+  // pasa por el barrido y su sonido es el del marco, como sin JavaScript.
+  const soloClic = new MiniEvent("click", { target: zonas[1] });
+  zonas[1].dispatchEvent(soloClic);
+  igual(soloClic.defaultPrevented, false, "un clic de teclado en una cuerda sigue navegando su marco");
+
   return `7 cuerdas de un arrastre: ${[...tocadas].join(" ")}`;
 }, {
-  pasos: 900,
-  porQue: "el caso entero son carga + 9 eventos + 7 temporizadores, todos de coste fijo (medida base: 194 pasos)",
+  pasos: 1100,
+  porQue: "el caso entero son carga + 9 eventos + 7 temporizadores + dos toques con su clic, todos de coste fijo (medida base: 196 pasos)",
 });
 
 /*
@@ -1321,6 +1351,95 @@ await prueba("el botón Sonar de client/partitura.lua", async (doc, win) => {
 });
 
 /*
+ * La partitura y el juego comparten página y oído. Si los dos corren a la vez,
+ * el juego sigue moviendo el foco de sus notas y la partitura arrastra el scroll,
+ * y no hay forma de saber qué manda. El que empieza para al otro.
+ */
+await prueba("partitura y juego no corren a la vez", async (doc, win) => {
+  globalThis.Audio = MiniAudio;
+  for (const [id, cuantas] of [["escalera", 3], ["niebla", 3], ["ronda", 3]]) {
+    const bloque = doc.createElement("div");
+    bloque.className = `piece-block piece-${id}`;
+    for (let i = 1; i <= cuantas; i++) {
+      const n = doc.createElement("a");
+      n.className = "sn";
+      n.setAttribute("href", `audio/qin-${((i - 1) % 7) + 1}-4.wav`);
+      bloque.append(n);
+    }
+    const b = doc.createElement("button");
+    b.className = "pplay";
+    b.setAttribute("data-pieza", id);
+    b.setAttribute("data-nombre", id);
+    bloque.append(b);
+    doc.body.append(bloque);
+  }
+  const caja = doc.createElement("div");
+  caja.className = "rcaja";
+  doc.body.append(caja);
+  const pista = doc.createElement("div");
+  pista.className = "rpista rpista-escalera enjuego";
+  pista.setAttribute("data-pieza", "escalera");
+  const ficha = doc.createElement("a");
+  ficha.className = "rn rn-2";
+  ficha.setAttribute("data-c", "2");
+  ficha.setAttribute("data-t", "0");
+  ficha.setAttribute("href", "audio/qin-2-4.wav");
+  pista.append(ficha);
+  doc.body.append(pista);
+  const radio = doc.createElement("input");
+  radio.setAttribute("name", "ritmo");
+  radio.setAttribute("value", "1");
+  radio.checked = true;
+  doc.body.append(radio);
+  const modo = doc.createElement("input");
+  modo.setAttribute("name", "modo");
+  modo.setAttribute("value", "1");
+  modo.setAttribute("data-vidas", "0");
+  modo.checked = true;
+  doc.body.append(modo);
+  const rplay = doc.createElement("button");
+  rplay.className = "rplay";
+  doc.body.append(rplay);
+  for (const clase of ["rv-ok", "rv-miss", "rv-racha", "rv-mejor"]) {
+    const b = doc.createElement("b");
+    b.className = `rv ${clase}`;
+    b.textContent = "0";
+    doc.body.append(b);
+  }
+  const aviso = doc.createElement("p");
+  aviso.className = "rsilencio";
+  doc.body.append(aviso);
+
+  const partitura = fs.readFileSync(path.resolve(import.meta.dirname, "../client/partitura.lua"), "utf8");
+  await correr(partitura, doc, win);
+  const ritmo = fs.readFileSync(path.resolve(import.meta.dirname, "../client/ritmo.lua"), "utf8");
+  await correr(ritmo, doc, win);
+
+  const pplay = doc.querySelector(".pplay");
+
+  // Juego en marcha → pulsar Sonar lo para.
+  rplay.dispatchEvent(new MiniEvent("click", { target: rplay }));
+  igual(caja.classList.contains("juego"), true, "el juego arrancó");
+  pplay.dispatchEvent(new MiniEvent("click", { target: pplay }));
+  igual(caja.classList.contains("juego"), false, "empezar la partitura para el juego");
+  igual(rplay.textContent, "Empezar", "y el botón del juego vuelve a su estado de parado");
+
+  // Partitura sonando → pulsar Empezar la para. Se usa otra pieza: la primera
+  // sigue en marcha y pulsar su mando la pararía a ella, no al juego.
+  const otros = doc.querySelectorAll(".pplay");
+  const niebla = otros[1];
+  niebla.dispatchEvent(new MiniEvent("click", { target: niebla }));
+  igual(niebla.textContent, "Parar", "la partitura empezó");
+  rplay.dispatchEvent(new MiniEvent("click", { target: rplay }));
+  igual(niebla.textContent, "Sonar", "empezar el juego para la partitura");
+  igual(niebla.classList.contains("playing"), false, "y el mando de la partitura queda libre");
+  return "empieza uno y se calla el otro, en los dos sentidos";
+}, {
+  pasos: 4000,
+  porQue: "dos programas cargados y cuatro clics; medida base baja, el tope cubre el arranque de los dos",
+});
+
+/*
  * El juego de `client/ritmo.lua`: la nota cae, se pulsa su tecla al cruzar la
  * línea, y eso puntúa. Es el caso más largo del puente porque es el programa más
  * grande — y el que más traductor pide: closures dentro de bucles, `goto` con
@@ -1343,6 +1462,10 @@ await prueba("el juego de notas de client/ritmo.lua", async (doc, win) => {
     a.className = `rn rn-${c}`;
     a.setAttribute("data-c", String(c));
     a.setAttribute("data-t", String(i * 620));
+    // La quinta nota va en el punto 3 y la octava en el 6: el tablero tiene que
+    // sonar SU wav, no siempre el del centro. Antes sonaba `qin-N-4` para todas.
+    const punto = i === 4 ? 3 : i === 7 ? 6 : 4;
+    a.setAttribute("href", `audio/qin-${c}-${punto}.wav`);
     pista.append(a);
     return a;
   });
@@ -1432,6 +1555,30 @@ await prueba("el juego de notas de client/ritmo.lua", async (doc, win) => {
   const guardado = win.localStorage._mapa.get("qin.ritmo.mejor");
   if (guardado === undefined) throw new Error("el mejor tanto no se guardó en localStorage");
 
+  // El punto de la nota, no un 4 fijo: la quinta ficha (cuerda 6) y la sexta
+  // (cuerda 4) llevan punto 3 en su `href`. Con partida nueva y el reloj en su
+  // instante, suena el WAV de ese punto, no `qin-N-4`.
+  caja.rect = { left: 0, top: 0, right: 490, bottom: 378, x: 0, y: 0, width: 490, height: 378 };
+  boton.dispatchEvent(new MiniEvent("click", { target: boton }));
+  win.avanzar(1500 + 4 * 620); // reloj 2480: la quinta nota (cuerda 6, t=2480)
+  const antesPunto = MiniAudio.suenan.length;
+  win.dispatch("keydown", { key: "6", target: doc.body });
+  const conPunto = MiniAudio.suenan.slice(antesPunto);
+  igual(conPunto[0], "qin-6-3.wav", "la nota suena en su punto (el 3), no en el 4 de siempre");
+
+  // Y el toque sobre una nota no navega su marco: antes el `click` sonaba además
+  // en el `<iframe>`, con lo que la nota sonaba dos veces.
+  win.avanzar(620); // reloj 3100: la sexta nota (cuerda 4, t=3100)
+  const ficha = fichas[5];
+  const enNota = new MiniEvent("pointerdown", { clientX: 3 * 70 + 35, clientY: 200, target: ficha });
+  ficha.dispatchEvent(enNota);
+  doc.body.dispatchEvent(new MiniEvent("pointerup", { pointerId: 1, target: doc.body }));
+  const clicNota = new MiniEvent("click", { target: ficha });
+  ficha.dispatchEvent(clicNota);
+  igual(clicNota.defaultPrevented, true, "el clic en una nota no navega su iframe: no suena dos veces");
+  // Se para esta partida para que el bloque del dedo encuentre el botón en «Empezar».
+  boton.dispatchEvent(new MiniEvent("click", { target: boton }));
+
   // El dedo: en un móvil no hay teclas `1`–`7`, así que tocar una calle cuenta
   // como pulsar su cuerda. Se prueba al final, con una partida nueva, para no
   // mover el reloj del recorrido de arriba. La caja necesita rectángulo porque
@@ -1464,8 +1611,8 @@ await prueba("el juego de notas de client/ritmo.lua", async (doc, win) => {
 
   return `${mensaje} · mejor guardado ${guardado} · teclas, caída y toque sin trabajo vivo`;
 }, {
-  pasos: 16000,
-  porQue: "medido 9624 el caso entero con el fotograma a 16 ms; queda ~1,6× de margen sobre la medida, que es lo que caza un bucle cuadrático sin fallar por una décima",
+  pasos: 26000,
+  porQue: "medido 15544 con el punto de la nota y el clic en una nota; el bloque añadido juega 2480 ms más, así que se sube el tope dejando la medida (antes 9624/16000)",
 });
 
 /*

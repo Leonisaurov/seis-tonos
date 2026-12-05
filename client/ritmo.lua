@@ -46,6 +46,8 @@ local puntos, record, vidas, vidasMax = 0, 0, 0, 0
 -- cuenta por separado: decir «pieza entera» a quien paró a la mitad es mentirle.
 local concierto, perdida, completa = false, false, false
 local piezaId = "escalera"
+-- Marca del `pointerdown` en una nota: su `click` no debe navegar el `<iframe>`.
+local golpe_en_nota = false
 -- Los números del marcador se buscan una vez al enlazar la página y se guardan
 -- envueltos: buscarlos cada cuadro costaba consultas dentro del bucle del juego.
 local okEl, missEl, rachaEl, mejorEl = nil, nil, nil, nil
@@ -55,6 +57,25 @@ local puntosEl, multEl, crechaEl, vidasEl, recordEl = nil, nil, nil, nil, nil
 -- lista una vez por nota, no repasarla entera en cada cuadro.
 local pendiente = 1
 local vivo = false
+
+--[[
+  La partitura y el juego comparten página y oído. Si el juego ya está en marcha,
+  pulsar una nota de la partitura lo para: el que empieza manda. Se mira la caja
+  porque el estado del juego vive aquí al lado, no en `partitura.lua`; la clase
+  `.juego` es la fuente única de «hay partida».
+]]
+local function pararPartitura()
+  if dom.query(".pplay.playing") ~= nil then
+    -- El primer mando con `data-nombre` es el que está sonando; `parar()` del
+    -- otro programa recorre todos y se encarga de los demás.
+    for _, boton in ipairs(dom.all(".pplay")) do
+      if boton:hasClass("playing") then
+        boton:click()
+        break
+      end
+    end
+  end
+end
 
 local terminar -- asignada abajo: `fallar`, `golpear` y `cuadro` la llaman
 
@@ -184,7 +205,7 @@ local function fallar(n)
   -- La nota que se pasa suena igual que la acertada: es lo que promete el texto
   -- de la página y lo que hace falta para aprenderse la melodía sin instrumento.
   -- Pulsar en vacío ya sonaba; esto era lo único que se quedaba mudo.
-  sound.play("audio/qin-" .. tostring(n.c) .. "-4.wav")
+  sound.play(n.url)
   fallos = fallos + 1
   racha = 0
   quitarVida()
@@ -210,7 +231,7 @@ local function acertar(n, limpio)
   -- llamada que reproduce: `sound.volume` es global y actúa sobre el reproductor
   -- que ya suena, así que llamarlo después suavizaba la nota siguiente en vez de
   -- ésta.
-  sound.play("audio/qin-" .. tostring(n.c) .. "-4.wav", limpio and 0.85 or 1)
+  sound.play(n.url, limpio and 0.85 or 1)
   if concierto then sumar(limpio) end
   aciertos = aciertos + 1
   racha = racha + 1
@@ -339,7 +360,12 @@ local function leerNotas(nueva)
     local t = tonumber(el:attr("data-t"))
     local c = tonumber(el:attr("data-c"))
     if t ~= nil and c ~= nil then
-      notas[#notas + 1] = { el = el, t = math.floor(t), c = math.floor(c), hecha = false }
+      -- El WAV lo decide el build en el `href` (su punto depende de la pieza).
+      local url = el:attr("href")
+      notas[#notas + 1] = {
+        el = el, t = math.floor(t), c = math.floor(c), hecha = false,
+        url = type(url) == "string" and url or ("audio/qin-" .. tostring(c) .. "-4.wav"),
+      }
     end
   end
   table.sort(notas, function(a, b) return a.t < b.t end)
@@ -417,6 +443,7 @@ local function reiniciar()
 end
 
 local function empezar()
+  pararPartitura()
   if not elegir() then return end
   reiniciar()
   reloj = -CAIDA
@@ -522,9 +549,24 @@ dom.ready(function()
     if caja == nil or not caja:hasClass("juego") then return end
     local n = calleDe(ev.x, ev.y)
     if n == nil then return nil end
+    -- La nota que cae es un enlace a su `<iframe>`: un toque lo navegaría y sonaría
+    -- dos veces. `pointerup` llega antes que `click`, así que la guarda vive en el
+    -- `click` de abajo y aquí sólo se deja la marca.
+    local destino = ev.target
+    if destino ~= nil and destino:closest(".rn") ~= nil then golpe_en_nota = true end
     golpear(n)
     ev:prevent()
   end)
+
+  -- El clic de un toque en una nota no debe navegar su marco (sonaría dos veces).
+  dom.on(dom.body(), "click", function(ev)
+    if not golpe_en_nota then return end
+    golpe_en_nota = false
+    local destino = ev.target
+    if destino ~= nil and destino:closest(".rn") ~= nil then ev:prevent() end
+  end)
+
+  dom.on(dom.body(), "pointercancel", function() golpe_en_nota = false end)
 
   -- La pestaña oculta para la partida: un temporizador seguiría sonando en otra
   -- aplicación, y eso no se hace.

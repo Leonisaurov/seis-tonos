@@ -47,7 +47,7 @@ end
 
 -- ---------- las siete cuerdas ----------
 
--- 正调 (zhèngdiào), la afinación de siempre, y al lado lo que suena en esta
+-- 正調 (zhèngdiào), la afinación de siempre, y al lado lo que suena en esta
 -- página: la pentatónica de la menor, que es la misma escala de los seis tonos.
 local CUERDAS = {
   { "一弦", "yī xián", "sol2", 98,  "F · 宫",  "la más grave y gruesa" },
@@ -65,7 +65,7 @@ function guqin.afinacion()
     filas[#filas + 1] = string.format([[
 <div class="fila-sonido">
   <span class="num">%d</span>
-  <span class="txt"><b class="hanzi">%s</b> · %s &nbsp;<span style="color:var(--muted)">%s Hz — en 正调: %s</span><br><span style="color:var(--muted)">%s</span></span>
+  <span class="txt"><b class="hanzi">%s</b> · %s &nbsp;<span style="color:var(--muted)">%s Hz — en 正調: %s</span><br><span style="color:var(--muted)">%s</span></span>
   <audio controls preload="none" src="audio/qin-%d-4.wav" aria-label="Cuerda %d al aire"></audio>
 </div>]],
       i, c[1], c[3], tostring(c[4]), c[5],
@@ -76,10 +76,10 @@ function guqin.afinacion()
     '<div class="panel">',
     table.concat(filas, "\n"),
     '</div>',
-    '<p class="listen-note"><strong>El 正调 de verdad es F sol la do re fa sol</strong> (宫 商 角 徵 羽 少宫 少商: la pentatónica de fa mayor). '
+    '<p class="listen-note"><strong>El 正調 de verdad es F sol la do re fa sol</strong> (宫 商 角 徵 羽 少宫 少商: la pentatónica de fa mayor). '
       .. 'Aquí las cuerdas están un tono más arriba y con la tercera menor — <b>sol2 la2 do3 re3 mi3 sol3 la3</b>, la pentatónica de la menor — '
       .. 'porque son las cinco alturas con las que esta página dibuja los tonos del cantonés: así el instrumento y el idioma suenan afinados entre sí. '
-      .. 'La forma de la escala cambia el carácter: donde un guqin afinado en 正调 suena a mayor, esto suena a menor. Si afinas de verdad, afina en fa.</p>',
+      .. 'La forma de la escala cambia el carácter: donde un guqin afinado en 正調 suena a mayor, esto suena a menor. Si afinas de verdad, afina en fa.</p>',
   }, "\n")
 end
 
@@ -166,7 +166,7 @@ function guqin.notacion()
     "<p>La música de guqin no se escribe con notas en un pentagrama sino con <b class=\"hanzi\">減字譜</b> (jiǎnzìpǔ, «partitura de caracteres reducidos»), un sistema inventado en la dinastía Tang — se le atribuye a 曹柔 — que sigue usándose. Cada carácter del texto es en realidad un paquete: arriba a la izquierda dice con qué dedo de la mano derecha se pulsa, abajo un número dice en qué cuerda, y la otra mitad dice con qué dedo izquierdo y sobre qué <span class=\"hanzi\">徽</span> se aprieta. No hay duración escrita: lo que dura la nota lo decide quién toca, y eso es parte de cómo se aprende — con un maestro delante, no con el papel.</p>",
     "<p>Es una notación de <em>gestos</em>, no de sonidos: dice qué hacer con las manos y deja el resultado al instrumento. Por eso ha sobrevivido once mil piezas escritas así desde el siglo VII y, sin embargo, nadie puede leerlas en voz alta de primeras. Las ediciones modernas añaden debajo una fila con solfeo o con <span class=\"hanzi\">簡譜</span> para poder estudiar solo.</p>",
     "</div>",
-    '<p class="nota">La partitura de esta página no usa减字: son números de cuerda y de punto, porque lo que se quiere enseñar aquí es el orden, no la grafía.</p>',
+    '<p class="nota">La partitura de esta página no usa 減字: son números de cuerda y de punto, porque lo que se quiere enseñar aquí es el orden, no la grafía.</p>',
   }, "\n")
 end
 
@@ -175,13 +175,13 @@ end
 function guqin.historia()
   local hitos = {
     { "siglo VI a. C.", "Confucio", "Se le atribuye tocar el qin para acompañar los 305 poemas del 詩經; la imagen del maestro con su instrumento viene de ahí." },
-    { "leg.", "5 cuerdas", "La tradición pone el qin en manos de 舜, que lo usó para tocar 《南风》 y gobernar bien: menos es más, y el instrumento de cinco cuerdas es el del estado." },
+    { "leg.", "5 cuerdas", "La tradición pone el qin en manos de 舜, que lo usó para tocar 《南風》 y gobernar bien: menos es más, y el instrumento de cinco cuerdas es el del estado." },
     { "leg.", "6ª y 7ª", "Se añade la sexta por 文王 en su duelo y la séptima por 武王: por eso hay cuerdas «de la beneficencia» y «de la perseverancia»." },
-    { "223–262", "嵇康", "Ejecutado por negarse a servir. Pidió la hora, tomó el qin y tocó 《广陵散》; dijo que con él se perdía. Es el mito fundacional del intérprete." },
+    { "223–262", "嵇康", "Ejecutado por negarse a servir. Pidió la hora, tomó el qin y tocó 《廣陵散》; dijo que con él se perdía. Es el mito fundacional del intérprete." },
     { "133–192", "蔡邕", "Reconoció madera buena en un fuego de leña y la salvó: de ahí 《焦尾》, «cola quemada», nombre que llevan instrumentos famosos." },
     { "siglo VII", "減字譜", "曹柔 fija la escritura de caracteres reducidos. Sin ella no se conservarían las partituras." },
     { "433 a. C.", "曾侯乙", "La tumba del marqués de Zeng devuelve instrumentos de cuerda con clavijas y marcas: el qin no cayó del cielo, se fue haciendo." },
-    { "1713", "《五知斋琴谱》", "Una de las colecciones más comentadas; hay decenas de escuelas y de repertorios escritos, no «un» guqin." },
+    { "1713", "《五知齋琴譜》", "Una de las colecciones más comentadas; hay decenas de escuelas y de repertorios escritos, no «un» guqin." },
     { "2003", "Unesco", "Proclamado obra maestra del patrimonio oral e inmaterial; en 2008 entra en la lista representativa." },
   }
   local filas = {}
@@ -198,7 +198,7 @@ function guqin.anecdotas()
   return table.concat({
     '<div class="prosa">',
     "<h3>El que tocaba para uno solo</h3>",
-    "<p><b class=\"hanzi\">伯牙</b> tocaba y <b class=\"hanzi\">钟子期</b>, leñador, le entendía: «alto como las montañas», «amplio como el agua». Cuando 子期 murió, 伯牙 rompió su qin: no había nadie a quien tocarle. Desde entonces <span class=\"hanzi\">知音</span>, «conocer el sonido», es la palabra para un amigo de verdad, y 《流水》 la pieza que lo cuenta.</p>",
+    "<p><b class=\"hanzi\">伯牙</b> tocaba y <b class=\"hanzi\">鍾子期</b>, leñador, le entendía: «alto como las montañas», «amplio como el agua». Cuando 子期 murió, 伯牙 rompió su qin: no había nadie a quien tocarle. Desde entonces <span class=\"hanzi\">知音</span>, «conocer el sonido», es la palabra para un amigo de verdad, y 《流水》 la pieza que lo cuenta.</p>",
     "<h3>La madera que sonaba bien</h3>",
     "<p>Se cuenta que <b class=\"hanzi\">蔡邕</b>, oyendo crujir una leña en el fuego, reconoció madera de paulownia de buena calidad, la sacó de las llamas y hizo un instrumento al que quedó un extremo quemado. 《焦尾》 — cola quemada — sigue siendo nombre de qin, y la historia se usa para lo que vale más que su aspecto: un guqin viejo, apagado y con reparaciones, puede ser el mejor de la sala.</p>",
     "<h3>Lo que no se toca en público</h3>",
@@ -212,11 +212,11 @@ end
 function guqin.piezas()
   return ficha({
     { "流水", "Liúshuǐ · agua corriente", "La del monte alto y el agua que corre (《高山流水》). Doce secciones: el arroyo, el río, la crecida. Diez minutos de guqin que son un paisaje." },
-    { "广陵散", "Guǎnglíng sǎn", "La historia del asesino 聂政, con un tema que viene de una piedra tallada de Han. Es la pieza de 嵇康 y la única del repertorio con carácter marcial." },
+    { "廣陵散", "Guǎnglíng sǎn", "La historia del asesino 聂政, con un tema que viene de una piedra tallada de Han. Es la pieza de 嵇康 y la única del repertorio con carácter marcial." },
     { "梅花三弄", "Méihuā sān lòng · tres variaciones del ciruelo", "Un mismo tema de armónicos tres veces, más agudo cada vez: el ciruelo que florece en lo peor del invierno. Empieza casi sin vibrato, todo armónicos." },
     { "平沙落雁", "Píngshā luòyàn", "Gansos salvajes bajando a la arena plana. Es la más publicada del repertorio y hay cinco versiones distintas de sus secciones, lo cual dice algo del instrumento." },
-    { "阳关三叠", "Yángguān sān dié", "Cantabile: viene del poema de 王维 despidiendo a un amigo en 阳关. Se llama «tres repeticiones» porque el verso se canta tres veces de tres maneras." },
-    { "潇湘水云", "Xiāoxiāng shuǐyún",  "郭沔, siglo XIII, mirando los ríos Xiang bajo la nube de la invasión mongola: agitación disfrazada de paisaje." },
+    { "陽關三疊", "Yángguān sān dié", "Cantabile: viene del poema de 王维 despidiendo a un amigo en 陽關. Se llama «tres repeticiones» porque el verso se canta tres veces de tres maneras." },
+    { "瀟湘水雲", "Xiāoxiāng shuǐyún",  "郭沔, siglo XIII, mirando los ríos Xiang bajo la nube de la invasión mongola: agitación disfrazada de paisaje." },
   })
 end
 
@@ -297,8 +297,9 @@ function guqin.render()
     activa = "guqin",
     pagina = "guqin.html",
     titulo = "El guqin — siete cuerdas, trece marcas, tres mil años",
+    imagen = "og-guqin.png",
     imagenAlt =
-      "Gráfico con los seis contornos de tono del cantonés, la imagen que abre el sitio de Seis tonos.",
+      "El guqin dibujado con sus siete cuerdas y sus trece marcas, con el título «Siete cuerdas, trece marcas y tres mil años».",
     descripcion =
       "El guqin tocable: pulsa las siete cuerdas y suenan, con su afinación, los tres timbres, qué hace cada mano, cómo se lee una partitura de 減字 y quién lo tocó.",
     -- El tablero del juego trae su CSS en `lua/ritmo.lua`: sin él las notas
@@ -318,7 +319,7 @@ function guqin.render()
       seccion("manos", "Qué hace cada mano", "Una pone el sonido, la otra pone la nota. La segunda es la que duele.", guqin.manos()),
       seccion("partes", "Por dónde se llama a qué", "Un metro veinticinco de madera hueca, con nombre en cada parte.", guqin.partes()),
       seccion("postura", "Cómo se sienta uno delante", "No se sujeta: se apoya.", guqin.postura()),
-      seccion("notacion", "Cómo se escribe", "減字谱: caracteres que son una instrucción de manos, no un sonido.", guqin.notacion()),
+      seccion("notacion", "Cómo se escribe", "減字譜: caracteres que son una instrucción de manos, no un sonido.", guqin.notacion()),
       seccion("ejercicios", "Empezar a tocar", "Tres cosas que se pueden hacer en esta página, en orden.", guqin.ejercicios()),
       seccion("oir", "Oír el timbre", "Doce segundos de cuerda y la escala entera en bucle.", guqin.oir()),
       seccion("historia", "Tres mil años", "Lo poco que hay que saber para no confundir la leyenda con el documento.", guqin.historia()),

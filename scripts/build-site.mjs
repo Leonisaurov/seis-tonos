@@ -66,7 +66,7 @@ for (const f of fs.readdirSync(path.join(root, "public", "audio"))) {
 // `og:image` apunta a /seis-tonos/og.png (páginas servidas bajo ese prefijo).
 // `robots.txt` y el favicon viajan igual: sin ellos, el sitio publicado pierde
 // una regla que el árbol sí tiene y el navegador pide un icono que no existe.
-for (const f of ["og.png", "favicon.svg", "robots.txt"]) {
+for (const f of ["og.png", "og-tonos.png", "og-guqin.png", "favicon.svg", "robots.txt"]) {
   const p = path.join(root, "public", f);
   if (fs.existsSync(p)) fs.copyFileSync(p, path.join(out, f));
   else if (f !== "robots.txt") console.error(`✗ falta public/${f}: la página lo referencia`);

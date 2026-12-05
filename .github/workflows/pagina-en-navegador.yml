@@ -27,7 +27,6 @@ jobs:
       - name: generar el paquete y el sitio
         run: |
           node scripts/build-client.mjs
-          node scripts/embed-lua.mjs
           node scripts/build-site.mjs --js
 
       - name: instalar Chromium
