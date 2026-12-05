@@ -21,7 +21,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..700&family=Instrument+Sans:wght@400..600&display=swap" rel="stylesheet">
-<script src="lua/page.js?v=b684567293" defer></script>
+<script src="lua/page.js?v=4577b6a322" defer></script>
 <style>
 :root {
   --paper: #eef0ea;
@@ -1403,6 +1403,9 @@ body:not(:has(.sn:focus)):not(:has(.qin-hit:focus)):has(input[value='3']:checked
 .pplay.playing { background: var(--ink); border-color: var(--ink); color: var(--paper); }
 .pplay:disabled { opacity: .5; cursor: default; }
 
+/* El tablero que cae: sus reglas viven en lua/ritmo.lua (`cssJuego`), al lado de la
+   parte quieta, porque son la misma idea partida en dos. Se añaden aquí abajo. */
+
 /* El aviso de las teclas: lo escribe client/teclas.lua al pulsar. */
 .qin-tip { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
 .qin-estado {
@@ -1411,6 +1414,22 @@ body:not(:has(.sn:focus)):not(:has(.qin-hit:focus)):has(input[value='3']:checked
   min-width: 3.5em;
 }
 
+.rcaja.juego { height: calc(var(--altura) * 1px + 78px); padding: 0; overflow: hidden; }
+.rcaja.juego .rcalles { display: grid; position: absolute; inset: 0; grid-template-columns: repeat(7, 1fr); }
+.rcaja.juego .rcalle { border-right: 1px dashed var(--rule); display: flex; justify-content: center; padding-top: 8px; }
+.rcaja.juego .rcalle:last-child { border-right: 0; }
+.rcaja.juego .rcalle b { font: 500 11px/1 ui-monospace, monospace; color: var(--muted); }
+.rcaja.juego .rlinea { display: block; position: absolute; left: 8px; right: 8px; top: calc(var(--altura) * 1px + 14px); border-top: 2px solid var(--ink); }
+.rcaja.juego .rlinea::before { content: ""; position: absolute; left: 0; right: 0; top: -12px; height: 12px; background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--ink) 12%, transparent)); }
+.rcaja.juego .rsilencio { position: absolute; left: 0; right: 0; bottom: 14px; text-align: center; margin: 0; }
+.rcaja.juego .rpista { display: none; }
+.rcaja.juego .rpista.enjuego { display: block; position: absolute; inset: 0; }
+.rcaja.juego .rn { position: absolute; width: 12.4%; height: 28px; left: calc((var(--calle) - 1) * (100% / 7) + 0.6%); top: calc((var(--altura) - (var(--t) - var(--reloj, 0)) * var(--altura) / 1500) * 1px); }
+.rcaja.juego .rn-1 { --calle: 1; } .rcaja.juego .rn-2 { --calle: 2; } .rcaja.juego .rn-3 { --calle: 3; }
+.rcaja.juego .rn-4 { --calle: 4; } .rcaja.juego .rn-5 { --calle: 5; } .rcaja.juego .rn-6 { --calle: 6; }
+.rcaja.juego .rn-7 { --calle: 7; }
+.rcaja.juego .rn.rgolpe { outline: 2px solid var(--ink); outline-offset: 1px; transform: scale(1.16); }
+.rcaja.juego .rn.rperdida { opacity: .32; }
 </style>
 </head>
 <body>
@@ -2632,7 +2651,7 @@ body:not(:has(.sn:focus)):not(:has(.qin-hit:focus)):has(input[value='3']:checked
 </div>
 </section>
 <footer class="wrap">
-<p><strong>Seis tonos del cantonés.</strong> Los programas de la página también están escritos en Lua (barrido, partitura, teclas) y traducidos a JavaScript por scripts/build-client.mjs: un solo archivo de 191.8 KiB (45.0 KiB con gzip).</p>
+<p><strong>Seis tonos del cantonés.</strong> Los programas de la página también están escritos en Lua (barrido, partitura, ritmo, teclas) y traducidos a JavaScript por scripts/build-client.mjs: un solo archivo de 159.0 KiB (37.2 KiB con gzip).</p>
 <p>El audio de cada tono lo genera el servidor.</p>
 </footer>
 </body>

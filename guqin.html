@@ -21,7 +21,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..700&family=Instrument+Sans:wght@400..600&display=swap" rel="stylesheet">
-<script src="lua/page.js?v=b684567293" defer></script>
+<script src="lua/page.js?v=4577b6a322" defer></script>
 <style>
 :root {
   --paper: #eef0ea;
@@ -1060,7 +1060,38 @@ footer strong { color: var(--ink-2); font-weight: 500; }
   * { transition: none !important; animation: none !important; }
 }
 
-
+.ritmo { margin-top: 26px; }
+.rtabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.rtabs + .rtabs { margin-bottom: 16px; }
+.rtab { display: inline-flex; align-items: baseline; gap: 7px; border: 1px solid var(--rule-strong); border-radius: 999px; padding: 7px 13px; cursor: pointer; font-size: 14px; }
+.rtab input { accent-color: var(--focus); margin: 0; }
+.rtab:has(input:checked) { border-color: var(--ink); background: var(--surface); }
+.rtab small { color: var(--muted); font-size: 11.5px; }
+.rcaja { position: relative; border: 1px solid var(--rule-strong); border-radius: 14px; background: var(--surface); padding: 14px; }
+.rcaja .rcalles, .rcaja .rlinea { display: none; }
+.rpista { display: none; gap: 6px; }
+.rpista.enjuego { display: flex; flex-wrap: wrap; }
+.ritmo:has(#ritmo-2:checked) .rpista-niebla, .ritmo:has(#ritmo-3:checked) .rpista-ronda { display: flex; flex-wrap: wrap; }
+.ritmo:has(#ritmo-2:checked) .rpista-escalera, .ritmo:has(#ritmo-3:checked) .rpista-escalera { display: none; }
+.ritmo:has(#ritmo-3:checked) .rpista-niebla { display: none; }
+.rn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 9px; background: color-mix(in srgb, var(--c) 84%, #000); color: #fff; font-size: 12.5px; font-weight: 600; text-decoration: none; }
+@media (prefers-color-scheme: dark) { .rn { background: var(--c); color: #0d100e; } }
+.rmarco { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 12px; flex-wrap: wrap; }
+.rlectura { margin: 0; font-size: 14px; color: var(--ink-2); display: flex; gap: 16px; flex-wrap: wrap; align-items: baseline; }
+.rlectura span { display: inline-flex; gap: 6px; align-items: baseline; }
+.rlectura .rk { font-size: 11.5px; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
+.rlectura b { font-variant-numeric: tabular-nums; }
+.rlectura .rm { display: none; }
+.ritmo:has(#modo-practica:checked) .rm-practica { display: inline-flex; } .ritmo:has(#modo-concierto:checked) .rm-concierto { display: inline-flex; }
+.rv-vidas { letter-spacing: .08em; color: var(--p5); }
+.rv-mult { color: var(--muted); }
+.rv-mult.activo { color: var(--focus); }
+.rv-ok { color: var(--p3); } .rv-miss { color: var(--p5); }
+.rsilencio { margin: 0; font-size: 13.5px; color: var(--muted); }
+.rplay { border: 1px solid var(--rule-strong); background: var(--surface); color: var(--ink); border-radius: 6px; padding: 7px 16px; min-height: 32px; font: 500 14px/1.2 var(--display); letter-spacing: -.01em; cursor: pointer; transition: background 130ms ease, border-color 130ms ease, color 130ms ease; }
+.rplay:hover { border-color: var(--ink-2); }
+.rplay:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.rcaja.juego .rplay { background: var(--ink); border-color: var(--ink); color: var(--paper); }
 /* ---------- partitura ---------- */
 
 .partitura { margin-top: 16px; display: grid; gap: 10px; }
@@ -1403,6 +1434,9 @@ body:not(:has(.sn:focus)):not(:has(.qin-hit:focus)):has(input[value='3']:checked
 .pplay.playing { background: var(--ink); border-color: var(--ink); color: var(--paper); }
 .pplay:disabled { opacity: .5; cursor: default; }
 
+/* El tablero que cae: sus reglas viven en lua/ritmo.lua (`cssJuego`), al lado de la
+   parte quieta, porque son la misma idea partida en dos. Se añaden aquí abajo. */
+
 /* El aviso de las teclas: lo escribe client/teclas.lua al pulsar. */
 .qin-tip { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
 .qin-estado {
@@ -1411,6 +1445,22 @@ body:not(:has(.sn:focus)):not(:has(.qin-hit:focus)):has(input[value='3']:checked
   min-width: 3.5em;
 }
 
+.rcaja.juego { height: calc(var(--altura) * 1px + 78px); padding: 0; overflow: hidden; }
+.rcaja.juego .rcalles { display: grid; position: absolute; inset: 0; grid-template-columns: repeat(7, 1fr); }
+.rcaja.juego .rcalle { border-right: 1px dashed var(--rule); display: flex; justify-content: center; padding-top: 8px; }
+.rcaja.juego .rcalle:last-child { border-right: 0; }
+.rcaja.juego .rcalle b { font: 500 11px/1 ui-monospace, monospace; color: var(--muted); }
+.rcaja.juego .rlinea { display: block; position: absolute; left: 8px; right: 8px; top: calc(var(--altura) * 1px + 14px); border-top: 2px solid var(--ink); }
+.rcaja.juego .rlinea::before { content: ""; position: absolute; left: 0; right: 0; top: -12px; height: 12px; background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--ink) 12%, transparent)); }
+.rcaja.juego .rsilencio { position: absolute; left: 0; right: 0; bottom: 14px; text-align: center; margin: 0; }
+.rcaja.juego .rpista { display: none; }
+.rcaja.juego .rpista.enjuego { display: block; position: absolute; inset: 0; }
+.rcaja.juego .rn { position: absolute; width: 12.4%; height: 28px; left: calc((var(--calle) - 1) * (100% / 7) + 0.6%); top: calc((var(--altura) - (var(--t) - var(--reloj, 0)) * var(--altura) / 1500) * 1px); }
+.rcaja.juego .rn-1 { --calle: 1; } .rcaja.juego .rn-2 { --calle: 2; } .rcaja.juego .rn-3 { --calle: 3; }
+.rcaja.juego .rn-4 { --calle: 4; } .rcaja.juego .rn-5 { --calle: 5; } .rcaja.juego .rn-6 { --calle: 6; }
+.rcaja.juego .rn-7 { --calle: 7; }
+.rcaja.juego .rn.rgolpe { outline: 2px solid var(--ink); outline-offset: 1px; transform: scale(1.16); }
+.rcaja.juego .rn.rperdida { opacity: .32; }
 </style>
 </head>
 <body>
@@ -2305,6 +2355,43 @@ body:not(:has(.sn:focus)):not(:has(.qin-hit:focus)):has(input[value='3']:checked
 <p><b>Dos.</b> Toca la primera pieza de la partitura de abajo entero, mirando las cuerdas: la escalera sube y baja y solo hay que acertar el orden. Cuando salga limpia dos veces seguidas, pasa a la niebla.</p>
 <p><b>Tres.</b> Elige una nota de la partitura y búsala dos veces seguidas en la cuerda, pulsando cerca del puente y luego cerca del centro: el color cambia y eso, en un guqin, se escribe en la partitura.</p>
 </div>
+<div class="prosa">
+<h3>Y ahora, a jugar</h3>
+<p>Las mismas piezas de abajo, colocadas en el tiempo en vez de en una fila. Las notas caen por la calle de su cuerda y hay que pulsar la tecla <b>1</b> a <b>7</b> cuando cruzan la línea. Se juega de dos maneras y las dos valen: con las teclas, que es más rápido y obliga a encontrar la calle de oído; o pulsando la nota que cae, que es lo que puedes hacer en el móvil.</p>
+<p>Hay dos modos y no son el mismo juego. En <b>Práctica</b> no se pierde: cuenta aciertos, fallos y racha, la nota fallada suena igual que la acertada —un juego que te castiga con silencio no te enseña la melodía, te enseña a no equivocarte— y guarda tu mejor tanto. En <b>Concierto</b> hay <b>tres vidas</b>, la nota vale más si va en racha (hasta ×4) y acertarla justo en el centro del instante vale el doble: a la tercera que se pasa, o a la tercera pulsación en vacío, se acabó. Ahí sí hay récord que batir, y es de cada pieza, no del juego entero.</p>
+<p>La partida se para sola si cambias de pestaña. Las dos cosas que se guardan en este navegador, y sólo en él, son tu mejor tanto de práctica y tu récord de concierto.</p>
+</div>
+<div class="ritmo" id="ritmo">
+<div class="rtabs" role="radiogroup" aria-label="Elegir modo de juego">
+<label class="rtab"><input type="radio" id="modo-practica" name="modo" value="1" data-vidas="0" checked><span>Práctica</span><small>sin perder</small></label><label class="rtab"><input type="radio" id="modo-concierto" name="modo" value="2" data-vidas="3"><span>Concierto</span><small>tres vidas</small></label>
+</div>
+<div class="rtabs" role="radiogroup" aria-label="Elegir pieza para el juego">
+<label class="rtab"><input type="radio" id="ritmo-1" name="ritmo" value="1" checked><span>La escalera</span><small>9 notas</small></label><label class="rtab"><input type="radio" id="ritmo-2" name="ritmo" value="2"><span>Niebla en el río</span><small>14 notas</small></label><label class="rtab"><input type="radio" id="ritmo-3" name="ritmo" value="3"><span>Ronda del grillo</span><small>16 notas</small></label>
+</div>
+<div class="rcaja" style="--altura:300;--caida:1500" role="group" aria-label="Tablero: cada nota cae por su calle; hay que pulsar su tecla 1 a 7 al cruzar la línea">
+<div class="rcalles" aria-hidden="true"><i class="rcalle rc1" style="--c:var(--p1)"><b>1</b></i><i class="rcalle rc2" style="--c:var(--p1)"><b>2</b></i><i class="rcalle rc3" style="--c:var(--p2)"><b>3</b></i><i class="rcalle rc4" style="--c:color-mix(in srgb, var(--p2) 55%, var(--p3))"><b>4</b></i><i class="rcalle rc5" style="--c:var(--p3)"><b>5</b></i><i class="rcalle rc6" style="--c:var(--p4)"><b>6</b></i><i class="rcalle rc7" style="--c:var(--p5)"><b>7</b></i></div>
+<div class="rpista rpista-escalera enjuego" data-pieza="escalera"><a class="rn rn-2" data-c="2" data-i="1" data-t="0" style="--t:0;--c:var(--p1)" href="audio/qin-2-4.wav" target="qin-2-4" draggable="false" aria-label="Cuerda 2, nota 1 de 9 de la2">2</a><a class="rn rn-3" data-c="3" data-i="2" data-t="620" style="--t:620;--c:var(--p2)" href="audio/qin-3-4.wav" target="qin-3-4" draggable="false" aria-label="Cuerda 3, nota 2 de 9 de do3">3</a><a class="rn rn-5" data-c="5" data-i="3" data-t="1240" style="--t:1240;--c:var(--p3)" href="audio/qin-5-4.wav" target="qin-5-4" draggable="false" aria-label="Cuerda 5, nota 3 de 9 de mi3">5</a><a class="rn rn-6" data-c="6" data-i="4" data-t="1860" style="--t:1860;--c:var(--p4)" href="audio/qin-6-4.wav" target="qin-6-4" draggable="false" aria-label="Cuerda 6, nota 4 de 9 de sol3">6</a><a class="rn rn-7" data-c="7" data-i="5" data-t="2480" style="--t:2480;--c:var(--p5)" href="audio/qin-7-4.wav" target="qin-7-4" draggable="false" aria-label="Cuerda 7, nota 5 de 9 de la3">7</a><a class="rn rn-6" data-c="6" data-i="6" data-t="3100" style="--t:3100;--c:var(--p4)" href="audio/qin-6-4.wav" target="qin-6-4" draggable="false" aria-label="Cuerda 6, nota 6 de 9 de sol3">6</a><a class="rn rn-5" data-c="5" data-i="7" data-t="3720" style="--t:3720;--c:var(--p3)" href="audio/qin-5-4.wav" target="qin-5-4" draggable="false" aria-label="Cuerda 5, nota 7 de 9 de mi3">5</a><a class="rn rn-3" data-c="3" data-i="8" data-t="4340" style="--t:4340;--c:var(--p2)" href="audio/qin-3-4.wav" target="qin-3-4" draggable="false" aria-label="Cuerda 3, nota 8 de 9 de do3">3</a><a class="rn rn-2" data-c="2" data-i="9" data-t="4960" style="--t:4960;--c:var(--p1)" href="audio/qin-2-4.wav" target="qin-2-4" draggable="false" aria-label="Cuerda 2, nota 9 de 9 de la2">2</a></div>
+<div class="rpista rpista-niebla" data-pieza="niebla"><a class="rn rn-2" data-c="2" data-i="1" data-t="0" style="--t:0;--c:var(--p1)" href="audio/qin-2-4.wav" target="qin-2-4" draggable="false" aria-label="Cuerda 2, nota 1 de 14 de la2">2</a><a class="rn rn-3" data-c="3" data-i="2" data-t="620" style="--t:620;--c:var(--p2)" href="audio/qin-3-4.wav" target="qin-3-4" draggable="false" aria-label="Cuerda 3, nota 2 de 14 de do3">3</a><a class="rn rn-5" data-c="5" data-i="3" data-t="1240" style="--t:1240;--c:var(--p3)" href="audio/qin-5-4.wav" target="qin-5-4" draggable="false" aria-label="Cuerda 5, nota 3 de 14 de mi3">5</a><a class="rn rn-6" data-c="6" data-i="4" data-t="1860" style="--t:1860;--c:var(--p4)" href="audio/qin-6-4.wav" target="qin-6-4" draggable="false" aria-label="Cuerda 6, nota 4 de 14 de sol3">6</a><a class="rn rn-5" data-c="5" data-i="5" data-t="2480" style="--t:2480;--c:var(--p3)" href="audio/qin-5-4.wav" target="qin-5-4" draggable="false" aria-label="Cuerda 5, nota 5 de 14 de mi3">5</a><a class="rn rn-3" data-c="3" data-i="6" data-t="3100" style="--t:3100;--c:var(--p2)" href="audio/qin-3-4.wav" target="qin-3-4" draggable="false" aria-label="Cuerda 3, nota 6 de 14 de do3">3</a><a class="rn rn-2" data-c="2" data-i="7" data-t="3720" style="--t:3720;--c:var(--p1)" href="audio/qin-2-4.wav" target="qin-2-4" draggable="false" aria-label="Cuerda 2, nota 7 de 14 de la2">2</a><a class="rn rn-1" data-c="1" data-i="8" data-t="4340" style="--t:4340;--c:var(--p1)" href="audio/qin-1-4.wav" target="qin-1-4" draggable="false" aria-label="Cuerda 1, nota 8 de 14 de sol2">1</a><a class="rn rn-2" data-c="2" data-i="9" data-t="4960" style="--t:4960;--c:var(--p1)" href="audio/qin-2-4.wav" target="qin-2-4" draggable="false" aria-label="Cuerda 2, nota 9 de 14 de la2">2</a><a class="rn rn-3" data-c="3" data-i="10" data-t="5580" style="--t:5580;--c:var(--p2)" href="audio/qin-3-4.wav" target="qin-3-4" draggable="false" aria-label="Cuerda 3, nota 10 de 14 de do3">3</a><a class="rn rn-5" data-c="5" data-i="11" data-t="6200" style="--t:6200;--c:var(--p3)" href="audio/qin-5-4.wav" target="qin-5-4" draggable="false" aria-label="Cuerda 5, nota 11 de 14 de mi3">5</a><a class="rn rn-3" data-c="3" data-i="12" data-t="6820" style="--t:6820;--c:var(--p2)" href="audio/qin-3-4.wav" target="qin-3-4" draggable="false" aria-label="Cuerda 3, nota 12 de 14 de do3">3</a><a class="rn rn-2" data-c="2" data-i="13" data-t="7440" style="--t:7440;--c:var(--p1)" href="audio/qin-2-4.wav" target="qin-2-4" draggable="false" aria-label="Cuerda 2, nota 13 de 14 de la2">2</a><a class="rn rn-1" data-c="1" data-i="14" data-t="8060" style="--t:8060;--c:var(--p1)" href="audio/qin-1-4.wav" target="qin-1-4" draggable="false" aria-label="Cuerda 1, nota 14 de 14 de sol2">1</a></div>
+<div class="rpista rpista-ronda" data-pieza="ronda"><a class="rn rn-7" data-c="7" data-i="1" data-t="0" style="--t:0;--c:var(--p5)" href="audio/qin-7-4.wav" target="qin-7-4" draggable="false" aria-label="Cuerda 7, nota 1 de 16 de la3">7</a><a class="rn rn-6" data-c="6" data-i="2" data-t="620" style="--t:620;--c:var(--p4)" href="audio/qin-6-4.wav" target="qin-6-4" draggable="false" aria-label="Cuerda 6, nota 2 de 16 de sol3">6</a><a class="rn rn-5" data-c="5" data-i="3" data-t="1240" style="--t:1240;--c:var(--p3)" href="audio/qin-5-4.wav" target="qin-5-4" draggable="false" aria-label="Cuerda 5, nota 3 de 16 de mi3">5</a><a class="rn rn-6" data-c="6" data-i="4" data-t="1860" style="--t:1860;--c:var(--p4)" href="audio/qin-6-4.wav" target="qin-6-4" draggable="false" aria-label="Cuerda 6, nota 4 de 16 de sol3">6</a><a class="rn rn-7" data-c="7" data-i="5" data-t="2480" style="--t:2480;--c:var(--p5)" href="audio/qin-7-4.wav" target="qin-7-4" draggable="false" aria-label="Cuerda 7, nota 5 de 16 de la3">7</a><a class="rn rn-7" data-c="7" data-i="6" data-t="3100" style="--t:3100;--c:var(--p5)" href="audio/qin-7-4.wav" target="qin-7-4" draggable="false" aria-label="Cuerda 7, nota 6 de 16 de la3">7</a><a class="rn rn-6" data-c="6" data-i="7" data-t="3720" style="--t:3720;--c:var(--p4)" href="audio/qin-6-4.wav" target="qin-6-4" draggable="false" aria-label="Cuerda 6, nota 7 de 16 de sol3">6</a><a class="rn rn-5" data-c="5" data-i="8" data-t="4340" style="--t:4340;--c:var(--p3)" href="audio/qin-5-4.wav" target="qin-5-4" draggable="false" aria-label="Cuerda 5, nota 8 de 16 de mi3">5</a><a class="rn rn-3" data-c="3" data-i="9" data-t="4960" style="--t:4960;--c:var(--p2)" href="audio/qin-3-4.wav" target="qin-3-4" draggable="false" aria-label="Cuerda 3, nota 9 de 16 de do3">3</a><a class="rn rn-5" data-c="5" data-i="10" data-t="5580" style="--t:5580;--c:var(--p3)" href="audio/qin-5-4.wav" target="qin-5-4" draggable="false" aria-label="Cuerda 5, nota 10 de 16 de mi3">5</a><a class="rn rn-6" data-c="6" data-i="11" data-t="6200" style="--t:6200;--c:var(--p4)" href="audio/qin-6-4.wav" target="qin-6-4" draggable="false" aria-label="Cuerda 6, nota 11 de 16 de sol3">6</a><a class="rn rn-7" data-c="7" data-i="12" data-t="6820" style="--t:6820;--c:var(--p5)" href="audio/qin-7-4.wav" target="qin-7-4" draggable="false" aria-label="Cuerda 7, nota 12 de 16 de la3">7</a><a class="rn rn-6" data-c="6" data-i="13" data-t="7440" style="--t:7440;--c:var(--p4)" href="audio/qin-6-4.wav" target="qin-6-4" draggable="false" aria-label="Cuerda 6, nota 13 de 16 de sol3">6</a><a class="rn rn-5" data-c="5" data-i="14" data-t="8060" style="--t:8060;--c:var(--p3)" href="audio/qin-5-4.wav" target="qin-5-4" draggable="false" aria-label="Cuerda 5, nota 14 de 16 de mi3">5</a><a class="rn rn-3" data-c="3" data-i="15" data-t="8680" style="--t:8680;--c:var(--p2)" href="audio/qin-3-4.wav" target="qin-3-4" draggable="false" aria-label="Cuerda 3, nota 15 de 16 de do3">3</a><a class="rn rn-2" data-c="2" data-i="16" data-t="9300" style="--t:9300;--c:var(--p1)" href="audio/qin-2-4.wav" target="qin-2-4" draggable="false" aria-label="Cuerda 2, nota 16 de 16 de la2">2</a></div>
+<div class="rlinea" aria-hidden="true"></div>
+<p class="rsilencio" role="status">El tablero espera.</p>
+</div>
+<div class="rmarco">
+<p class="rlectura">
+<span class="rm rm-practica"><span class="rk">aciertos</span> <b class="rv rv-ok">0</b></span>
+<span class="rm rm-practica"><span class="rk">fallos</span> <b class="rv rv-miss">0</b></span>
+<span class="rm rm-practica"><span class="rk">racha</span> <b class="rv rv-racha">0</b></span>
+<span class="rm rm-practica"><span class="rk">mejor</span> <b class="rv rv-mejor">—</b></span>
+<span class="rm rm-concierto"><span class="rk">puntos</span> <b class="rv rv-puntos">0</b></span>
+<span class="rm rm-concierto"><span class="rk">combo</span> <b class="rv rv-mult">×1</b></span>
+<span class="rm rm-concierto"><span class="rk">racha</span> <b class="rv rv-crecha">0</b></span>
+<span class="rm rm-concierto"><span class="rk">vidas</span> <b class="rv rv-vidas">♥♥♥</b></span>
+<span class="rm rm-concierto"><span class="rk">récord</span> <b class="rv rv-record">—</b></span>
+</p>
+<button type="button" class="rplay" aria-label="Empezar o parar la partida">Empezar</button>
+</div>
+</div>
+<p class="listen-note">Las siete calles son las siete cuerdas, de la más grave (1, sol2) a la más fina (7, la3). La línea está abajo: se pulsa cuando la nota la cruza — su tecla `1`–`7` con teclado, o la calle con el dedo. En <b>Práctica</b> no se pierde y la nota fallada se oye igual que la acertada, porque está para aprenderse la melodía. En <b>Concierto</b> hay tres vidas, la nota vale más si va en racha y acertarla en el centro del instante suma más: a la tercera que se pasa, se acabó.</p>
 <div class="partitura">
 <div class="ptabs" role="radiogroup" aria-label="Elegir pieza para practicar">
 <label class="ptab"><input type="radio" name="pieza" value="1" checked><span>La escalera</span></label>
@@ -2394,7 +2481,7 @@ body:not(:has(.sn:focus)):not(:has(.qin-hit:focus)):has(input[value='3']:checked
 </div>
 </section>
 <footer class="wrap">
-<p><strong>Seis tonos del cantonés.</strong> Los programas de la página también están escritos en Lua (barrido, partitura, teclas) y traducidos a JavaScript por scripts/build-client.mjs: un solo archivo de 191.8 KiB (45.0 KiB con gzip).</p>
+<p><strong>Seis tonos del cantonés.</strong> Los programas de la página también están escritos en Lua (barrido, partitura, ritmo, teclas) y traducidos a JavaScript por scripts/build-client.mjs: un solo archivo de 159.0 KiB (37.2 KiB con gzip).</p>
 <p>El audio de cada tono lo genera el servidor.</p>
 </footer>
 </body>
