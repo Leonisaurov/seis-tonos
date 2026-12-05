@@ -13,16 +13,41 @@
 <meta property="og:image" content="https://leonisaurov.github.io/seis-tonos/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Gráfico con los seis contornos de tono del cantonés: seis líneas que suben, bajan o se mantienen, cada una con su número y su forma.">
+<meta property="og:image:alt" content="Seis líneas que suben, bajan o se mantienen: los contornos de los tonos del cantonés, con el título «Seis tonos».">
 <meta property="og:url" content="https://leonisaurov.github.io/seis-tonos/index.html">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#eef0ea">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..700&family=Instrument+Sans:wght@400..600&display=swap" rel="stylesheet">
-<script src="lua/page.js?v=4577b6a322" defer></script>
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0d100e">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="canonical" href="https://leonisaurov.github.io/seis-tonos/index.html">
+<link rel="preload" href="fonts/instrument-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin>
+<script src="lua/page.js?v=96f4611ac3" defer></script>
 <style>
+@font-face {
+  font-family: "Instrument Sans";
+  font-style: normal;
+  font-weight: 400 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url("fonts/instrument-sans-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Bricolage Grotesque";
+  font-style: normal;
+  font-weight: 400 700;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url("fonts/bricolage-grotesque-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 :root {
   --paper: #eef0ea;
   --surface: #fafbf6;
@@ -892,6 +917,22 @@ footer strong { color: var(--ink-2); font-weight: 500; }
   font-weight: 400;
 }
 
+/* El enlace de salto sólo se ve al enfocarlo con el teclado. */
+.salto {
+  position: absolute;
+  left: 12px;
+  top: -60px;
+  z-index: 20;
+  padding: 10px 16px;
+  border-radius: 6px;
+  background: var(--ink);
+  color: var(--paper);
+  font: 500 14px/1.2 var(--display);
+  transition: top 120ms ease;
+}
+.salto:focus { top: 12px; }
+main:focus { outline: none; }
+
 .prosa { max-width: 64ch; }
 .prosa p { margin: 0 0 1.1em; }
 .prosa p:last-child { margin-bottom: 0; }
@@ -1392,7 +1433,10 @@ body:not(:has(.sn:focus)):not(:has(.qin-hit:focus)):has(input[value='3']:checked
   background: var(--surface);
   color: var(--ink);
   border-radius: 6px;
-  padding: 6px 14px;
+  /* El mismo alto que `.rplay`: un mando que se pulsa con el dedo no debería
+     medir 28 px. */
+  padding: 7px 16px;
+  min-height: 32px;
   font: 500 14px/1.2 var(--display);
   letter-spacing: -.01em;
   cursor: pointer;
@@ -1402,6 +1446,17 @@ body:not(:has(.sn:focus)):not(:has(.qin-hit:focus)):has(input[value='3']:checked
 .pplay:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .pplay.playing { background: var(--ink); border-color: var(--ink); color: var(--paper); }
 .pplay:disabled { opacity: .5; cursor: default; }
+
+/* Si los programas no arrancan, `src/boot.ts` marca el documento y deja un aviso
+   que no se puede confundir con el pie. */
+.aviso-programas {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--p5);
+  background: color-mix(in srgb, var(--p5) 10%, transparent);
+  font-size: 14px;
+  color: var(--ink);
+}
 
 /* El tablero que cae: sus reglas viven en lua/ritmo.lua (`cssJuego`), al lado de la
    parte quieta, porque son la misma idea partida en dos. Se añaden aquí abajo. */
@@ -1433,6 +1488,7 @@ body:not(:has(.sn:focus)):not(:has(.qin-hit:focus)):has(input[value='3']:checked
 </style>
 </head>
 <body>
+<a class="salto" href="#contenido">Saltar al contenido</a>
 <header class="masthead wrap">
 <a class="brand" href="index.html" aria-label="Inicio del sitio">
 <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true" focusable="false"><g stroke-linecap="round" stroke-width="2.4"><line x1="2" y1="22" x2="24" y2="22" stroke="var(--p1)"/><line x1="2" y1="17.5" x2="24" y2="17.5" stroke="var(--p2)"/><line x1="2" y1="13" x2="24" y2="13" stroke="var(--p3)"/><line x1="2" y1="8.5" x2="24" y2="8.5" stroke="var(--p4)"/><line x1="2" y1="4" x2="24" y2="4" stroke="var(--p5)"/></g></svg>
@@ -1442,10 +1498,11 @@ body:not(:has(.sn:focus)):not(:has(.qin-hit:focus)):has(input[value='3']:checked
 <a href="index.html" aria-current="page">Inicio</a><a href="cantones.html">Cantonés</a><a href="guqin.html">Guqin</a>
 </nav>
 </header>
+<main id="contenido" tabindex="-1">
 <section class="wrap hero" id="inicio">
 <p class="eyebrow">Cultura china · empezando por lo que se oye</p>
 <h1 class="hero-title">Una sílaba, seis palabras.<br>Un instrumento, tres mil años.</h1>
-<p class="hero-lede">Este sitio va de dos cosas que se entienden mejor con el oído que con la vista: los tonos del cantonés y el <span class="hanzi">古琴</span>, la cítara de siete cuerdas. Está escrito entero en Lua, no tiene servidor, y se puede copiar y servir en cualquier sitio.</p>
+<p class="hero-lede">Este sitio va de dos cosas que se entienden mejor con el oído que con la vista: los tonos del cantonés y el <span class="hanzi" lang="zh">古琴</span>, la cítara de siete cuerdas. Está escrito entero en Lua, no tiene servidor, y se puede copiar y servir en cualquier sitio.</p>
 <p class="hero-lede"><a href="cantones.html">Empezar por los seis tonos →</a></p>
 </section>
 <section class="wrap section">
@@ -1462,7 +1519,7 @@ body:not(:has(.sn:focus)):not(:has(.qin-hit:focus)):has(input[value='3']:checked
 <a class="tarjeta" href="guqin.html">
 <span class="kicker">Instrumento · 古琴</span>
 <h3>El guqin, tocable</h3>
-<p>Siete cuerdas que suenan al pulsarlas sin JavaScript, la afinación, las dos manos, cómo se lee una partitura de <span class="hanzi">減字</span> y quién lo tocó durante tres mil años.</p>
+<p>Siete cuerdas que suenan al pulsarlas sin JavaScript, la afinación, las dos manos, cómo se lee una partitura de <span class="hanzi" lang="zh">減字</span> y quién lo tocó durante tres mil años.</p>
 </a>
 </div>
 </section>
@@ -1526,8 +1583,8 @@ body:not(:has(.sn:focus)):not(:has(.qin-hit:focus)):has(input[value='3']:checked
 <p>Para que se pueda leer entero, copiar y servir en cualquier sitio.</p>
 </div>
 <div class="prosa">
-<p>El HTML de estas tres páginas lo escribe un <strong>intérprete Lua</strong> que corre en el build: hay un Lua 5.4 completo (trece librerías, corrutinas, saltos con etiqueta y variables con cierre automático) ejecutando el contenido, y lo que sale son archivos estáticos. No hay generador de sitios ni servidor: <span class="hanzi">site/</span> se puede tirar a cualquier alojamiento.</p>
-<p>La página funciona <strong>sin JavaScript</strong>. El guqin suena porque cada punto es un enlace que carga su WAV en un reproductor que crea el propio navegador dentro de un marco oculto; la partitura sigue a quien pulsa porque eso lo hace CSS. Hay un paso más — los programas de la página se escriben en Lua y se <strong>traducen a JavaScript</strong> —, pero está apagado en el sitio publicado y es opcional: apagarlo no cambia una coma del documento, y eso lo comprueba la batería de pruebas.</p>
+<p>El HTML de estas tres páginas lo escribe un <strong>intérprete Lua</strong> que corre en el build: hay un Lua 5.4 completo (trece librerías, corrutinas, saltos con etiqueta y variables con cierre automático) ejecutando el contenido, y lo que sale son archivos estáticos. No hay generador de sitios ni servidor: <span class="hanzi" lang="zh">site/</span> se puede tirar a cualquier alojamiento.</p>
+<p>La página funciona <strong>sin JavaScript</strong>. El guqin suena porque cada punto es un enlace que carga su WAV en un reproductor que crea el propio navegador dentro de un marco oculto; la partitura sigue a quien pulsa porque eso lo hace CSS. Hay un paso más — los programas de la página se escriben en Lua y se <strong>traducen a JavaScript</strong> —: el sitio publicado los sirve para el barrido, la partitura y el juego, y compilado sin ellos (<span class="hanzi" lang="zh">SEIS_TONOS_STATIC=1</span>) sale la misma página byte a byte salvo los seis sitios que preguntan por el paquete, y eso lo comprueba la batería de pruebas.</p>
 <p>El audio (67 archivos, 8,7 MiB) se sintetiza en el build con cuerdas de Karplus-Strong a 22 050 Hz, no se genera al pedir la página. Todo está en <a href="https://github.com/Leonisaurov/seis-tonos">GitHub</a> bajo licencia MIT.</p>
 </div>
 </section>
@@ -1537,17 +1594,18 @@ body:not(:has(.sn:focus)):not(:has(.qin-hit:focus)):has(input[value='3']:checked
 <p>No hay prisa y no hay calendario. Esto es lo que quiero escribir después, en el orden en que me apetece.</p>
 </div>
 <ul class="crono">
-<li><span class="cuando hanzi">汉字</span><span><b>hànzì</b> — Los caracteres por dentro: radicales, cuántos hay de verdad, y por qué «aprenderse 3.000» es una frase mal contada.</span></li>
-<li><span class="cuando hanzi">平仄</span><span><b>píngzěng</b> — El tono como material del verso: el pareado, el 近體詩, y por qué el cantonés conserva cosas que el mandarino ya no se oye a sí mismo.</span></li>
-<li><span class="cuando hanzi">文言</span><span><b>wényán</b> — El chino clásico escrito: veinte caracteres que son un párrafo.</span></li>
-<li><span class="cuando hanzi">茶</span><span><b>chá</b> — El té, pero por la parte que se puede comprobar: seis clases, qué les pasa con el agua.</span></li>
-<li><span class="cuando hanzi">易</span><span><b>yì</b> — El 周易 y su vocabulario, sin prometer adivinación.</span></li>
+<li><span class="cuando hanzi" lang="zh">漢字</span><span><b>hànzì</b> — Los caracteres por dentro: radicales, cuántos hay de verdad, y por qué «aprenderse 3.000» es una frase mal contada.</span></li>
+<li><span class="cuando hanzi" lang="zh">平仄</span><span><b>píngzè</b> — El tono como material del verso: el pareado, el 近體詩, y por qué el cantonés conserva cosas que el mandarino ya no se oye a sí mismo.</span></li>
+<li><span class="cuando hanzi" lang="zh">文言</span><span><b>wényán</b> — El chino clásico escrito: veinte caracteres que son un párrafo.</span></li>
+<li><span class="cuando hanzi" lang="zh">茶</span><span><b>chá</b> — El té, pero por la parte que se puede comprobar: seis clases, qué les pasa con el agua.</span></li>
+<li><span class="cuando hanzi" lang="zh">易</span><span><b>yì</b> — El 周易 y su vocabulario, sin prometer adivinación.</span></li>
 </ul>
 <p class="nota">Mientras una de estas páginas no exista, no sale en el menú. Un índice que promete cosas que no están miente dos veces: una al lector y otra al archivo que todavía no se escribió.</p>
 </section>
+</main>
 <footer class="wrap">
-<p><strong>Seis tonos del cantonés.</strong> Los programas de la página también están escritos en Lua (barrido, partitura, ritmo, teclas) y traducidos a JavaScript por scripts/build-client.mjs: un solo archivo de 159.0 KiB (37.2 KiB con gzip).</p>
-<p>El audio de cada tono lo genera el servidor.</p>
+<p><strong>Seis tonos del cantonés.</strong> Los programas de la página también están escritos en Lua (barrido, partitura, ritmo, teclas) y traducidos a JavaScript por scripts/build-client.mjs: un solo archivo de 166.8 KiB (38.4 KiB con gzip).</p>
+<p>El audio de cada tono se sintetiza en el build; la página se sirve estática.</p>
 </footer>
 </body>
 </html>
