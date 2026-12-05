@@ -50,12 +50,15 @@ npm run publish:static
   `LUA_BIN=/usr/bin/lua5.4` o `~/.cache/lua/lua-5.4.7/src/lua`.
 - `node scripts/serve.mjs [puerto]`; por defecto 8123.
 
-## Suites: qué prueban y qué fallos son esperados
+## Suites: qué prueban y qué resultados son legítimos
+
+Ninguna prueba «rota» se acepta: hay tres clases de resultado que **no** son fallo, y cada
+una está declarada en el caso, no contada a ojo.
 
 | Comando | Qué hace | Estado esperado |
 | --- | --- | --- |
 | `npm run test:lua` | intérprete (walk-AST) contra Lua 5.4 oficial | 228 casos: 215 ✓, **13 skip** (`skip: true`, sólo los corre el traductor) |
-| `npm run test:js` | los mismos casos traducidos a JS | **223/223**, con 5 rechazos esperados |
+| `npm run test:js` | los mismos casos traducidos a JS | **223/223**, y **5 rechazos declarados** con `refuse` |
 | `npm run test:jsrt` | prelude `lua/jsrt.lua` (`J`) en Node vs Lua | 153 casos: **150 ✓ + 3 límites documentados** |
 | `npm run test:j2l` | JS → Lua contra **Node** y el **binario** de Lua | **35/35** (12 rechazos comprobados) |
 | `npm run test:dom` | puente de DOM con DOM de juguete; corre los `client/*.lua` reales | **15/15** |

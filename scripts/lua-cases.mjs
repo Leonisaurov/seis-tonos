@@ -176,11 +176,11 @@ línea 2]], [==[con ]] dentro]==])`),
   // frontera C y ahi una suspension no existe. El interpretador si lo sostiene.
   t("rechazo: yield dentro de __index", `local function prod() coroutine.yield(1) return 2 end local mt = {__index = prod} local co = coroutine.create(function() return mt.x end) print(coroutine.resume(co))`, {
     skip: true,
-    expectJs: "",
+    refuse: /'__index'.*puede quedar con algo que cede: 'prod'/,
   }),
   t("rechazo: __index con procedencia incierta", `local function hace(m, f) m.__index = f end local co = coroutine.create(function() coroutine.yield(1) end) print(type(co))`, {
     skip: true,
-    expectJs: "",
+    refuse: /'__index'.*puede quedar con algo que cede: el parámetro 'f'/,
   }),
   // Una metatabla sin nada cedente sigue saliendo synchronic: el analisis no la
   // marca solo por ver un metametodo.
@@ -223,8 +223,8 @@ línea 2]], [==[con ]] dentro]==])`),
   t("utf8.len", `print(utf8.len("hola"), utf8.len("ñandú"))`),
   t("utf8.char/codepoint", `print(utf8.char(241), utf8.codepoint("ñ"))`),
   t("utf8.codes", `for p,c in utf8.codes("añb") do print(p,c) end`),
-  t("load", `local f=load("return 6*7") print(f())`),
-  t("load error de sintaxis", `local f,e=load("return +") print(f, type(e))`),
+  t("load", `local f=load("return 6*7") print(f())`, { refuse: /'load' no existe en una página traducida/ }),
+  t("load error de sintaxis", `local f,e=load("return +") print(f, type(e))`, { refuse: /'load' no existe en una página traducida/ }),
   t("setmetatable/getmetatable", `local m={} local t=setmetatable({},m) print(getmetatable(t)==m)`),
   t("metatabla protegida", `local t=setmetatable({}, {__metatable="protegida"}) print(getmetatable(t)) print(pcall(setmetatable, t, {}))`),
   t("constante <const>", `local x <const> = 5 print(x)`),
@@ -257,7 +257,10 @@ línea 2]], [==[con ]] dentro]==])`),
   // El salto que entra en el ámbito de un local no lo acepta ni Lua: lo que
   // hace el traductor es negarse con la línea, no emitir un bloque JS que
   // escondería el local. Va marcado `skip` porque la referencia ni compila.
-  t("goto que cruza un local (rechazo esperado)", `for i=1,3 do if i==2 then goto sal end local y = i ::sal:: print(y) end`, { skip: true }),
+  t("goto que cruza un local (rechazo esperado)", `for i=1,3 do if i==2 then goto sal end local y = i ::sal:: print(y) end`, {
+    skip: true,
+    refuse: /el salto a 'sal' cruza un local de la región/,
+  }),
 
   // ------------------------------------------- sólo el traductor a JavaScript
   /*

@@ -4,8 +4,9 @@
  * Cada caso de `scripts/lua-cases.mjs` se traduce a JS, se ejecuta en Node con
  * `LuaHost` (el mismo mundo de valores que carga la página) y se compara con
  * la salida del Lua 5.4 oficial. Un caso que el traductor rechaza cuenta como
- * `rechazado`, no como fallo: el traductor se niega antes que emitir algo
- * aproximado.
+ * `rechazado`, no como fallo, pero SÓLO si el caso declara la negativa con
+ * `refuse`: un rechazo sin declarar es un fallo (si no, un traductor roto baja
+ * el denominador y la suite sale verde sin haber probado nada).
  *
  * Uso: node scripts/test-js.mjs [--verbose]
  */
@@ -96,11 +97,25 @@ for (const c of selected) {
   let detail = "";
 
   if (compiled.refused) {
-    status = "refused";
-    refused++;
     const key = compiled.error.replace(/^\s*/, "");
     reasons.set(key, (reasons.get(key) ?? 0) + 1);
     detail = compiled.error;
+    if (c.refuse === undefined) {
+      // Un rechazo sólo es correcto si el caso lo declara. Sin esta guarda, un
+      // traductor que se rompe y se niega a traducir sale como "rechazado", el
+      // denominador baja y la suite queda verde sin haber probado nada.
+      status = "fail";
+      detail = `rechazo inesperado (el caso no declara \`refuse\`): ${compiled.error}`;
+    } else if (!c.refuse.test(compiled.error)) {
+      status = "fail";
+      detail = `rechazo distinto del declarado ${c.refuse}\n     obtenido ${compiled.error}`;
+    } else {
+      status = "refused";
+      refused++;
+    }
+  } else if (c.refuse !== undefined) {
+    status = "fail";
+    detail = `se esperaba un rechazo (${c.refuse}) y el traductor lo tradujo`;
   } else if (c.expectJs !== undefined) {
     // Comparación fija para la salida del código traducido.
     if (!compiled.ok) {
