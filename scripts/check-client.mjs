@@ -73,6 +73,7 @@ const TOPES = {
   storeBloqueado: 400, // medido 50: una tecla con localStorage lanzando SecurityError
   juego: 2000, // medido 771: empezar, caer hasta la primera nota (25 cuadros) y una tecla
   olvido: 2000, // medido 437: ~23 cuadros con la pista entera viva, 19 pasos por cuadro
+  juegoMovil: 2600, // medido 798: empezar y tocar la calle con el dedo, sin teclado
 };
 
 /**
@@ -697,6 +698,82 @@ if (tableroHay) {
     presupuesto("cuadros sin teclas", gastoOlvido, TOPES.olvido, "medido 437: veintitrés cuadros con la pista viva, sin eventos de teclado"),
   );
   await evaluate(cdp, `(() => { const b = document.querySelector(".rplay"); if (b) b.click(); return true; })()`);
+  await wait(300);
+
+  /*
+   * Y en el móvil, que es donde el tablero se juega de verdad: no hay teclas
+   * `1`–`7`, así que tocar una calle tiene que contar como pulsar su cuerda.
+   * Se emula el ancho de la maqueta vertical y se toca con dedos de verdad
+   * (`Input.dispatchTouchEvent`), no con `click()`, que no prueba el gesto.
+   *
+   * La calle se calcula desde el rectángulo real de la caja: el ancho cambia al
+   * emular el móvil y una coordenada fija caería en otra cuerda (o fuera).
+   */
+  const antesToque = await pasosLua();
+  await cdp.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+  await wait(500);
+  await llevar(".rplay");
+  await wait(700);
+  const centroBoton = await centro(".rplay");
+  if (centroBoton) {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: centroBoton.x, y: centroBoton.y, radiusX: 8, radiusY: 8, force: 1, id: 1 }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await wait(400);
+  }
+  const primeraToque = JSON.parse(await evaluate(cdp, `(() => {
+    const n = document.querySelector(".rpista.enjuego .rn");
+    return JSON.stringify({ c: Number(n?.getAttribute("data-c")), t: Number(n?.getAttribute("data-t") ?? NaN) });
+  })()`));
+  for (let i = 0; i < 120; i++) {
+    const rel = await evaluate(cdp, relojDe);
+    if (Number.isFinite(rel) && rel >= primeraToque.t - 60) break;
+    await wait(25);
+  }
+  const cajaToque = JSON.parse(await evaluate(cdp, `(() => {
+    const b = document.querySelector(".rcaja").getBoundingClientRect();
+    return JSON.stringify({ x: b.x, y: b.y, w: b.width, h: b.height });
+  })()`));
+  const dedo = {
+    x: Math.round(cajaToque.x + cajaToque.w * ((primeraToque.c - 0.5) / 7)),
+    y: Math.round(cajaToque.y + cajaToque.h * 0.55),
+  };
+  const marcosAntes = await evaluate(cdp, `document.querySelectorAll("iframe").length`);
+  const srcsAntes = await evaluate(cdp, `JSON.stringify([...document.querySelectorAll("iframe")].map((f) => f.getAttribute("src")))`);
+  for (const type of ["touchStart", "touchEnd"]) {
+    await cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchStart" ? [{ x: dedo.x, y: dedo.y, radiusX: 8, radiusY: 8, force: 1, id: 2 }] : [] });
+    await wait(40);
+  }
+  await wait(300);
+  const trasToque = JSON.parse(await evaluate(cdp, `JSON.stringify({
+    ok: document.querySelector(".rv-ok")?.textContent,
+    racha: document.querySelector(".rv-racha")?.textContent,
+    juego: document.querySelector(".rcaja")?.classList.contains("juego"),
+    marcos: document.querySelectorAll("iframe").length,
+    srcs: JSON.stringify([...document.querySelectorAll("iframe")].map((f) => f.getAttribute("src"))),
+    desborde: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+  })`));
+  const gastoToque = (await pasosLua()) - antesToque;
+  prueba(
+    "el juego con el dedo (390 px)",
+    trasToque.ok === "1" && trasToque.marcos === marcosAntes && trasToque.srcs === srcsAntes && trasToque.desborde === false,
+    `tocar la calle ${primeraToque.c} da acierto ${trasToque.ok} y racha ${trasToque.racha}; ` +
+      `los ${trasToque.marcos} marcos siguen sin navegar (el toque no es un clic en el enlace) y no hay desborde`,
+    presupuesto(
+      "el juego en el móvil",
+      gastoToque,
+      TOPES.juegoMovil,
+      "medido 520: empezar con un toque, caer hasta la primera nota y tocarla; el gesto no cuesta más que la tecla",
+    ),
+  );
+  await cdp.send("Emulation.clearDeviceMetricsOverride");
+  // Parar la partida si sigue viva antes de devolver la maqueta al ancho normal.
+  await evaluate(cdp, `(() => {
+    const caja = document.querySelector(".rcaja");
+    const b = document.querySelector(".rplay");
+    if (caja && b && caja.classList.contains("juego")) b.click();
+    return true;
+  })()`);
   await wait(300);
 } else {
   prueba("el juego de notas (guqin.html)", false, "no hay tablero en la página (¿se renderizó guqin.html?)");

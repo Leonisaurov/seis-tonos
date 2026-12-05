@@ -79,6 +79,11 @@ local function buscar(cuerda)
 end
 
 local function fallar(n)
+  -- Una nota ya resuelta no se vuelve a contar: `cuadro` pasa por la lista en
+  -- orden de tiempo y puede encontrarse con una que se ACERTÓ antes. Sin esta
+  -- guarda, acertar la primera y dejar pasar el resto daba 9 fallos sobre 9
+  -- notas (el acierto contaba dos veces: una bien y otra al cruzar la línea).
+  if n.hecha then return end
   n.hecha = true
   marcar(n.el, "rperdida", 300)
   fallos = fallos + 1
@@ -100,6 +105,24 @@ local function acertar(n, limpio)
   end
 end
 
+-- Una pulsación de la cuerda `c`, venga de una tecla o de un dedo. Está aparte
+-- porque en un móvil no hay teclas `1`–`7`: la calle tocada es la tecla.
+local function golpear(c)
+  if not vivo then return end
+  local objetivo = buscar(c)
+  if objetivo ~= nil then
+    local delta = objetivo.t - reloj
+    acertar(objetivo, delta < 90 and delta > -90)
+  else
+    -- Pulsación en vacío: suena igual (hay que oír lo que se pulsa) pero no suma;
+    -- sólo corta la racha y cuenta como fallo.
+    sound.play("audio/qin-" .. tostring(c) .. "-4.wav")
+    fallos = fallos + 1
+    racha = 0
+  end
+  pintar()
+end
+
 local function aviso(textoNuevo)
   local a = dom.query(".rsilencio")
   if a ~= nil then a.text = textoNuevo end
@@ -114,9 +137,14 @@ local function cuadro()
   -- al pasar, una vez por nota, porque `hecha` lo impide.
   local hablo = 0 -- cuántas notas se pasaron en este cuadro
   while notas[pendiente] ~= nil and notas[pendiente].t < reloj - TOLERANCIA do
-    fallar(notas[pendiente])
+    local n = notas[pendiente]
+    -- `fallar` ya ignora las resueltas; el aviso de «se pintó algo» se cuenta
+    -- sólo cuando de verdad se sumó un fallo, o el marcador se repintaría de más.
+    if not n.hecha then
+      fallar(n)
+      hablo = hablo + 1
+    end
     pendiente = pendiente + 1
-    hablo = hablo + 1
   end
   -- La cuenta se pinta aquí y no en cada tecla: si nadie pulsa nada, el marcador
   -- tiene que bajar solo, que es lo que le pasa a una nota que se pasó.
@@ -132,6 +160,8 @@ terminar = function()
   end
   vivo = false
   sound.stop()
+  local boton = dom.query(".rplay")
+  if boton ~= nil then boton.text = "Empezar" end
   if caja ~= nil then caja:removeClass("juego") end
   local total = cuenta()
   if total > 0 then
@@ -155,17 +185,25 @@ local function elegir()
   -- una propiedad *viva* del elemento: `attr("checked")` diría siempre la pieza que
   -- vino escrita en el HTML, aunque el usuario haya cambiado. `:checked` sí sigue al
   -- usuario, y es justo lo que mira el CSS de `lua/ritmo.lua` para elegir pista.
+  -- Las pistas llevan el ID de la pieza (`rpista-escalera`), no el número: el
+  -- `value` del radio es la posición (1..3) y sirve para saber cuál está marcada.
+  -- Se cruzan los dos con el ORDEN de los radios y el de las pistas, que es el
+  -- mismo del build. Antes se buscaba `.rpista-1` y no existía: elegir caía
+  -- siempre en la primera pista y el CSS no mostraba ninguna.
+  local radios = dom.all("input[name=ritmo]")
   local marcada = dom.query("input[name=ritmo]:checked")
-  local n = marcada ~= nil and tostring(marcada:attr("value")) or nil
-  if n == "" then n = nil end
-  local nueva
-  if n ~= nil then nueva = dom.query(".rpista-" .. n) end
-  if nueva == nil then
-    -- Sin radio marcada, o con un nombre que no está en la página: la primera pista.
-    nueva = dom.query(".rpista")
-    if nueva == nil then return false end
-    n = "1"
+  local indice = 1
+  if marcada ~= nil then
+    for i = 1, #radios do
+      if radios[i] == marcada then indice = i end
+    end
   end
+  local pistas = dom.all(".rpista")
+  local nueva = pistas[indice] or pistas[1]
+  if nueva == nil then return false end
+  -- Y que el radio marcado y la pista en juego sean el MISMO índice: si la
+  -- página trae otro orden, el CSS de `:has()` y esto se separarían.
+  local n = tostring(indice)
   -- La marca de «ésta es la que se juega» se mueve aquí, no en CSS: el programa
   -- ya tiene que leer la pista para colocar las notas.
   local anteriores = dom.all(".rpista.enjuego")
@@ -192,6 +230,8 @@ local function empezar()
   aciertos, fallos, racha = 0, 0, 0
   reloj = -CAIDA
   if caja ~= nil then caja:addClass("juego") end
+  local boton = dom.query(".rplay")
+  if boton ~= nil then boton.text = "Parar" end
   vivo = true
   aviso("")
   pintar()
@@ -233,20 +273,33 @@ dom.ready(function()
     if destino ~= nil and (destino.tag == "input" or destino.tag == "textarea") then return end
     local n = tonumber(k)
     if n == nil or n < 1 or n > 7 then return end
-    if not vivo then return end
-    local objetivo = buscar(math.floor(n))
-    if objetivo ~= nil then
-      local delta = objetivo.t - reloj
-      acertar(objetivo, delta < 90 and delta > -90)
-    else
-      -- Tecla en vacío: suena igual (hay que oír lo que se pulsa) pero no suma;
-      -- sólo corta la racha y cuenta como fallo.
-      sound.play("audio/qin-" .. tostring(math.floor(n)) .. "-4.wav")
-      fallos = fallos + 1
-      racha = 0
-    end
+    golpear(math.floor(n))
     ev:prevent()
-    pintar()
+  end)
+
+  -- Y el dedo. En un móvil no hay teclas, y el tablero es lo único que se ve: sin
+  -- esto el juego no se podía jugar en el sitio donde se juega. Se toca la calle,
+  -- que es la cuerda; con ratón funciona igual y estorba poco, porque las notas
+  -- que caen ya son enlaces y el golpe sólo cuenta con la partida en marcha.
+  -- Se escucha en el `body` y se mira si el punto cae en una calle, como el
+  -- barrido del guqin: `.rcalle` es `pointer-events: none` (`aria-hidden`), así
+  -- que el punto real es la caja o una nota.
+  local function calleDe(x, y)
+    if caja == nil then return nil end
+    local c = caja:box()
+    if x < c.x or x > c.x + c.w or y < c.y or y > c.y + c.h then return nil end
+    local n = math.floor((x - c.x) / (c.w / 7)) + 1
+    if n < 1 then n = 1 elseif n > 7 then n = 7 end
+    return n
+  end
+
+  dom.on(dom.body(), "pointerdown", function(ev)
+    if not vivo then return end
+    if caja == nil or not caja:hasClass("juego") then return end
+    local n = calleDe(ev.x, ev.y)
+    if n == nil then return nil end
+    golpear(n)
+    ev:prevent()
   end)
 
   -- La pestaña oculta para la partida: un temporizador seguiría sonando en otra

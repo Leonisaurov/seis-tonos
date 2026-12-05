@@ -1255,7 +1255,37 @@ await prueba("el juego de notas de client/ritmo.lua", async (doc, win) => {
   const guardado = win.localStorage._mapa.get("qin.ritmo.mejor");
   if (guardado === undefined) throw new Error("el mejor tanto no se guardó en localStorage");
 
-  return `${mensaje} · mejor guardado ${guardado} · teclas y caída sin trabajo vivo`;
+  // El dedo: en un móvil no hay teclas `1`–`7`, así que tocar una calle cuenta
+  // como pulsar su cuerda. Se prueba al final, con una partida nueva, para no
+  // mover el reloj del recorrido de arriba. La caja necesita rectángulo porque
+  // `calleDe` divide contra él: siete calles de 70 px son 490 px de ancho.
+  caja.rect = { left: 0, top: 0, right: 490, bottom: 378, x: 0, y: 0, width: 490, height: 378 };
+  boton.dispatchEvent(new MiniEvent("click", { target: boton }));
+  if (!caja.className.includes("juego")) throw new Error("la segunda partida no arrancó");
+  win.avanzar(1500); // reloj 0: la primera nota (cuerda 1) está en la línea
+  const antesDedo = H.steps;
+  const toque = new MiniEvent("pointerdown", { clientX: 0 * 70 + 35, clientY: 200, target: caja });
+  caja.dispatchEvent(toque);
+  presupuesto("un toque en la calle 1", H.steps - antesDedo, 800,
+    "medido 132: medir la caja, dividir en siete, buscar la nota, sonar y pintar; lo mismo que una tecla",
+  );
+  if (!toque.defaultPrevented) throw new Error("el toque en el tablero no anuló el clic del enlace");
+  igual(domTexto(doc, ".rv-ok"), "1", "tocar la calle de la nota cuenta como acierto");
+  if (!MiniAudio.suenan.some((u) => u.includes("qin-1-4"))) throw new Error("el toque no sonó la cuerda 1");
+
+  // Y con la partida parada el toque no hace nada: el tablero vuelve a ser la
+  // partitura de siempre y sus enlaces navegan como siempre.
+  boton.dispatchEvent(new MiniEvent("click", { target: boton }));
+  const antesFuera = H.steps;
+  const fuera = new MiniEvent("pointerdown", { clientX: 35, clientY: 200, target: caja });
+  caja.dispatchEvent(fuera);
+  presupuesto("un toque fuera de la partida", H.steps - antesFuera, 300,
+    "medido 24: sale en la primera condición (no hay partida viva)",
+  );
+  if (caja.className.includes("juego")) throw new Error("el toque fuera de la partida la reanudó");
+  if (fuera.defaultPrevented) throw new Error("fuera de la partida el toque no debe anular el clic del enlace");
+
+  return `${mensaje} · mejor guardado ${guardado} · teclas, caída y toque sin trabajo vivo`;
 }, {
   pasos: 10000,
   porQue: "medido 5013 el caso entero; el doble, porque cada parcial lleva ya su propio margen encima",

@@ -40,8 +40,8 @@ function ritmo.piezas()
     local celdas = {}
     for k, nota in ipairs(pieza.notes) do
       celdas[#celdas + 1] = string.format(
-        '<a class="rn rn-%d" data-c="%d" data-i="%d" data-t="%d" style="--t:%d" href="audio/qin-%d-4.wav" target="qin-%d-4" draggable="false" aria-label="Cuerda %d, nota %d de %d de %s">%d</a>',
-        nota.s, nota.s, k, (k - 1) * ritmo.bat, (k - 1) * ritmo.bat,
+        '<a class="rn rn-%d" data-c="%d" data-i="%d" data-t="%d" style="--t:%d;--c:%s" href="audio/qin-%d-4.wav" target="qin-%d-4" draggable="false" aria-label="Cuerda %d, nota %d de %d de %s">%d</a>',
+        nota.s, nota.s, k, (k - 1) * ritmo.bat, (k - 1) * ritmo.bat, COLORS[nota.s],
         nota.s, nota.s, nota.s, k, #pieza.notes,
         qin.strings[nota.s].name, nota.s)
     end
@@ -100,7 +100,7 @@ function ritmo.tablero()
     (client.enabled() and '<button type="button" class="rplay" aria-label="Empezar o parar la partida">Empezar</button>' or ""),
     "</div>",
     "</div>",
-    '<p class="listen-note">Las siete calles son las siete cuerdas, de la más grave (1, sol2) a la más fina (7, la3). La línea está abajo: se pulsa la tecla cuando la nota la cruza. La nota fallada se oye igual que la acertada — el juego no castiga con silencio, porque esto está para aprenderse la melodía.</p>',
+    '<p class="listen-note">Las siete calles son las siete cuerdas, de la más grave (1, sol2) a la más fina (7, la3). La línea está abajo: se pulsa cuando la nota la cruza — su tecla `1`–`7` con teclado, o la calle con el dedo. La nota fallada se oye igual que la acertada: el juego no castiga con silencio, porque esto está para aprenderse la melodía.</p>',
   }, "\n")
 end
 
@@ -124,11 +124,25 @@ function ritmo.css()
     ".rcaja .rcalles, .rcaja .rlinea { display: none; }",
     -- Quieto: las pistas se ven como tres filas de fichas, y sólo la elegida.
     ".rpista { display: none; gap: 6px; }",
-    ".rpista:first-of-type { display: flex; flex-wrap: wrap; }",
-    ".ritmo:has(#ritmo-2:checked) .rpista-2, .ritmo:has(#ritmo-3:checked) .rpista-3 { display: flex; flex-wrap: wrap; }",
-    ".ritmo:has(#ritmo-2:checked) .rpista-1, .ritmo:has(#ritmo-3:checked) .rpista-1 { display: none; }",
-    ".ritmo:has(#ritmo-3:checked) .rpista-2 { display: none; }",
-    ".rn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 9px; background: var(--c); color: #fff; font-size: 12.5px; font-weight: 600; text-decoration: none; }",
+    -- La pista marcada es la que se ve. Se marca por CLASE y no con
+    -- `:first-of-type`: dentro de `.rcaja` hay otros `div` (las calles, la
+    -- pista, la línea), así que ninguna `.rpista` era la primera de su tipo y el
+    -- tablero quieto salía vacío. La clase la pone el build en la primera y la
+    -- mueve `client/ritmo.lua` al cambiar de pieza.
+    ".rpista.enjuego { display: flex; flex-wrap: wrap; }",
+    -- Las pistas llevan el id de la pieza (`rpista-escalera`), no el número del
+    -- selector: así el CSS de aquí y `client/ritmo.lua` (que lee `value`) hablan
+    -- del mismo nombre. Antes el CSS pedía `.rpista-1` y no existía.
+    ".ritmo:has(#ritmo-2:checked) .rpista-niebla, .ritmo:has(#ritmo-3:checked) .rpista-ronda { display: flex; flex-wrap: wrap; }",
+    ".ritmo:has(#ritmo-2:checked) .rpista-escalera, .ritmo:has(#ritmo-3:checked) .rpista-escalera { display: none; }",
+    ".ritmo:has(#ritmo-3:checked) .rpista-niebla { display: none; }",
+    -- La ficha es texto de verdad (el número de la cuerda), así que el par
+    -- color/tinta tiene que llegar a AA. Medido con el blanco encima: la cuerda 4
+    -- daba 3,36:1 y la 3 4,00:1. Oscurecer el color un 16 % sube el mínimo a
+    -- 4,55:1 sin cambiar de tono. En tema oscuro los `--pN` son pastel y el
+    -- problema se invierte: ahí la tinta va oscura y sobra contraste (7,5:1).
+    ".rn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 9px; background: color-mix(in srgb, var(--c) 84%, #000); color: #fff; font-size: 12.5px; font-weight: 600; text-decoration: none; }",
+    "@media (prefers-color-scheme: dark) { .rn { background: var(--c); color: #0d100e; } }",
     ".rmarco { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 12px; flex-wrap: wrap; }",
     ".rlectura { margin: 0; font-size: 14px; color: var(--ink-2); display: flex; gap: 16px; flex-wrap: wrap; align-items: baseline; }",
     ".rlectura span { display: inline-flex; gap: 6px; align-items: baseline; }",
@@ -136,6 +150,13 @@ function ritmo.css()
     ".rlectura b { font-variant-numeric: tabular-nums; }",
     ".rv-ok { color: var(--p3); } .rv-miss { color: var(--p5); }",
     ".rsilencio { margin: 0; font-size: 13.5px; color: var(--muted); }",
+    -- El botón del juego, con el mismo aspecto que el «Sonar» de la partitura
+    -- (`.pplay`). Sin esto salía el botón crudo del navegador: 21 px de alto, más
+    -- pequeño que un dedo, y sin el estado de partida en curso.
+    ".rplay { border: 1px solid var(--rule-strong); background: var(--surface); color: var(--ink); border-radius: 6px; padding: 7px 16px; min-height: 32px; font: 500 14px/1.2 var(--display); letter-spacing: -.01em; cursor: pointer; transition: background 130ms ease, border-color 130ms ease, color 130ms ease; }",
+    ".rplay:hover { border-color: var(--ink-2); }",
+    ".rplay:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }",
+    ".rcaja.juego .rplay { background: var(--ink); border-color: var(--ink); color: var(--paper); }",
   }, "\n")
 end
 
@@ -148,15 +169,21 @@ function ritmo.cssJuego()
   if not client.enabled() then return "" end
   local caida = ritmo.caida
   return table.concat({
+    -- Alto del tablero: la caída (`--altura`) más el marcador y el aviso. La
+    -- línea va a ras de `--altura`, así que por debajo quedan 78 px limpios.
     ".rcaja.juego { height: calc(var(--altura) * 1px + 78px); padding: 0; overflow: hidden; }",
     ".rcaja.juego .rcalles { display: grid; position: absolute; inset: 0; grid-template-columns: repeat(7, 1fr); }",
     ".rcaja.juego .rcalle { border-right: 1px dashed var(--rule); display: flex; justify-content: center; padding-top: 8px; }",
     ".rcaja.juego .rcalle:last-child { border-right: 0; }",
     ".rcaja.juego .rcalle b { font: 500 11px/1 ui-monospace, monospace; color: var(--muted); }",
     -- La línea de golpe, con su halo.
-    ".rcaja.juego .rlinea { display: block; position: absolute; left: 8px; right: 8px; bottom: 46px; border-top: 2px solid var(--ink); }",
+    -- La línea, por ARRIBA y no por abajo: la nota cruza la línea cuando su
+    -- centro llega a `--altura` (28 px de alto, 14 de medio), y con `bottom`
+    -- quedaba 15 px más abajo y el golpe se veía tarde. Debajo de la línea
+    -- quedan los 78 px del marcador y el aviso.
+    ".rcaja.juego .rlinea { display: block; position: absolute; left: 8px; right: 8px; top: calc(var(--altura) * 1px + 14px); border-top: 2px solid var(--ink); }",
     ".rcaja.juego .rlinea::before { content: \"\"; position: absolute; left: 0; right: 0; top: -12px; height: 12px; background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--ink) 12%, transparent)); }",
-    ".rcaja.juego .rsilencio { position: absolute; left: 0; right: 0; bottom: 16px; text-align: center; }",
+    ".rcaja.juego .rsilencio { position: absolute; left: 0; right: 0; bottom: 14px; text-align: center; margin: 0; }",
     -- Las tres pistas apiladas en el mismo rectángulo; la que no es la elegida,
     -- fuera. Sin `.juego` siguen siendo una fila de fichas.
     ".rcaja.juego .rpista { display: none; }",
@@ -169,8 +196,11 @@ function ritmo.cssJuego()
     ".rcaja.juego .rn-7 { --calle: 7; }",
     ".rcaja.juego .rn.rgolpe { outline: 2px solid var(--ink); outline-offset: 1px; transform: scale(1.16); }",
     ".rcaja.juego .rn.rperdida { opacity: .32; }",
-    -- La radio elegida manda qué pista está en juego (CSS puro, sin observar nada).
-    ".ritmo:has(#ritmo-1:checked) .rpista-1.enjuego, .ritmo:has(#ritmo-2:checked) .rpista-2.enjuego, .ritmo:has(#ritmo-3:checked) .rpista-3.enjuego { display: block; }",
+    -- Qué pista está en juego lo dice la clase `.enjuego`, que pone el programa al
+    -- elegir. Antes lo decidía también `:has(#ritmo-N:checked)`, con un segundo
+    -- criterio que podía no coincidir con el primero (y no coincidía: las clases
+    -- llevan el id de la pieza). Una sola fuente: si la pista tiene `.enjuego`,
+    -- se ve; si no, no.
   }, "\n")
 end
 

@@ -333,10 +333,11 @@ hacen nada) y `win`/`ventana`.
 
 - `node scripts/test-dom.mjs` — DOM de juguete (elementos, burbujeo de eventos,
   reloj falso, `Audio`, `localStorage`) e instala el puente de verdad sobre un
-  `LuaHost`. Corre los `client/*.lua` traducidos: el barrido de 7 cuerdas y el
-  botón Sonar se comprueban aquí sin abrir navegador. El motor de selectores es un
-  subconjunto (compuestos y descendientes) y **dice** cuando un selector no lo
-  entiende, en vez de fallar en silencio.
+  `LuaHost`. Corre los `client/*.lua` traducidos (13 casos, ~3.900 pasos): el
+  barrido de 7 cuerdas, el botón Sonar y el juego de notas —tecla, nota que se
+  pasa y **toque en una calle**— se comprueban aquí sin abrir navegador. El motor
+  de selectores es un subconjunto (compuestos y descendientes) y **dice** cuando
+  un selector no lo entiende, en vez de fallar en silencio.
 - Cada caso de `test-dom.mjs` y cada interacción de `check-client.mjs` llevan
   **presupuesto de pasos** (`H.steps`, acumulado, así que se mide la diferencia
   entre dos lecturas). Los topes van con el número medido en el comentario y con
@@ -351,11 +352,11 @@ hacen nada) y `win`/`ventana`.
   compila como script clásico) y los tres mandos de reproducción.
 - `node scripts/check-client.mjs` — Chromium real por CDP con **entradas de
   confianza** (el navegador solo deja sonar tras un gesto): arranque, barrido de
-  7 cuerdas, reproducción de la pieza, teclas y el **barrido táctil en la maqueta
-  vertical** (`Emulation.setDeviceMetricsOverride` a 390 px e
-  `Input.dispatchTouchEvent`, que es como se usa de verdad). Escribe
-  `test-results/client.md`. Necesita el sitio servido: `node scripts/build-site.mjs
-  --js && node scripts/serve.mjs`.
+  7 cuerdas, reproducción de la pieza, teclas, el **barrido táctil en la maqueta
+  vertical** y el **juego con el dedo**, los dos a 390 px con
+  `Emulation.setDeviceMetricsOverride` e `Input.dispatchTouchEvent`, que es como
+  se usa de verdad. Son 10 pruebas. Escribe `test-results/client.md`. Necesita el
+  sitio servido: `node scripts/build-site.mjs --js && node scripts/serve.mjs`.
 
 ### Cosas que se rompieron y cómo se arreglaron
 
@@ -682,6 +683,32 @@ recortado es idéntica, y que los dos **se ejecutan igual** en un `vm`.
   - Sin el paquete, el tablero es una fila de fichas enlaces (`audio/qin-S-4.wav`)
     que suenan al pulsarlas, y la pista elegida se ve con `:has()`. Se lee como
     partitura, no como juego roto.
+  - **El CSS del tablero lo aporta `ritmo.css()`, y hay que pasarlo**: el fallo que
+    tuvo el juego en producción fue que `guqin.render()` no lo ponía en `css`. Sin
+    esas reglas `.rcaja` no era `position: relative`, las notas se posicionaban
+    contra la página y se iban a `y=-7299`; además salían sin color y el tablero
+    quieto medía 52 px. Si se toca `page.doc`/`guqin.render`, comprobar que
+    `ritmo.css()` sigue entrando.
+  - **Una sola fuente para la pista en juego**: la clase `.enjuego`, que pone el
+    build y mueve `client/ritmo.lua`. Las pistas se llaman por el id de la pieza
+    (`rpista-escalera`), no por índice: el CSS pedía `.rpista-1` (no existía) y
+    `:first-of-type` tampoco casaba porque antes hay otros `div`.
+  - **La línea se posiciona por arriba**, en `--altura + 14px` (la mitad de alto
+    de la ficha): con `bottom` quedaba 15 px baja y el golpe se veía tarde.
+    Medido en el navegador: el centro de la nota cae exactamente en la línea.
+  - **El juego también se juega con el dedo**: no hay teclas `1`–`7` en un móvil.
+    Se escucha `pointerdown` en el `body`, se mide contra el rectángulo de
+    `.rcaja` y la calle pulsada es la cuerda; sólo con la partida viva, así que
+    parada la página sigue siendo la partitura y sus enlaces navegan como siempre.
+    Cubierto en `test-dom` (sin navegador) y en `check-client` con toques reales a
+    390 px, comprobando que los 49 marcos no navegan.
+  - **Contraste de las fichas**: el número es texto y va sobre el color de la
+    cuerda. Blanco sobre `--p4` daba 3,36:1 y sobre `--p3` 4,00:1; el fondo baja
+    un 16 % (`color-mix` con negro) y el mínimo queda en 4,55:1. En tema oscuro
+    los `--pN` son pastel, así que ahí la tinta va oscura (7,5:1 o más).
+  - **Una nota resuelta no se cuenta dos veces**: `fallar` sale si `n.hecha`.
+    Sin eso, acertar la primera y dejar pasar el resto daba 9 fallos en una pieza
+    de 9 notas.
 - La llave es `lua/client.lua`: `enabled()`, `head()` (la única `<script>` del
   documento), `css()` (lo que no tiene sentido en la versión estática) y
   `summary()` (el pie de página dice de dónde sale el JS).
@@ -694,7 +721,9 @@ usuario: quien los lea los trata como aceptados, salvo que él pida lo contrario
 - **Nunca se ha probado en un móvil de verdad.** Todo el trabajo táctil es
   emulación (`Emulation.setDeviceMetricsOverride` + `Input.dispatchTouchEvent`):
   cubre el gesto, no Safari iOS con su autoplay, ni el `touch-action` de Chrome
-  Android bajo el dedo, ni la inercia al desplazar la partitura horizontal.
+  Android bajo el dedo, ni la inercia al desplazar la partitura horizontal. El
+  juego ya se toca en la emulación (`check-client`, a 390 px), con la misma
+  limitación.
 
 ## Cerrado: presupuesto de audio, `og:image` y `store` en navegador real
 

@@ -298,6 +298,9 @@ function guqin.render()
     titulo = "El guqin — siete cuerdas, trece marcas, tres mil años",
     descripcion =
       "El guqin tocable: pulsa las siete cuerdas y suenan, con su afinación, los tres timbres, qué hace cada mano, cómo se lee una partitura de 減字 y quién lo tocó.",
+    -- El tablero del juego trae su CSS en `lua/ritmo.lua`: sin él las notas
+    -- caen fuera de la caja (no hay `position: relative`) y salen sin color.
+    css = ritmo.css(),
     cuerpo = table.concat({
       '<section class="wrap hero" id="guqin">',
       '<p class="eyebrow">古琴 · qín · la cítara de siete cuerdas</p>',
