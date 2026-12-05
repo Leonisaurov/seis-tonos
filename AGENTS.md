@@ -90,7 +90,10 @@ una está declarada en el caso, no contada a ojo.
 - El paquete es **un archivo** (hoy 19 módulos enlazados); tope `TOPE_BYTES = 204_000` en
   `check-lua.mjs` sobre ~167 KiB / ~38,4 KiB gzip. Para subirlo hay que decirlo en el
   commit.
-- 49 marcos del guqin y **98 zonas táctiles** (49 × 2 maquetas) en cantonés y guqin.
+- **7 marcos del guqin (uno por cuerda)** y **98 zonas táctiles** (49 × 2 maquetas) en
+  cantonés y guqin. Un marco por cuerda basta porque una cuerda no puede sonar en dos
+  puntos a la vez; eran 49 por página (≈9 MiB y ≈220 ms de carga en Chromium). El
+  `target` de cada punto es `qin-<cuerda>`, no `qin-<cuerda>-<punto>`.
 - `public/audio`: máximo 90 WAV y 12 MiB (hoy 67 y 8,7 MiB); todos referenciados por el HTML.
 - `site/` lleva `robots.txt`, `favicon.svg`, `sitemap.xml` y `fonts/`; cada página enlaza
   icono y `canonical`, y la barra de Android sigue el tema con el segundo `theme-color`.
@@ -117,7 +120,9 @@ una está declarada en el caso, no contada a ojo.
 - Zonas táctiles con mínimo 24 px (32 px en móvil); dos maquetas, `wide` y `narrow` (≤720 px).
 - Sin capturas (no puedo ver imágenes): `sketch-qin.mjs` (silueta ASCII), `profile-qin.mjs`
   (anchos por tramos), `measure-qin.mjs` (proporción, cajas), `check-qin.mjs` (pulsa los 49
-  puntos y espera a que el reproductor avance).
+  puntos y espera a que el reproductor avance). `check-qin` tiene que correr sobre la
+  variante **estática** (`build-site` sin `--js`): con el paquete el clic no navega el marco
+  y no habría reproductor nativo; el script lo detecta y se sale con un aviso.
 - Partitura: el «sígueme» es CSS puro (`:focus`, `.sn:focus + .sn`, `.sn:focus ~ .sn`). La
   tira horizontal necesita `.piece-block { min-width: 0 }` o el grid la estira y no hay scroll.
 - Colores del gráfico: `--p1` … `--p5` (grave a agudo). **No existe `--p6`.**

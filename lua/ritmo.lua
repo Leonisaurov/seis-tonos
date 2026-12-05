@@ -64,9 +64,9 @@ function ritmo.piezas()
       -- partitura sí lo respetaba.
       local p = nota.p or 4
       celdas[#celdas + 1] = string.format(
-        '<a class="rn rn-%d" data-c="%d" data-i="%d" data-t="%d" style="--t:%d;--c:%s" href="audio/qin-%d-%d.wav" target="qin-%d-%d" draggable="false" aria-label="Cuerda %d, nota %d de %d de %s">%d</a>',
+        '<a class="rn rn-%d" data-c="%d" data-i="%d" data-t="%d" style="--t:%d;--c:%s" href="audio/qin-%d-%d.wav" target="qin-%d" draggable="false" aria-label="Cuerda %d, nota %d de %d de %s">%d</a>',
         nota.s, nota.s, k, (k - 1) * ritmo.bat, (k - 1) * ritmo.bat, COLORS[nota.s],
-        nota.s, p, nota.s, p, nota.s, k, #pieza.notes,
+        nota.s, p, nota.s, nota.s, k, #pieza.notes,
         qin.strings[nota.s].name, nota.s)
     end
     out[#out + 1] = {

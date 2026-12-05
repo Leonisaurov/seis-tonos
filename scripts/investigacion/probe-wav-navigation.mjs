@@ -4,14 +4,14 @@
  * Si sí, el guqin se puede tocar de verdad sin una línea de JS: cada cuerda es
  * un enlace cuya navegación abre el WAV en su propio iframe.
  *
- * Uso: node scripts/probe-wav-navigation.mjs
+ * Uso: node scripts/investigacion/probe-wav-navigation.mjs
  */
 import fs from "node:fs";
 import path from "node:path";
 
 const PORT = process.env.CDP_PORT ?? "9231";
 const OUT = "/tmp/wav-probe";
-const WAV = path.resolve(import.meta.dirname, "../public/audio/qin-3-4.wav");
+const WAV = path.resolve(import.meta.dirname, "../../public/audio/qin-3-4.wav");
 
 fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(OUT, { recursive: true });

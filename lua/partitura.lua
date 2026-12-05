@@ -126,11 +126,11 @@ function partitura.render()
         marks[#marks + 1] = string.format('<i%s></i>', j == p and ' class="on"' or "")
       end
       chips[#chips + 1] = string.format(
-        '<a class="sn n%d o%d" style="--c:%s" href="audio/qin-%d-%d.wav" target="qin-%d-%d" draggable="false" aria-label="Nota %s, cuerda %d, punto %d de %d">' ..
+        '<a class="sn n%d o%d" style="--c:%s" href="audio/qin-%d-%d.wav" target="qin-%d" draggable="false" aria-label="Nota %s, cuerda %d, punto %d de %d">' ..
         '<i class="sn-bar" aria-hidden="true"></i>' ..
         '<span class="sn-name">%s</span>' ..
         '<span class="sn-pts" aria-hidden="true">%s</span></a>',
-        s, k, COLORS[s], s, p, s, p,
+        s, k, COLORS[s], s, p, s,
         esc(info.name), s, p, qin.spots, esc(info.name), table.concat(marks, ""))
     end
     -- El punto final: se enciende cuando la última nota suena.

@@ -515,7 +515,10 @@ function applyStrSpec(spec: string, text: string): string {
 function applyFloatSpec(spec: string, conv: string, x: number): string {
   const s = parseSpec(spec);
   const prec = s.prec;
-  let digits: string;
+  // El `switch` cubre f/e/E/g/G (y a/A salen antes); el valor inicial es sólo
+  // para que el compilador vea la asignación. Un `conv` desconocido no llega
+  // aquí: `applySpec` sólo enruta los de coma flotante.
+  let digits = "";
   let expo = "";
   switch (conv) {
     case "f":

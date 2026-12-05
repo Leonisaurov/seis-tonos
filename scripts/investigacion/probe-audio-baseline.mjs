@@ -2,14 +2,14 @@
  * Control: ¿este Chromium reproduce audio y avanza currentTime?
  * Compara un play() por JS tras un clic real con un autoplay inicial.
  *
- * Uso: node scripts/probe-audio-baseline.mjs
+ * Uso: node scripts/investigacion/probe-audio-baseline.mjs
  */
 import fs from "node:fs";
 import path from "node:path";
 
 const PORT = process.env.CDP_PORT ?? "9231";
 const OUT = "/tmp/native-probe";
-const WAV = path.resolve(import.meta.dirname, "../public/audio/qin-3-4.wav");
+const WAV = path.resolve(import.meta.dirname, "../../public/audio/qin-3-4.wav");
 
 fs.mkdirSync(OUT, { recursive: true });
 fs.copyFileSync(WAV, path.join(OUT, "nota.wav"));

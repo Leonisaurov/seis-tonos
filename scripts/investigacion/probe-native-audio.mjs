@@ -4,7 +4,7 @@
  * Monta varias páginas con mecanismos nativos distintos y mide por CDP si el
  * audio avanza de verdad después de un clic real.
  *
- * Uso: node scripts/probe-native-audio.mjs
+ * Uso: node scripts/investigacion/probe-native-audio.mjs
  * Requiere un Chromium en el puerto 9231.
  */
 import fs from "node:fs";
@@ -12,7 +12,7 @@ import path from "node:path";
 
 const PORT = process.env.CDP_PORT ?? "9231";
 const OUT = "/tmp/native-probe";
-const WAV = path.resolve(import.meta.dirname, "../public/audio/qin-3-4.wav");
+const WAV = path.resolve(import.meta.dirname, "../../public/audio/qin-3-4.wav");
 
 fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(OUT, { recursive: true });

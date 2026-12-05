@@ -70,6 +70,12 @@ jobs:
 
       # lua/runtime.lua y public/lua/ están ignorados: sin traducir, la página
       # en vivo no existe y check-lua no tiene segundo modo que comprobar.
+      # Los WAV se generan con un sintetizador y no se revisan a oído: un clic o
+      # un corte de bucle se oye en la página pero no en el HTML. Este paso mira
+      # la onda y falla si aparece uno (o si dejan de ser 67 archivos).
+      - name: la onda de los 67 WAV
+        run: python3 scripts/check-audio.py
+
       - name: traducir los programas de la página
         run: node scripts/build-client.mjs
 

@@ -569,7 +569,7 @@ export function installCoroutine(I: LuaHost): LuaTable {
         // Suspendido: sus `<close>` vivos siguen en los marcos del generador, y
         // `gen.return(null)` entra por sus `finally`.
         try {
-          const r = gen.return(null);
+          const r = gen.return([]);
           if (!r.done) {
             // Un `__close` que cede mientras se cierra: `luaD_callnoyield` lo
             // prohíbe, y ese es el error que da el binario.

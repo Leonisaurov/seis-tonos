@@ -14,7 +14,7 @@ observó en un Chromium real por CDP.
 | Comprobación | Resultado |
 | --- | --- |
 | `npm run check` | verde (Lua, JS, jsrt, j2l, DOM, HTML) |
-| `npm run typecheck` | 0 errores (`strict: false`) |
+| `npm run typecheck` | 0 errores (`strict: true`) |
 | `check-client.mjs` (Chromium real) | **12/12** en verde |
 | `audit.mjs` (3 páginas × 2 temas × 4 anchos) | **0** problemas de maquetación |
 | Sondas CDP puntuales (audio, iframes, foco, scroll) | ver cada hallazgo |
@@ -354,7 +354,7 @@ Para no deshacer decisiones deliberadas que esta pasada confirma:
 
 - **Un solo `<script defer>`** en vivo, cero en estático, sin JS en línea; los dos
   modos comparados con `SOLO_CON_JS` (6 sitios). Sigue verde.
-- **Presupuestos** (204 KB de bundle, 90 WAV/12 MiB, 98 zonas, 49 marcos): se
+- **Presupuestos** (204 KB de bundle, 90 WAV/12 MiB, 98 zonas, 7 marcos): se
   respetan (163,0 KiB / 38,2 KiB gzip; 67 WAV / 8,7 MiB).
 - **`timer.frame` + una escritura de `--reloj` por cuadro**; el tablero no escribe
   una por nota.
@@ -444,6 +444,8 @@ N1–N12 se cerraron en el mismo día, verificados con `npm run check`,
 
 - **N11** Publicar: el lote está en `main` pero `gh-pages` (y lo que ve el público)
   sigue siendo la versión anterior. Es un `npm run publish`, no código.
-- Los 49 `<iframe>`, el CSS en línea y `strict: false` siguen como estaban: son
-  B7/B8/B4 de `MEJORAS.md`, que piden medición o un trabajo aparte.
+- El CSS en línea sigue como estaba (B8): medido, una hoja externa retrasa el primer
+  pintado en frío, así que se queda embebido.
+- **Cerrados después**: B7 (7 marcos, uno por cuerda: −8 MiB y −218 ms por página) y
+  B4 (`tsc` en `strict`, 0 errores).
 - Sigue sin probarse en un móvil real.

@@ -447,6 +447,11 @@ class Traductor {
         // de 200 locales de Lua («too many local variables»).
         return `do local ${this.nueva("s")} = ${this.expr(e)}; end;`;
     }
+    // Sólo se llega con `x++`/`x += …` cuyo destino no es un nombre ni un
+    // acceso (`f()++`, `(a, b)++`): JavaScript no los acepta, así que es una
+    // forma que el analizador no debería producir. Antes se devolvía `undefined`
+    // implícito y el Lua emitido llevaba la palabra «undefined»; mejor decirlo.
+    throw new TraductorError("no sé traducir esta expresión como sentencia", e.line);
   }
 
   /** `||=`, `&&=`, `??=` (no `|=`, que es aritmética). */
@@ -1066,7 +1071,7 @@ class Traductor {
     if (fn.usaThis && !esMetodo && !esEstatico && !fn.arrow) {
       throw new TraductorError(
         "`this` en una función normal: Lua no tiene receptor implícito. Pásalo como parámetro, o conviértelo en método de objeto/clase.",
-        fn.body instanceof Array ? (fn.body[0]?.line ?? 0) : (fn.body as JExpr).line,
+        fn.body instanceof Array ? (fn.body[0]?.line ?? 0) : (fn.body as JExpr).line ?? 0,
       );
     }
     const necesitaSelf = esMetodo || esEstatico || fn.usaThis;
@@ -1873,7 +1878,7 @@ class Traductor {
   compuestoCon(objetivo: JExpr, op: string, lectura: string, valor: string): string {
     const base = op.slice(0, -1);
     if (base === "=") return valor;
-    return this.binarioDe(base, lectura, valor, objetivo.line);
+    return this.binarioDe(base, lectura, valor, objetivo.line ?? 0);
   }
 
   /** El receptor se guarda en un temporal si calcularlo tiene efectos. */
@@ -1948,7 +1953,7 @@ class Traductor {
   objetivo(e: JExpr): string {
     if (e.k === "name") return this.nombreDe(e.name);
     if (e.k === "member") return this.acceso(e);
-    throw new TraductorError("no sé asignar sobre esta expresión", e.line);
+    throw new TraductorError("no sé asignar sobre esta expresión", e.line ?? 0);
   }
 
   objetivoNombre(n: string): string {

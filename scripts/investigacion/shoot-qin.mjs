@@ -2,14 +2,14 @@
  * Captura el guqin en sus dos maquetas, en claro y en oscuro, para revisarlo
  * a ojo además de con medidas.
  *
- * Uso: node scripts/shoot-qin.mjs [url]
+ * Uso: node scripts/investigacion/shoot-qin.mjs [url]
  */
 import fs from "node:fs";
 import path from "node:path";
-import { openPage, screenshot, evaluate } from "./cdp.mjs";
+import { openPage, screenshot, evaluate } from "../cdp.mjs";
 
 const url = process.argv[2] ?? "http://127.0.0.1:8123/guqin.html";
-const OUT = path.resolve(import.meta.dirname, "../artifacts");
+const OUT = path.resolve(import.meta.dirname, "../../artifacts");
 fs.mkdirSync(OUT, { recursive: true });
 
 const dark = async (cdp, on) => {

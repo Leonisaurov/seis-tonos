@@ -812,7 +812,9 @@ class Parser {
       items.push(this.asignacion());
     }
     if (this.i === ini) this.err("expresión vacía", this.peek());
-    return { k: "seq", items, line: primera.line };
+    // `primera.line` es un JExpr, y todos los `JExpr` llevan `line`, pero el
+    // tipo lo declara opcional en alguna rama; el parser siempre lo rellena.
+    return { k: "seq", items, line: primera.line ?? 0 };
   }
 
   asignacion(): JExpr {

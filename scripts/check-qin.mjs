@@ -1,10 +1,15 @@
 /**
- * ¿Suena de verdad cada uno de los 49 puntos del guqin?
+ * ¿Suena de verdad cada uno de los 49 puntos del guqin, sin JavaScript?
  *
  * Abre la página real, pulsa cada punto con un clic de verdad y comprueba en
  * el marco oculto que el reproductor nativo avanza (paused === false y
  * currentTime > 0). También comprueba que repetir reinicia la nota y que dos
  * cuerdas pueden sonar a la vez.
+ *
+ * Tiene que ser la variante ESTÁTICA (`node scripts/build-site.mjs`, sin `--js`).
+ * Con el paquete cargado el clic de un punto NO navega su marco —es el arreglo
+ * del doble sonido: lo toca la pila de `Audio`—, así que aquí no habría
+ * reproductor nativo que mirar. Se detecta y se avisa en vez de dar 49 fallos.
  *
  * Uso: node scripts/check-qin.mjs [url]
  * Requiere un Chromium escuchando en CDP_PORT (9231 por defecto).
@@ -61,6 +66,17 @@ const evaluate = async (expr) => {
   if (r.exceptionDetails) throw new Error(r.exceptionDetails.text ?? "evaluate falló");
   return r.result?.value;
 };
+
+// Con el Lua traducido cargado, el clic de un punto no navega el marco a
+// propósito (lo toca la pila de `Audio`). Esta prueba mide el camino sin
+// JavaScript: si hay paquete, se avisa y se sale, en vez de contar 49 "sin audio".
+if (await evaluate(`document.querySelectorAll("script").length > 0`)) {
+  console.error(
+    "esta página lleva el paquete de JavaScript: con él el clic no navega el marco.\n" +
+      "  genera la variante estática (node scripts/build-site.mjs) y prueba esa.",
+  );
+  process.exit(2);
+}
 
 const results = [];
 const problems = [];
@@ -121,7 +137,7 @@ for (const label of names) {
     problems.push(`no existe la zona táctil: ${label}`);
     continue;
   }
-  const target = `qin-${label.match(/Cuerda (\d+)/)[1]}-${label.match(/punto (\d+)/)[1]}`;
+  const target = `qin-${label.match(/Cuerda (\d+)/)[1]}`;
   // El WAV puede tardar en llegar: se espera a que el reproductor nativo
   // exista y avance, en vez de confiar en un tiempo fijo.
   let st = {};
@@ -155,7 +171,7 @@ const waitPlaying = async (name, minT = 0.2) => {
 };
 
 const repeat = names[3];
-const t1 = `qin-${repeat.match(/Cuerda (\d+)/)[1]}-${repeat.match(/punto (\d+)/)[1]}`;
+const t1 = `qin-${repeat.match(/Cuerda (\d+)/)[1]}`;
 await clickHit(repeat);
 const before = await waitPlaying(t1, 0.8);
 await clickHit(repeat);
@@ -168,8 +184,8 @@ if (!restarted) problems.push(`repetir no reinicia (${before.t} -> ${after.t})`)
 // --- dos cuerdas a la vez --------------------------------------------------
 const a = names[0];
 const b = names[names.length - 1];
-const nameA = `qin-${a.match(/Cuerda (\d+)/)[1]}-${a.match(/punto (\d+)/)[1]}`;
-const nameB = `qin-${b.match(/Cuerda (\d+)/)[1]}-${b.match(/punto (\d+)/)[1]}`;
+const nameA = `qin-${a.match(/Cuerda (\d+)/)[1]}`;
+const nameB = `qin-${b.match(/Cuerda (\d+)/)[1]}`;
 await clickHit(a);
 await waitPlaying(nameA);
 await clickHit(b);

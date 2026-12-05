@@ -393,9 +393,10 @@ end
 
 --[[
   Un enlace por punto, colocado en porcentaje del lienzo para que siga al
-  dibujo en cualquier tamaño. El enlace apunta a su marco oculto por nombre:
-  los marcos se declaran una sola vez (`qin.frames`), así que las dos maquetas
-  comparten los mismos 49 sin duplicar nada.
+  dibujo en cualquier tamaño. El enlace apunta al marco oculto de **su cuerda**:
+  una cuerda no puede sonar en dos puntos a la vez ni en el instrumento real, así
+  que siete marcos bastan. Los marcos se declaran una sola vez (`qin.frames`), así
+  que las dos maquetas comparten los mismos siete sin duplicar nada.
 ]]
 local function keys(g)
   local out = {}
@@ -412,12 +413,12 @@ local function keys(g)
         dx, dy = across, along
       end
       out[#out + 1] = string.format([[
-<a class="qin-hit qs%d qp%d" href="audio/qin-%d-%d.wav" target="qin-%d-%d" draggable="false"
+<a class="qin-hit qs%d qp%d" href="audio/qin-%d-%d.wav" target="qin-%d" draggable="false"
    style="left:%.4f%%;top:%.4f%%;width:%.4f%%;height:%.4f%%"
    aria-label="Cuerda %d, %s, punto %d de %d">
   <span class="qin-dot" aria-hidden="true"></span>
 </a>]],
-        s, p, s, p, s, p,
+        s, p, s, p, s,
         pt.x / g.w * 100, pt.y / g.h * 100, dx / g.w * 100, dy / g.h * 100,
         s, esc(qin.strings[s].name), p, qin.spots)
     end
@@ -496,17 +497,22 @@ function qin.svg(mode)
 end
 
 --[[
-  Los 49 marcos que reciben las notas. Están una sola vez, fuera del dibujo y
-  sin tamaño visible: son el altavoz del instrumento.
+  Siete marcos, uno por cuerda: reciben las notas de su cuerda. Están una sola
+  vez, fuera del dibujo y sin tamaño visible: son el altavoz del instrumento.
+
+  Eran 49 (uno por punto) y costaban ~9 MiB de memoria y ~220 ms de carga por
+  página, medidos en Chromium: 49 contextos de navegación por documento. Un
+  marco por cuerda conserva todo lo que el instrumento puede hacer sin
+  JavaScript (pulsar puntos distintos y dos cuerdas a la vez) porque una misma
+  cuerda no puede sonar en dos puntos simultáneos: al navegar el marco, la nota
+  anterior de esa cuerda se corta, que es lo que hace una cuerda de verdad.
 ]]
 function qin.frames()
   local out = { '<div class="qin-frames" aria-hidden="true">' }
   for s = 1, #qin.strings do
-    for p = 1, qin.spots do
-      out[#out + 1] = string.format(
-        '<iframe name="qin-%d-%d" title="Sonido de la cuerda %d, punto %d" tabindex="-1"></iframe>',
-        s, p, s, p)
-    end
+    out[#out + 1] = string.format(
+      '<iframe name="qin-%d" title="Sonido de la cuerda %d" tabindex="-1"></iframe>',
+      s, s)
   end
   out[#out + 1] = '</div>'
   return table.concat(out, "\n")

@@ -1,9 +1,9 @@
 /**
  * Capturas de la página con CDP, contra un Chromium que ya está corriendo.
- * Uso: node scripts/shoot.mjs [url]
+ * Uso: node scripts/investigacion/shoot.mjs [url]
  */
 import fs from "node:fs";
-import { openPage, screenshot, evaluate } from "./cdp.mjs";
+import { openPage, screenshot, evaluate } from "../cdp.mjs";
 
 const url = process.argv[2] ?? "http://127.0.0.1:8123/cantones.html";
 const out = "artifacts";

@@ -135,6 +135,7 @@ npm run test:j2l   # 36 casos JS → Lua (rechazos comprobados + salida idéntic
 npm run fuzz:j2l   # fuzzador diferencial JS → Lua (semilla, delta-debugging)
 npm run test:page  # Chromium real, con gestos que el navegador acepta
 npm run audit      # maquetación y contraste: 3 páginas × 4 anchos × 2 temas
+npm run check-audio  # la onda de los 67 WAV: clics, cortes de bucle, silencios
 npm run check      # todas las suites sin navegador (~20 s)
 npm run check:rapida  # sólo la página, en los dos modos
 ```
@@ -150,7 +151,8 @@ en el dedo de alguien. Los topes están a ~5× sobre lo medido.
 `test:page` es el único que necesita un navegador: un Chromium con
 `--remote-debugging-port=9231` y el sitio servido en `8123`. Es la única forma de
 comprobar que el barrido suena, porque el navegador solo deja reproducir audio tras
-un gesto verdadero.
+un gesto verdadero. `check-qin` (los 49 puntos sin JavaScript) pide además la
+variante estática: `node scripts/build-site.mjs` sin `--js`.
 
 `npm run check` corre todas las suites de arriba **sin navegador** (la de la
 página es `test:page`) y comprueba el HTML de las tres páginas en los dos modos.

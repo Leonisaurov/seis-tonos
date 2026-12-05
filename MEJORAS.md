@@ -13,9 +13,9 @@ conservan la evidencia original para que se pueda comprobar cada cambio.
 | `test:lua` | 215/228, 13 omitidas declaradas |
 | `test:js` | 223/223, 5 rechazos declarados |
 | `test:jsrt` | 153 casos, 150 verdes + 3 límites |
-| `test:j2l` | 35/35, 12 rechazos comprobados |
-| `test:dom` | 17/17, 37 548 pasos |
-| `check-lua` | 3 páginas, 1 `<script>`, 67 WAV (8,7 MiB), bundle 163,0 KiB / 38,2 KiB gzip |
+| `test:j2l` | 36/36, 12 rechazos comprobados |
+| `test:dom` | 18/18, 44 352 pasos |
+| `check-lua` | 3 páginas, 1 `<script>`, 67 WAV (8,7 MiB), bundle 166,8 KiB / 38,7 KiB gzip |
 | Git | `main` con los cambios de esta auditoría sin commitear |
 
 Lo que sigue son huecos **fuera** de ese verde: cosas que ninguna suite mira, o
@@ -373,7 +373,7 @@ Para no repetir trabajo ni deshacer decisiones deliberadas:
 - **Un solo `<script defer>`**, sin JS en línea ni `on*=`, y los dos modos
   comparados byte a byte. No partirlo en módulos.
 - **Presupuestos explícitos** (204 KB de bundle, 90 WAV/12 MiB, 98 zonas
-  táctiles, 49 marcos). Mantenerlos; subirlos solo diciéndolo en el commit.
+  táctiles, 7 marcos). Mantenerlos; subirlos solo diciéndolo en el commit.
 - **`timer.frame` y una escritura de `--reloj` por cuadro**, no una por nota.
 - **El CSS del tablero lo aporta `ritmo.css()`** y se pasa en
   `guqin.render({ css = ... })`; quitarlo rompe el tablero (ya pasó).
@@ -468,12 +468,15 @@ Todo lo de esta lista se hizo en el mismo árbol, verificado con `npm run check`
 
 ### Abierto (a propósito)
 
-- **B7** Los 49 `<iframe>` por página siguen ahí: es la técnica que hace sonar sin
-  JS. Cambiarlo pide medir memoria antes.
-- **B8** El CSS sigue en línea en cada página (47–50 KB). Extraerlo a un archivo con
-  caché es un cambio de arquitectura que necesita números de LCP.
+- **B7** cerrado: un marco por cuerda (7) en vez de uno por punto (49). Medido en
+  Chromium: −8 MiB de heap, −218 ms de DOMContentLoaded y −45 disposiciones por
+  página; `loading="lazy"` no evitaba los 49 contextos. `check-qin` sigue dando 49/49
+  puntos, repetir reinicia y dos cuerdas suenan a la vez.
+- **B8** medido y **no** se cambia: sacar el CSS a `estilos.css` ahorra 40 % de bytes
+  por visita pero retrasa el primer pintado en frío (FCP 712 → 1120 ms a 1,6 Mbps)
+  porque añade una petición bloqueante; en caliente gana (FCP 388 → 400 ms y 0 bytes
+  de HTML). Se queda en línea, que es la decisión «un archivo, sin peticiones».
+- **B4** cerrado: `tsc` en `strict` con 0 errores.
 - **Nunca probado en un móvil real**: todo lo táctil sigue siendo emulación.
-- `tsc` corre con `strict: false`. Ponerlo en `strict` destapará más errores reales;
-  es el siguiente paso natural de B4, no un fallo de lo hecho.
 - Los scripts de investigación (`shoot*`, `probe-*`, `measure/profile/sketch-qin`)
   siguen sin entrada npm: son herramientas de un solo uso y no las toqué.

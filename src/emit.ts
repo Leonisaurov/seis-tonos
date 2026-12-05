@@ -195,7 +195,7 @@ class Translator {
     { nombre: string; idx: number; saltos: { stat: Stat; despues: boolean; desde: number }[] }[]
   >();
   /** Plan de envoltorios ya calculado para un bloque. */
-  private planes = new Map<Stat[], Plan>();
+  private planes = new Map<Stat[], Plan | null>();
   /**
    * Etiquetas de los bucles que emitimos. Un `break` de Lua tiene que cerrar su
    * bucle, no el `for(;;)` sintético que metimos para un `goto`, así que todos
@@ -371,14 +371,15 @@ class Translator {
           (lista[objetivo.idx] as { line?: number }).line ?? 0,
         );
       }
-      plan = {
+      const nuevo: Plan = {
         nombre: objetivo.nombre,
         js: this.etiqueta(modo === "end" ? "fin" : modo === "skip" ? "salto" : "vez"),
         idx: objetivo.idx,
         desde,
         modo,
       };
-      for (const salto of objetivo.saltos) this.saltos.set(salto.stat, { js: plan.js, modo: plan.modo });
+      for (const salto of objetivo.saltos) this.saltos.set(salto.stat, { js: nuevo.js, modo: nuevo.modo });
+      plan = nuevo;
     }
     this.planes.set(lista, plan);
     return plan;

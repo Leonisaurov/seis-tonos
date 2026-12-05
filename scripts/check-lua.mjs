@@ -144,10 +144,13 @@ if (!failures) {
         if (!pairs.has(`${s}-${p}`)) fail(`${label}: falta la cuerda ${s} punto ${p}`);
       }
     }
-    const frames = (html.match(/<iframe name="qin-\d+-\d+"/g) || []).length;
-    if (frames !== 49) fail(`${label}: se esperaban 49 marcos de audio, hay ${frames}`);
-    if (!/href="audio\/qin-1-1\.wav" target="qin-1-1"/.test(html)) {
-      fail(`${label}: cada punto debe apuntar a su propio marco`);
+    // Un marco por cuerda, no por punto: siete contextos de navegación, no 49.
+    // Un mismo punto suena en su marco de cuerda y corta la nota anterior de esa
+    // cuerda, como en el instrumento real; dos cuerdas siguen sonando a la vez.
+    const frames = (html.match(/<iframe name="qin-\d+"/g) || []).length;
+    if (frames !== 7) fail(`${label}: se esperaban 7 marcos de audio (uno por cuerda), hay ${frames}`);
+    if (!/href="audio\/qin-1-1\.wav" target="qin-1"/.test(html)) {
+      fail(`${label}: cada punto debe apuntar al marco de su cuerda`);
     }
 
     console.log(`  ✓ página ${label}: ${html.length} bytes, ${rows} tonos, ${contours} contornos`);
@@ -325,10 +328,10 @@ if (!failures) {
       if (!/ lang="zh"/.test(m[0])) fail(`${archivo}: un .hanzi sin lang="zh": ${m[0]}`);
     }
 
-    // El guqin tocable: 49 marcos, 49 enlaces a WAV, los dos dibujos.
+    // El guqin tocable: 7 marcos (uno por cuerda), 49 enlaces a WAV, los dos dibujos.
     if (chunk === "pagina-guqin.lua" || chunk === "page.lua") {
-      const marcos = (fija.match(/<iframe\b[^>]*name="qin-\d+-\d+"/g) || []).length;
-      if (marcos !== 49) fail(`${archivo}: ${marcos} marcos de audio del guqin (se esperan 49)`);
+      const marcos = (fija.match(/<iframe\b[^>]*name="qin-\d+"/g) || []).length;
+      if (marcos !== 7) fail(`${archivo}: ${marcos} marcos de audio del guqin (se esperan 7, uno por cuerda)`);
       const golpes = (fija.match(/class="qin-hit/g) || []).length;
       if (golpes !== 98) fail(`${archivo}: ${golpes} zonas táctiles, se esperaban 98 (49 × 2 maquetas)`);
     }

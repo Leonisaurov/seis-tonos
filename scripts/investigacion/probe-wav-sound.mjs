@@ -6,7 +6,7 @@
  * salida por defecto) y se captura la salida de audio del navegador con
  * ffmpeg. Después se mide si en el momento del clic aparece sonido.
  *
- * Uso: node scripts/probe-wav-sound.mjs
+ * Uso: node scripts/investigacion/probe-wav-sound.mjs
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -14,7 +14,7 @@ import { spawn } from "node:child_process";
 
 const PORT = process.env.CDP_PORT ?? "9241";
 const OUT = "/tmp/wav-sound";
-const WAV = path.resolve(import.meta.dirname, "../public/audio/guqin-1.wav");
+const WAV = path.resolve(import.meta.dirname, "../../public/audio/guqin-1.wav");
 
 fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(OUT, { recursive: true });
