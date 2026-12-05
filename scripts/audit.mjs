@@ -171,35 +171,50 @@ const probe = `(() => {
   };
 })()`;
 
-// Las tres páginas por los cuatro anchos. La portada no tiene ni #escucha ni
-// guqin, así que esas medidas sólo se imprimen donde existen.
+// Las tres páginas por los cuatro anchos, en los dos temas. El tema importa: el
+// oscuro cambia los `--pN` a pastel y la tinta a oscura, y el contraste de las
+// fichas del juego se calcula justo ahí. `prefers-reduced-motion` no se audita
+// porque lo único que cambia es que no hay transición, y el auditor no mide
+// animaciones.
 const ANCHOS = [
   ["escritorio 1280", { width: 1280, height: 1000, scale: 1 }],
   ["tableta 820", { width: 820, height: 1000, scale: 1 }],
   ["móvil 390", { width: 390, height: 844, scale: 1, mobile: true }],
   ["móvil 320", { width: 320, height: 700, scale: 1, mobile: true }],
 ];
+const TEMAS = ["light", "dark"];
 let problemas = 0;
 for (const pagina of PAGINAS) {
-for (const [label, opts] of ANCHOS) {
-  const cdp = await openPage(url + pagina, opts);
-  const report = await evaluate(cdp, probe);
-  console.log(`\n=== ${(pagina || "index.html") + " · " + label} ===`);
-  console.log("  recuentos:", JSON.stringify(report.counts));
-  console.log("  página:", JSON.stringify(report.page));
-  const b = report.boxes;
-  if (b.listen && b.qin) {
-    console.log("  alto de #escucha:", b.listen.h,
-      " qin ancho:", b.qin.w + "x" + b.qin.h,
-      " qin vertical:", b.qinNarrow.w + "x" + b.qinNarrow.h);
+  for (const tema of TEMAS) {
+    for (const [label, opts] of ANCHOS) {
+      const cdp = await openPage(url + pagina, opts);
+      // Después de cargar, porque el `<meta>` y las reglas de color dependen
+      // del medio emulado y hay que esperar a que el motor repinte.
+      await cdp.send("Emulation.setEmulatedMedia", {
+        features: [{ name: "prefers-color-scheme", value: tema }],
+      });
+      await new Promise((r) => setTimeout(r, 250));
+      const report = await evaluate(cdp, probe);
+      console.log(`\n=== ${(pagina || "index.html") + " · " + label + " · " + tema} ===`);
+      console.log("  recuentos:", JSON.stringify(report.counts));
+      console.log("  página:", JSON.stringify(report.page));
+      const b = report.boxes;
+      if (b.listen && b.qin) {
+        console.log(
+          "  alto de #escucha:", b.listen.h,
+          " qin ancho:", b.qin.w + "x" + b.qin.h,
+          " qin vertical:", b.qinNarrow.w + "x" + b.qinNarrow.h,
+        );
+      }
+      if (report.problems.length === 0) console.log("  sin problemas de maquetación");
+      else for (const p of report.problems) console.log("  ✗", p);
+      problemas += report.problems.length;
+      await cdp.close();
+    }
   }
-  if (report.problems.length === 0) console.log("  sin problemas de maquetación");
-  else for (const p of report.problems) console.log("  ✗", p);
-  problemas += report.problems.length;
-  await cdp.close();
-}
 }
 console.log(
-  `\n${PAGINAS.length} páginas x ${ANCHOS.length} anchos: ${problemas} problemas de maquetación`,
+  `\n${PAGINAS.length} páginas x ${TEMAS.length} temas x ${ANCHOS.length} anchos: ` +
+    `${problemas} problemas de maquetación`,
 );
 process.exit(problemas ? 1 : 0);

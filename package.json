@@ -29,6 +29,9 @@
     "test:j2l": "node scripts/test-j2l.mjs",
     "test:jsrt": "node scripts/test-jsrt.mjs",
     "fuzz:j2l": "node scripts/fuzz-j2l.mjs --prueba",
-    "minify": "node scripts/minify.mjs public/lua/page.js"
+    "minify": "node scripts/minify.mjs public/lua/page.js",
+    "audit": "node scripts/audit.mjs",
+    "check-qin": "node scripts/check-qin.mjs",
+    "check-audio": "python3 scripts/check-audio.py"
   }
 }

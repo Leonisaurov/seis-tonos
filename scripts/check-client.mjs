@@ -610,7 +610,48 @@ prueba(
 );
 await recargar();
 
-// ------------------------------------------------- 7. el juego de las notas
+// ------------------------------------------- 7. la portada, que no tiene guqin
+
+/*
+ * `index.html` es la única página sin instrumento, y es la que más se olvida:
+ * `check-client` arrancaba en el cantonés y navegaba al guqin. Aquí se comprueba
+ * lo que se rompía en silencio: que el teclado no se come el espacio
+ * (`client/teclas.lua` tiene que salirse sin un `.qin`), que no hay tablero ni
+ * mandos, y que la página arranca sin errores.
+ */
+await cdp.send("Page.navigate", { url: url.replace("cantones.html", "index.html") });
+await wait(1200);
+const portada = JSON.parse(
+  await evaluate(
+    cdp,
+    `(() => {
+      const tiene = (sel) => document.querySelector(sel) !== null;
+      const espacio = new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true });
+      document.body.dispatchEvent(espacio);
+      return JSON.stringify({
+        guqin: tiene(".qin"), tablero: tiene(".rcaja"), mandos: document.querySelectorAll(".pplay").length,
+        espacioCancelado: espacio.defaultPrevented,
+        ok: window.__lua?.ok ?? false,
+        errores: (window.__lua?.errors ?? []).length,
+        audio: document.querySelectorAll("audio").length,
+      });
+    })()`,
+  ),
+);
+prueba(
+  "la portada no tiene programas de guqin",
+  portada.ok === true &&
+    portada.errores === 0 &&
+    portada.guqin === false &&
+    portada.tablero === false &&
+    portada.mandos === 0 &&
+    portada.espacioCancelado === false,
+  `guqin=${portada.guqin} · tablero=${portada.tablero} · mandos=${portada.mandos} · ` +
+    `espacio cancelado=${portada.espacioCancelado} · ${portada.audio} reproductores · ` +
+    `errores=${portada.errores}`,
+);
+
+// ------------------------------------------------- 8. el juego de las notas
 
 /*
  * El tablero cae con `requestAnimationFrame`? No: con `timer.every(60)`, que en la
