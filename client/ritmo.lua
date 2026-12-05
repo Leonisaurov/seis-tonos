@@ -114,6 +114,24 @@ local function pintar()
   if recordEl ~= nil then recordEl.text = record > 0 and texto(record) or "—" end
 end
 
+--[[
+  Un resumen para el lector de pantalla. El marcador tiene nueve cifras y leerlas
+  todas en cada golpe es peor que no leer ninguna, así que se anuncia sólo lo que
+  cambia: el último resultado y el estado. Va al `role="status"` que ya existe
+  (`.rsilencio`), así que no hay un segundo nodo vivo.
+]]
+local function anunciar(cambio)
+  local a = dom.query(".rsilencio")
+  if a == nil then return end
+  local estado
+  if concierto then
+    estado = texto(vidas) .. " de " .. texto(vidasMax) .. " vidas, " .. texto(puntos) .. " puntos"
+  else
+    estado = "racha " .. texto(racha)
+  end
+  a.text = cambio .. " · aciertos " .. texto(aciertos) .. ", fallos " .. texto(fallos) .. ", " .. estado
+end
+
 local function numero(clave)
   local v = tonumber(store.get(clave))
   if v ~= nil and v > 0 then return math.floor(v) end
@@ -170,6 +188,7 @@ local function fallar(n)
   fallos = fallos + 1
   racha = 0
   quitarVida()
+  if vivo then anunciar("Nota perdida") end
 end
 
 --[[
@@ -199,6 +218,7 @@ local function acertar(n, limpio)
     mejor = aciertos
     store.set(CLAVE, texto(mejor))
   end
+  anunciar(limpio and "En el centro" or "Acierto")
 end
 
 -- Una pulsación de la cuerda `c`, venga de una tecla o de un dedo. Está aparte
@@ -219,6 +239,7 @@ local function golpear(c)
     racha = 0
     quitarVida()
     if not vivo then return end
+    anunciar("Pulsación en vacío")
   end
   pintar()
 end

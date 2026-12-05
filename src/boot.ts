@@ -61,9 +61,32 @@ export function boot(programs: Program[]): BootInfo {
     host: H,
   };
   (globalThis as unknown as { __lua: BootInfo }).__lua = info;
+  if (errors.length) marcarFallo();
   console.info(
     `[lua] ${programs.length} programa(s) de Lua traducido(s) a JS en ${info.millis} ms` +
       (errors.length ? `, ${errors.length} con error` : ""),
   );
   return info;
+}
+
+/**
+ * Un programa que falla no puede dejar mandos que parecen vivos. `client.enabled()`
+ * sólo sabe que el paquete existe; si además falla al arrancar, los botones
+ * «Sonar»/«Empezar» se quedan en la página sin hacer nada y la única huella es
+ * la consola, que nadie abre. Se marca el documento y se deshabilitan los
+ * mandos: la versión estática —que sí funciona— es la que se ve.
+ */
+function marcarFallo(): void {
+  const doc = (globalThis as { document?: Document }).document;
+  if (!doc?.documentElement) return;
+  doc.documentElement.classList.add("sin-programas");
+  for (const sel of [".pplay", ".rplay"]) {
+    for (const el of doc.querySelectorAll<HTMLButtonElement>(sel)) el.disabled = true;
+  }
+  const aviso = doc.createElement("p");
+  aviso.className = "aviso-programas";
+  aviso.setAttribute("role", "status");
+  aviso.textContent =
+    "Los programas de la página no arrancaron en este navegador; la versión sin JavaScript sigue funcionando.";
+  (doc.querySelector("footer") ?? doc.body)?.append(aviso);
 }

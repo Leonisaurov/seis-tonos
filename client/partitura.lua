@@ -29,6 +29,9 @@ local function parar()
   end
   for _, boton in ipairs(Botones()) do
     boton.text = "Sonar"
+    -- El nombre accesible sigue al texto: al parar vuelve a «Reproducir».
+    boton:attr("aria-label", "Reproducir " .. tostring(boton:attr("data-nombre")) ..
+      " de principio a fin")
     boton:removeClass("playing")
   end
 end
@@ -58,6 +61,8 @@ local function reproducir(bloque, boton)
   parar()
   activo = { bloque = bloque, tiempo = 0 }
   boton.text = "Parar"
+  -- El nombre accesible sigue al texto: «Parar» mientras suena.
+  boton:attr("aria-label", "Parar " .. tostring(boton:attr("data-nombre")))
   boton:addClass("playing")
   -- Un poco de aire antes de la primera nota, como al levantar la mano.
   activo.tiempo = timer.after(aires, paso)

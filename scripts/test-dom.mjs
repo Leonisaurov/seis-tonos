@@ -1106,7 +1106,13 @@ await prueba("teclas y juego no se pisan", async (doc, win) => {
   const letrero = doc.createElement("span");
   letrero.className = "qin-estado";
   letrero.textContent = "1 · 4";
-  doc.body.append(letrero);
+
+  // El instrumento tiene que existir: `client/teclas.lua` se sale en una página
+  // sin guqin (la portada) y entonces la tecla no mueve nada.
+  const qin = doc.createElement("div");
+  qin.className = "qin";
+  qin.append(letrero);
+  doc.body.append(qin);
 
   // Primero el instrumento: fuera del juego la tecla 2 toca la cuerda 2.
   const teclas = fs.readFileSync(path.resolve(import.meta.dirname, "../client/teclas.lua"), "utf8");
@@ -1134,6 +1140,73 @@ await prueba("teclas y juego no se pisan", async (doc, win) => {
 }, {
   pasos: 3000,
   porQue: "dos programas cargados, una tecla de cada uno y el fotograma del juego; medido 812 con margen para que quepa un cambio de programa",
+});
+
+/**
+ * La portada no tiene guqin. `client/teclas.lua` se arranca en las tres páginas
+ * (el paquete lleva los cuatro programas), así que tiene que salirse solo cuando
+ * no hay instrumento: si no, `1`–`7` suenan sin nada que lo explique y el
+ * espacio reproduce un WAV y se queda con la tecla, y la página deja de
+ * desplazarse.
+ */
+await prueba("sin guqin, las teclas no tocan ni se comen el espacio", async (doc, win) => {
+  globalThis.Audio = MiniAudio;
+  const teclas = fs.readFileSync(path.resolve(import.meta.dirname, "../client/teclas.lua"), "utf8");
+  await correr(teclas, doc, win);
+
+  const antes = MiniAudio.suenan.length;
+  win.dispatch("keydown", { key: "1", target: doc.body });
+  win.dispatch("keydown", { key: "q", target: doc.body });
+  igual(MiniAudio.suenan.length, antes, "sin guqin ninguna tecla reproduce audio");
+
+  const espacio = win.dispatch("keydown", { key: " ", target: doc.body });
+  igual(espacio.defaultPrevented, false, "sin guqin el espacio no se cancela: la página sigue desplazándose");
+  return "sin .qin el programa no enlaza teclas";
+}, {
+  pasos: 400,
+  porQue: "arrancar el programa y tres teclas; medido muy por debajo, el tope cubre la salida temprana",
+});
+
+/**
+ * Tras elegir una pieza o un modo con el ratón, el foco queda en un radio. Un
+ * radio no escribe, así que las teclas 1–7 tienen que seguir tocando: la guarda
+ * vieja se apartaba de todo `input` y la tecla quedaba muerta hasta pulsar en
+ * otro sitio. Es el mismo fallo que ya se corrigió en `client/ritmo.lua`.
+ */
+await prueba("un radio enfocado no se queda con las teclas del guqin", async (doc, win) => {
+  globalThis.Audio = MiniAudio;
+  const qin = doc.createElement("div");
+  qin.className = "qin";
+  const letrero = doc.createElement("span");
+  letrero.className = "qin-estado";
+  letrero.textContent = "1 · 4";
+  qin.append(letrero);
+  doc.body.append(qin);
+
+  const radio = doc.createElement("input");
+  radio.setAttribute("type", "radio");
+  radio.setAttribute("name", "pieza");
+  radio.checked = true;
+  doc.body.append(radio);
+
+  const campo = doc.createElement("input");
+  campo.setAttribute("type", "text");
+  doc.body.append(campo);
+
+  const teclas = fs.readFileSync(path.resolve(import.meta.dirname, "../client/teclas.lua"), "utf8");
+  await correr(teclas, doc, win);
+
+  const antes = MiniAudio.suenan.length;
+  win.dispatch("keydown", { key: "3", target: radio });
+  igual(MiniAudio.suenan.length, antes + 1, "con el foco en un radio la tecla suena");
+  igual(letrero.textContent, "3 · 4", "y mueve la cuerda del guqin");
+
+  win.dispatch("keydown", { key: "3", target: campo });
+  igual(MiniAudio.suenan.length, antes + 1, "con el foco en un campo que escribe la tecla no suena");
+  return "radio sí toca, texto no";
+}, {
+  pasos: 600,
+  porQue: "arrancar el programa y dos teclas; el tope sobra para la guarda de tipo",
 });
 
 await prueba("el botón Sonar de client/partitura.lua", async (doc, win) => {

@@ -79,7 +79,10 @@ function client.css()
   background: var(--surface);
   color: var(--ink);
   border-radius: 6px;
-  padding: 6px 14px;
+  /* El mismo alto que `.rplay`: un mando que se pulsa con el dedo no debería
+     medir 28 px. */
+  padding: 7px 16px;
+  min-height: 32px;
   font: 500 14px/1.2 var(--display);
   letter-spacing: -.01em;
   cursor: pointer;
@@ -89,6 +92,17 @@ function client.css()
 .pplay:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .pplay.playing { background: var(--ink); border-color: var(--ink); color: var(--paper); }
 .pplay:disabled { opacity: .5; cursor: default; }
+
+/* Si los programas no arrancan, `src/boot.ts` marca el documento y deja un aviso
+   que no se puede confundir con el pie. */
+.aviso-programas {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--p5);
+  background: color-mix(in srgb, var(--p5) 10%, transparent);
+  font-size: 14px;
+  color: var(--ink);
+}
 
 /* El tablero que cae: sus reglas viven en lua/ritmo.lua (`cssJuego`), al lado de la
    parte quieta, porque son la misma idea partida en dos. Se añaden aquí abajo. */

@@ -51,14 +51,28 @@ local function tocar(s, p)
   end
 end
 
+-- Un `input` que escribe (texto, búsqueda, número…) se queda con la tecla. Un
+-- radio, una casilla o un botón no escriben: si nos apartáramos de todo `input`,
+-- tras elegir una pieza con el ratón el foco queda en el radio y `1`–`7` dejan de
+-- sonar hasta pulsar en otro sitio. Es la misma regla que `client/ritmo.lua`.
+local function escribe(destino)
+  if destino == nil or destino.tag ~= "input" then return false end
+  local tipo = destino:attr("type")
+  return tipo ~= "radio" and tipo ~= "checkbox" and tipo ~= "button"
+end
+
 dom.ready(function()
+  -- La portada no tiene guqin: este programa no tiene nada que hacer allí. Sin
+  -- esta salida, `1`–`7` sonaban invisibles y el espacio reproducía un WAV y
+  -- llamaba `prevent()`, así que la página dejaba de desplazarse.
+  if dom.query(".qin") == nil then return end
   recuperar()
   win.on("keydown", function(ev)
     local k = ev.key
     if k == nil or k == "" then return end
     -- Que no se cueza cuando se escribe en un campo.
     local destino = ev.target
-    if destino and destino.tag == "input" then return end
+    if escribe(destino) then return end
     if destino and destino.tag == "textarea" then return end
 
     -- Con el juego del tablero en marcha, las teclas `1`–`7` son del juego:
@@ -74,6 +88,11 @@ dom.ready(function()
       ev:prevent()
       return
     end
+    -- La barra espaciadora suena la cuerda actual, pero no le roba la tecla a
+    -- un mando: sobre un botón o un enlace el espacio es «pulsar», no «tocar».
+    local mando = destino ~= nil and (
+      destino.tag == "button" or destino.tag == "a" or destino.tag == "select"
+      or escribe(destino) or destino:closest("button") ~= nil or destino:closest("a") ~= nil)
     if k == "q" or k == "Q" then
       if punto > 1 then punto = punto - 1 end
       tocar(cuerda, punto)
@@ -82,8 +101,7 @@ dom.ready(function()
       if punto < 7 then punto = punto + 1 end
       tocar(cuerda, punto)
       ev:prevent()
-    elseif k == " " and destino ~= nil and destino:closest(".qin") == nil then
-      -- La barra espaciadora suena la cuerda actual sólo fuera de los controles.
+    elseif k == " " and not mando then
       tocar(cuerda, punto)
       ev:prevent()
     end

@@ -97,8 +97,8 @@ end
 local function mando(piece)
   if not client.enabled() then return "" end
   return string.format(
-    ' <button type="button" class="pplay" data-pieza="%s" aria-label="Reproducir %s de principio a fin">Sonar</button>',
-    esc(piece.id), esc(piece.name))
+    ' <button type="button" class="pplay" data-pieza="%s" data-nombre="%s" aria-label="Reproducir %s de principio a fin">Sonar</button>',
+    esc(piece.id), esc(piece.name), esc(piece.name))
 end
 
 function partitura.render()
