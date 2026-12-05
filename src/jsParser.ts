@@ -38,6 +38,8 @@ export interface JFn {
   k: "fn";
   arrow: boolean;
   name: string | null;
+  /** Texto fuente exacto (`String(fn)` de JavaScript lo imprime tal cual). */
+  src?: string;
   params: JPat[];
   /** Cuerpo: sentencias, o una expresión (flecha de una sola expresión). */
   body: JStat[] | JExpr;
@@ -102,6 +104,8 @@ export interface JClass {
   name: string | null;
   superClass: JExpr | null;
   members: JClsMember[];
+  /** Texto fuente exacto: `String(clase)` imprime esto, no «class». */
+  src?: string;
 }
 
 export type JStat =
@@ -154,6 +158,9 @@ class Parser {
   private lineaActual = 1;
 
   private sinIn = false;
+
+  /** Fuente original, para copiar el texto de una función (`String(fn)`). */
+  fuente: string | null = null;
 
   constructor(toks: Tok[]) {
     this.toks = toks;
@@ -646,7 +653,7 @@ class Parser {
     const nombre = this.peek();
     if (nombre.k !== "name" && nombre.k !== "keyword") this.err("nombre de función esperado", nombre);
     this.i++;
-    const fn = this.cuerpoFunc({ async, generator, method: false, nombre: nombre.raw });
+    const fn = this.cuerpoFunc({ async, generator, method: false, nombre: nombre.raw }, t);
     return { k: "fn", name: nombre.raw, fn, line: t.line };
   }
 
@@ -656,7 +663,15 @@ class Parser {
     if (nombre.k !== "name") this.err("nombre de clase esperado", nombre);
     this.i++;
     const cls = this.cuerpoClase(nombre.raw);
+    cls.src = this.fuenteDeClase(t);
     return { k: "class", name: nombre.raw, cls, line: t.line };
+  }
+
+  /** Texto fuente de la clase, desde `class` hasta su `}` inclusive. */
+  private fuenteDeClase(t: Tok): string | undefined {
+    if (this.fuente === null || t.ini === undefined) return undefined;
+    const fin = this.toks[this.i - 1].fin;
+    return fin === undefined ? undefined : this.fuente.slice(t.ini, fin);
   }
 
   cuerpoClase(nombre: string | null): JClass {
@@ -682,11 +697,12 @@ class Parser {
           estatico = true;
         }
       }
+      const tIni = this.peek();
       if (this.es("*")) this.i++;
       const { clave, computada } = this.claveDeMiembro();
       const nombreClave = clave.k === "str" ? clave.v : clave.k === "num" ? String(clave.v) : null;
       if (this.es("(")) {
-        const fn = this.cuerpoFunc({ async: false, generator: this.es(")") ? false : false, method: true, nombre: nombreClave });
+        const fn = this.cuerpoFunc({ async: false, generator: false, method: true, nombre: nombreClave }, tIni);
         const kind = estatico ? "staticMethod" : nombreClave === "constructor" ? "ctor" : "method";
         members.push({ kind: kind as JClsMember["kind"], key: clave, computed: computada, fn, static: estatico, line: t.line });
       } else if (this.es("=")) {
@@ -728,7 +744,8 @@ class Parser {
     return { clave: { k: "str", v: t.raw, line: t.line }, computada: false };
   }
 
-  cuerpoFunc(op: { async: boolean; generator: boolean; method: boolean; nombre: string | null }): JFn {
+  cuerpoFunc(op: { async: boolean; generator: boolean; method: boolean; nombre: string | null }, desde?: Tok): JFn {
+    const ini = desde?.ini ?? this.peek().ini;
     this.come("(");
     const params: JPat[] = [];
     while (!this.es(")")) {
@@ -754,6 +771,7 @@ class Parser {
       k: "fn", arrow: false, name: op.nombre, params, body,
       async: op.async, generator: op.generator, method: op.method,
       usaThis: false, usaArguments: false,
+      src: ini !== undefined && this.fuente !== null ? this.fuente.slice(ini, this.toks[this.i - 1].fin) : undefined,
     };
     this.apunta(fn, t);
     return fn;
@@ -892,7 +910,6 @@ class Parser {
   }
 
   flechaCuerpo(params: JPat[], asinc: boolean, t: Tok): JExpr {
-    void t;
     let body: JStat[] | JExpr;
     if (this.es("{")) {
       const b = this.bloque();
@@ -903,6 +920,7 @@ class Parser {
     const fn: JFn = {
       k: "fn", arrow: true, name: null, params, body, async: asinc, generator: false,
       method: false, usaThis: false, usaArguments: false,
+      src: this.fuente !== null && t.ini !== undefined ? this.fuente.slice(t.ini, this.toks[this.i - 1].fin) : undefined,
     };
     this.apunta(fn, t);
     return fn;
@@ -942,13 +960,18 @@ class Parser {
         op = t.raw;
         prec = BINPRE[t.raw];
       } else if (t.k === "punct" && t.raw === "**") {
-        // `**` es right-associative y sólo con unarios delante.
-        if (prec >= min) {
-          this.i++;
-          const der = this.binaria(BINPRE["**"]);
-          izq = { k: "bin", op: "**", l: izq, r: der, line: t.line };
-          continue;
-        }
+        // `**` es right-associative y liga más que los unarios (12 en `PRE_EXP`;
+        // los binarios llegan a 11). La precedencia se lee de `PRE_EXP`, no de
+        // `BINPRE`: la rama antigua preguntaba por un `BINPRE["**"]` que no
+        // existía, así que con `min` alto (`a ** b * c`) el `prec >= min`
+        // fallaba y la potencia se quedaba fuera del árbol.
+        op = "**";
+        prec = PRE_EXP;
+        if (prec < min) break;
+        this.i++;
+        const der = this.binaria(prec);
+        izq = { k: "bin", op: "**", l: izq, r: der, line: t.line };
+        continue;
       }
       if (!op || prec < min) break;
       this.i++;
@@ -1142,13 +1165,14 @@ class Parser {
           if (generator) this.i++;
           let nombre: string | null = null;
           if (this.peek().k === "name") nombre = this.toks[this.i++].raw;
-          return this.cuerpoFunc({ async: false, generator, method: false, nombre });
+          return this.cuerpoFunc({ async: false, generator, method: false, nombre }, t);
         }
         case "class": {
           this.i++;
           let nombre: string | null = null;
           if (this.peek().k === "name") nombre = this.toks[this.i++].raw;
           const cls = this.cuerpoClase(nombre);
+          cls.src = this.fuenteDeClase(t);
           return { k: "class", cls, line: t.line };
         }
         case "async": {
@@ -1159,7 +1183,7 @@ class Parser {
             if (generator) this.i++;
             let nombre: string | null = null;
             if (this.peek().k === "name") nombre = this.toks[this.i++].raw;
-            const fn = this.cuerpoFunc({ async: true, generator, method: false, nombre });
+            const fn = this.cuerpoFunc({ async: true, generator, method: false, nombre }, t);
             return fn;
           }
           break;
@@ -1254,6 +1278,7 @@ class Parser {
         if (this.es(",")) this.i++;
         continue;
       }
+      const tIni = this.peek();
       let modo: "get" | "set" | "method" = "method";
       if ((this.kw("get") || this.kw("set")) && !this.es(":", 1) && !this.es(",", 1) && !this.es("}", 1) && !this.es("(", 1)) {
         modo = this.peek().raw as "get";
@@ -1264,7 +1289,7 @@ class Parser {
       const { clave, computada } = this.claveDeMiembro();
       const nombre = clave.k === "str" ? clave.v : clave.k === "num" ? String(clave.v) : null;
       if (this.es("(")) {
-        const fn = this.cuerpoFunc({ async: !generator && false, generator, method: true, nombre });
+        const fn = this.cuerpoFunc({ async: false, generator, method: true, nombre }, tIni);
         props.push({ kind: "fn", key: clave, computed: computada, fn, modo });
         if (this.es(",")) this.i++;
         continue;
@@ -1299,6 +1324,7 @@ function t_peek(toks: Tok[], i: number): Tok {
 
 export function parseJs(src: string): JProgram {
   const p = new Parser(tokenizeJs(src));
+  p.fuente = src;
   const prog = p.programa();
   if (!p.fin) p.err("fin de archivo esperado", p.peek());
   return prog;

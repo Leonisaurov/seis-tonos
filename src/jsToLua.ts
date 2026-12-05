@@ -42,6 +42,8 @@
  */
 
 import type { JClass, JExpr, JFn, JPat, JProgram, JStat } from "./jsParser.ts";
+import { marcarAmbitos, type Marca } from "./jsScopes.ts";
+import { textoDeLlamada } from "./jsCallText.ts";
 
 export class TraductorError extends Error {
   line: number;
@@ -96,6 +98,7 @@ export function traducir(programa: JProgram, opciones: OpcionesTraduccion = {}):
   const t = new Traductor();
   t.prohibidoPrimeraPasada(programa.body);
   t.registrarNombres(programa.body);
+  t.registrarMarcas(marcarAmbitos(programa.body));
   t.sentencias(programa.body);
   const cuerpo = t.lineas.join("\n").replace(/\n{3,}/g, "\n\n") + "\n";
   const lua = opciones.prelude ? opciones.prelude + "\n\n" + cuerpo : cuerpo;
@@ -107,7 +110,19 @@ class Traductor {
   nivel = 0;
   renombrados: Array<{ de: string; a: string }> = [];
   private renombre = new Map<string, string>();
+  /**
+   * Nombres que se resuelven a otra variable de Lua mientras dura un tramo de
+   * emisión. Lo usa `for (let i …)`: la cabecera (init, test, update) habla del
+   * contador de fuera y el cuerpo, de la copia por iteración.
+   */
+  private alias = new Map<string, string>();
   private usados = new Set<string>();
+  /**
+   * Lecturas que en JavaScript lanzan pero cuyo Lua, escrito sin más, lee un
+   * `nil`: nombre no declarado y variable en zona muerta temporal. Las pone
+   * `jsScopes.ts`, que es el único que ve los ámbitos.
+   */
+  private marcasAmbito = new Map<object, Marca>();
   private contador = 0;
   /** Ámbitos de función: `var` hoisted + banderas del cuerpo actual. */
   private pilas: Array<{ vars: Map<string, string>; constName: string | null }> = [{ vars: new Map(), constName: null }];
@@ -126,6 +141,10 @@ class Traductor {
    * programa produce Lua válido que declara otra cosa: la prueba falla con
    * salida distinta y la causa queda cinco líneas más arriba.
    */
+  registrarMarcas(m: Map<object, Marca>): void {
+    this.marcasAmbito = m;
+  }
+
   registrarNombres(n: unknown): void {
     if (Array.isArray(n)) {
       for (const x of n) this.registrarNombres(x);
@@ -169,6 +188,8 @@ class Traductor {
   }
 
   nombreDe(n: string): string {
+    const alias = this.alias.get(n);
+    if (alias) return alias;
     if (!RESERVADAS.has(n)) return n;
     let alterno = this.renombre.get(n);
     if (!alterno) {
@@ -319,7 +340,10 @@ class Traductor {
         this.nivel++;
         this.cuerpoBucle(s.body);
         this.nivel--;
-        this.linea(`until ${this.cond(s.c)};`);
+        // `repeat … until c` repite mientras `c` sea FALSO, y `do … while (c)`
+        // repite mientras `c` sea VERDADERO: hace falta negarlo. Sin el `not`
+        // el bucle daba una vuelta y salía.
+        this.linea(`until not ${this.cond(s.c)};`);
         this.sALe(ctx);
         return;
       }
@@ -366,7 +390,14 @@ class Traductor {
         // `+` crudo de Lua revienta con nil, así que lo que no se sabe número
         // pasa por `J.num` (`o4.n++` imprimía `NaN NaN` en Node y cortaba en Lua).
         const mas = (lectura: string) => this.sumando(x, lectura, e.op === "++" ? 1 : -1);
-        if (x.k === "name") return `${this.nombreDe(x.name)} = ${mas(this.nombreDe(x.name))};`;
+        if (x.k === "name") {
+          // `x++` deja un número en `x` (ToNumber), diga lo que dijera la pista:
+          // si no se apunta, `p++` sobre un objeto deja la pista en "obj" y el
+          // siguiente `p.k` sale como acceso crudo `p.k`, que sobre un número
+          // revienta en Lua (`attempt to index a number value`).
+          this.pistaVars.set(x.name, "num");
+          return `${this.nombreDe(x.name)} = ${mas(this.lecturaNombre(x))};`;
+        }
         if (x.k === "member") {
           const base = this.receptorParaEscritura(x);
           const tmp = this.nueva("w");
@@ -376,13 +407,22 @@ class Traductor {
       }
       case "assign": {
         const t = e.target;
-        if (this.opLogica(e.op)) return this.asignacionLogica(t, e.op, this.expr(e.value), false);
+        if (this.opLogica(e.op)) return this.asignacionLogica(t, e.op, this.expr(e.value), false, e.value);
         if (t.k === "name") {
-          this.apuntaPista(t.name, e.value);
+          // La pista de una ASIGNACIÓN COMPUESTA no es la del valor: `o3 *= {}`
+          // da un NÚMERO (NaN o un producto), no un objeto. Con la pista del
+          // valor, `(o3 *= { p: 4 }).length` se emitía como acceso crudo
+          // `o3.length` y Lua reventaba con «attempt to index a number value»
+          // donde Node da `undefined`. `=` sí hereda la pista del valor; los
+          // lógicos (`&&=`, `??=`, `||=`) devuelven uno de los dos operandos, y
+          // los aritméticos/de bits siempre son número.
+          if (e.op === "=") this.apuntaPista(t.name, e.value);
+          else if (this.opLogica(e.op)) this.apuntaPistaLogica(t.name, e.value);
+          else this.pistaVars.set(t.name, "num");
           const izq = this.nombreDe(t.name);
           return e.op === "="
-            ? `${izq} = ${this.expr(e.value)};`
-            : `${izq} = ${this.compuestoCon(t, e.op, izq, this.expr(e.value))};`;
+            ? `${izq} = ${this.conNombre(e.value, t.name)};`
+            : `${izq} = ${this.compuestoCon(t, e.op, this.lecturaNombre(t), this.expr(e.value))};`;
         }
         if (t.k === "member") {
           const base = this.receptorParaEscritura(t);
@@ -400,8 +440,10 @@ class Traductor {
         // En Lua sólo son sentencia la llamada y la asignación: `x;`, `o.k;`,
         // `(1 + 2);` o `null.x;` (válidos en JavaScript, y el `null.x` lanza, que
         // es justo lo que prueba el programa) dan error de sintaxis. Se asigna a
-        // un temporal desechable: evalúa el efecto y no cambia nada.
-        return `local ${this.nueva("s")} = ${this.expr(e)};`;
+        // un temporal desechable dentro de un `do … end`: si el `local` quedara
+        // en el chunk, un programa con muchas sentencias así pasaba del límite
+        // de 200 locales de Lua («too many local variables»).
+        return `do local ${this.nueva("s")} = ${this.expr(e)}; end;`;
     }
   }
 
@@ -415,12 +457,22 @@ class Traductor {
    * derecho sólo se evalúa si hace falta (en `x ||= f()` con `x` verdadero, `f`
    * no se llama) y en Lua no hay `||` con la verdad de JavaScript.
    */
-  private asignacionLogica(t: JExpr, op: string, valor: string, comoExpresion: boolean): string {
+  private asignacionLogica(
+    t: JExpr,
+    op: string,
+    valor: string,
+    comoExpresion: boolean,
+    valorExpr: JExpr,
+  ): string {
     const prueba = op === "||=" ? "not J.t(%s)" : op === "&&=" ? "J.t(%s)" : "(%s == nil or %s == J.NULO)";
     const tmp = this.nueva("u");
     if (t.k === "name") {
       const izq = this.nombreDe(t.name);
-      const cuerpo = `local ${tmp} = ${izq}; if ${prueba.replace(/%s/g, tmp)} then ${izq} = ${valor}; end;`;
+      // `i &&= "x"` deja a `i` con el tipo del lado derecho cuando se asigna
+      // (igual que `x = v`). Sin esto la pista se queda con la vieja y luego
+      // `i[0]` sale como acceso crudo sobre una cadena, que en Lua es el byte.
+      this.apuntaPista(t.name, valorExpr);
+      const cuerpo = `local ${tmp} = ${this.lecturaNombre(t)}; if ${prueba.replace(/%s/g, tmp)} then ${izq} = ${valor}; end;`;
       return comoExpresion ? `(function() ${cuerpo} return ${izq}; end)()` : cuerpo;
     }
     if (t.k === "member") {
@@ -435,6 +487,23 @@ class Traductor {
         : `${base.definicion}${cuerpo}`;
     }
     throw new TraductorError("no sé traducir esta asignación lógica", (t as { line: number }).line ?? 0);
+  }
+
+  /**
+   * Lectura de un nombre con la marca de ámbito respetada. La usan `++`/`--` y
+   * las asignaciones compuestas (`x += v`), que LEEN antes de escribir: en la
+   * zona muerta de un `let` eso lanza `ReferenceError` en Node, y sin esto el
+   * generado leía el `nil` del `local` y seguía.
+   */
+  private lecturaNombre(e: Extract<JExpr, { k: "name" }>): string {
+    const marca = this.marcasAmbito.get(e);
+    if (marca !== undefined) {
+      const msg = marca === "tdz"
+        ? `Cannot access '${e.name}' before initialization`
+        : `${e.name} is not defined`;
+      return `J.referencia(${this.cadenaLua(msg)})`;
+    }
+    return this.nombreDe(e.name);
   }
 
   /** `x + 1` con la aritmética de JavaScript cuando el tipo no se conoce. */
@@ -477,7 +546,7 @@ class Traductor {
   }
 
   /** Cuerpo de un bucle, con la etiqueta de `continue` al final. */
-  private cuerpoBucle(body: JStat): void {
+  private cuerpoBucle(body: JStat, alFinal?: () => void): void {
     const ctx = this.bucles[this.bucles.length - 1];
     if (body.k === "block") {
       this.sentencias(body.body);
@@ -489,6 +558,7 @@ class Traductor {
       this.linea("end");
     }
     this.linea(`::${ctx.sigue}::;`);
+    alFinal?.();
   }
 
   private bucleFor(s: Extract<JStat, { k: "for" }>): void {
@@ -507,13 +577,26 @@ class Traductor {
         ? s.init.decls.filter((d) => d.id.k === "name").map((d) => (d.id as { name: string }).name)
         : [];
     if (nombresDeLet.length) {
+      // La cabecera (init, test, update) habla del contador de FUERA. El cuerpo
+      // habla de una copia nueva cada vuelta — eso es lo que hace que tres
+      // closures capturen 0, 1 y 2 — y al terminar la vuelta, después de la
+      // etiqueta de `continue`, la copia se devuelve al contador. Sin la
+      // devolución, un `i++` dentro del cuerpo se perdía y el `update` movía el
+      // valor viejo (el bucle repetía una vuelta).
+      const copias = nombresDeLet.map((n) => ({ n, fuera: this.nombreDe(n), copia: this.nueva("it") }));
       this.linea("do");
       this.nivel++;
-      for (const n of nombresDeLet) {
-        const nom = this.nombreDe(n);
-        this.linea(`local ${nom} = ${nom};`);
+      for (const c of copias) {
+        this.linea(`local ${c.copia} = ${c.fuera};`);
+        this.alias.set(c.n, c.copia);
       }
-      this.cuerpoBucle(s.body);
+      this.cuerpoBucle(s.body, () => {
+        for (const c of copias) {
+          this.alias.delete(c.n);
+          this.linea(`${c.fuera} = ${c.copia};`);
+        }
+      });
+      for (const c of copias) this.alias.delete(c.n);
       this.nivel--;
       this.linea("end");
     } else {
@@ -549,11 +632,15 @@ class Traductor {
       // El contador se mueve al principio del cuerpo: as `continue` (etiqueta al
       // final) no se salta el avance, y el lmite se mide en cada vuelta.
       this.linea(`${k} = ${k} + 1;`);
-      this.linea(`if not (${k} < ${arr}.n) then break; end;`);
+      this.linea(`if not (${k} < J.largo(${arr})) then break; end;`);
       const item = `${arr}[${k}]`;
       if (s.left.k === "decl") {
         this.desarma(s.left.decls[0].id, item, "local", false);
       } else {
+        // `for (o of [1])` reescribe `o` con un elemento del arreglo, y su tipo
+        // deja de ser el que tenía: si se quedaba en `obj`, un `o.p12` después
+        // salía como acceso crudo sobre una cadena (en Lua, su primer byte).
+        this.olvidaPista(s.left.e);
         this.linea(`${this.objetivo(s.left.e)} = ${item};`);
       }
       this.cuerpoBucle(s.body);
@@ -564,14 +651,19 @@ class Traductor {
       this.linea("end");
       return;
     }
-    this.linea(`local ${coleccion} = ${modo === "of" ? `J.iterador(${fuente})` : `J.claves(${fuente})`};`);
+    // El sujeto también lleva su texto: `for (const x of o)` dice «o is not
+    // iterable» y `for (const x of o.M())` «o.M is not a function or its return
+    // value is not iterable», como el `CallPrinter` de V8.
+    const textoSujeto = modo === "of" ? `, ${this.cadenaLua(textoDeLlamada(s.right))}, "protocolo"` : "";
+    this.linea(`local ${coleccion} = ${modo === "of" ? `J.iterador(${fuente}${textoSujeto})` : `J.claves(${fuente})`};`);
     const ctx = this.entraBucle(null);
-    this.linea(`for ${i} = 0, ${coleccion}.n - 1 do`);
+    this.linea(`for ${i} = 0, J.largo(${coleccion}) - 1 do`);
     this.nivel++;
     const item = `${coleccion}[${i}]`;
     if (s.left.k === "decl") {
       this.desarma(s.left.decls[0].id, item, "local", false);
     } else {
+      this.olvidaPista(s.left.e);
       this.linea(`${this.objetivo(s.left.e)} = ${item};`);
     }
     this.cuerpoBucle(s.body);
@@ -593,7 +685,10 @@ class Traductor {
       return;
     }
     if (!s.value) {
-      this.linea("do return; end;");
+      // `return` sin valor devuelve `undefined` (UN valor) en JavaScript, y en
+      // Lua devuelve CERO valores: `console.log(f())` con `function f(){return}`
+      // imprimía una línea vacía en vez de «undefined».
+      this.linea("do return nil; end;");
       return;
     }
     this.linea(`do return ${this.expr(s.value)}; end;`);
@@ -811,14 +906,16 @@ class Traductor {
       if (esVar && d.id.k === "name") {
         // `var` es de función: se declaró arriba, aquí sólo se asigna.
         const nombre = this.nombreDe(d.id.name);
-        this.linea(`${nombre} = ${d.init ? this.expr(d.init) : "nil"};`);
+        const valor = d.init ? this.conNombre(d.init, d.id.name) : "nil";
+        this.linea(`${nombre} = ${valor};`);
         if (d.init) this.apuntaPista(d.id.name, d.init);
         continue;
       }
       if (d.id.k === "name") {
         const nombre = this.nombreDe(d.id.name);
         this.usados.add(nombre);
-        this.linea(`local ${nombre}${s.kind === "const" ? " <const>" : ""} = ${d.init ? this.expr(d.init) : "nil"};`);
+        const valor = d.init ? this.conNombre(d.init, d.id.name) : "nil";
+        this.linea(`local ${nombre}${s.kind === "const" ? " <const>" : ""} = ${valor};`);
         if (d.init) this.apuntaPista(d.id.name, d.init);
         continue;
       }
@@ -860,18 +957,36 @@ class Traductor {
           // `de`, no `base`: `base` es la fuente del patrón más externo y está
           // capturada por el cierre; en `[[a, b] = [8, 9]] = []` enlazaría `a`
           // contra el arreglo vacío en vez de contra el defecto aplicado.
-          let fuente = de;
-          if (origen && this.pistaDe(origen) === "str") {
-            fuente = this.nueva("it");
-            this.linea(`local ${fuente} = J.iterador(${base});`);
+          // Desestructurar un arreglo exige que la fuente sea ITERABLE, y en
+          // JavaScript lo que no lo es (un número, un booleano, `null`, un
+          // objeto llano) lanza `TypeError`. `J.prop` sobre un número daría
+          // `undefined` en silencio, así que la fuente pasa siempre por
+          // `J.iterador`: sobre un arreglo se devuelve tal cual, sobre una
+          // cadena da sus puntos de código y sobre lo demás lanza el error de
+          // JavaScript con su mensaje.
+          const fuente = this.nueva("it");
+          // El texto del `TypeError` al desestructurar depende del tipo de
+          // fuente (medido en Node): un literal o un nombre se imprimen
+          // («5 is not iterable», «n is not iterable»), pero una propiedad o
+          // una llamada dan el mensaje por VALOR («undefined is not iterable
+          // (cannot read property Symbol(Symbol.iterator))»). Antes todo salía
+          // con el `tostring` de la tabla de Lua.
+          let textoOrigen = "";
+          if (origen !== null) {
+            const porValor = origen.k === "member" || origen.k === "call" || origen.k === "new";
+            textoOrigen = `, ${this.cadenaLua(textoDeLlamada(origen))}, ${porValor ? '"resto"' : '"protocolo"'}`;
           }
+          this.linea(`local ${fuente} = J.iterador(${de}${textoOrigen});`);
           p.items.forEach((it, i) => {
             if (!it) return;
             if (it.k === "rest") {
               abrir(it, `J.rest(${fuente}, ${i})`, false);
               return;
             }
-            abrir(it, `${fuente}[${i}]`, consteLocal);
+            // `J.prop`, no `[i]`: desestructurar un booleano o un número
+            // (`const [a] = true`) da `undefined` en JavaScript, y con el
+            // índice crudo de Lua era «attempt to index a boolean value».
+            abrir(it, `J.prop(${fuente}, ${i})`, consteLocal);
           });
           return;
         }
@@ -887,7 +1002,7 @@ class Traductor {
               continue;
             }
             const clave = pr.computed ? this.expr(pr.key) : pr.key.k === "str" ? this.cadenaLua(pr.key.v) : this.expr(pr.key);
-            abrir(pr.pat, `${de}[${clave}]`, consteLocal);
+            abrir(pr.pat, `J.prop(${de}, ${clave})`, consteLocal);
           }
           return;
         }
@@ -914,10 +1029,22 @@ class Traductor {
       this.linea(`local ${nombreLua};`);
     }
     this.linea(`${nombreLua} = ${this.fnComoExpr(fn, false)};`);
+    // En JavaScript la declaración nombra la función (`fn11.name === "fn11"`),
+    // y eso se ve en `console.log`/`String(f)`. Sólo si no tenía nombre ya.
+    this.linea(`J.nombraFn(${nombreLua}, ${this.cadenaLua(nombre)});`);
   }
 
-  /** Cuerpo de función como expresión Lua (`function(...) … end`). */
-  private fnComoExpr(fn: JFn, esMetodo: boolean): string {
+  /**
+   * Cuerpo de función como expresión Lua (`function(...) … end`).
+   *
+   * `esMetodo` y `esEstatico` son las dos formas en que `this` tiene receptor: un
+   * método de instancia lo recibe como primer argumento y un método ESTÁTICO
+   * recibe la clase (`J.met` pasa `C` delante), así que en los dos `this` es un
+   * `self` de verdad. Antes sólo valía `esMetodo`, y una clase con
+   * `static ver() { return this.name }` se rechazaba con «`this` en una función
+   * normal: Lua no tiene receptor implícito» aunque su `this` era la clase.
+   */
+  private fnComoExpr(fn: JFn, esMetodo: boolean, esEstatico = false): string {
     const antes = this.lineas;
     const nivelAntes = this.nivel;
     const buclesAntes = this.bucles;
@@ -932,13 +1059,13 @@ class Traductor {
     this.bucles = [];
     this.enTry = 0;
     this.pilas = [{ vars: new Map(), constName: null }];
-    if (fn.usaThis && !esMetodo && !fn.arrow) {
+    if (fn.usaThis && !esMetodo && !esEstatico && !fn.arrow) {
       throw new TraductorError(
         "`this` en una función normal: Lua no tiene receptor implícito. Pásalo como parámetro, o conviértelo en método de objeto/clase.",
         fn.body instanceof Array ? (fn.body[0]?.line ?? 0) : (fn.body as JExpr).line,
       );
     }
-    const necesitaSelf = esMetodo || fn.usaThis;
+    const necesitaSelf = esMetodo || esEstatico || fn.usaThis;
     this.selfActual = necesitaSelf;
     this.claseActual = null;
 
@@ -964,8 +1091,16 @@ class Traductor {
       this.linea(`local ${r.nombre} <const> = J.args(...);`);
     }
     for (const t of binds) this.desarma(t.pat, t.tmp, "local", false, null);
-    if (fn.body instanceof Array) this.sentencias(fn.body);
-    else this.linea(`return ${this.expr(fn.body as JExpr)};`);
+    if (fn.body instanceof Array) {
+      this.sentencias(fn.body);
+      // Una función de JavaScript SIEMPRE devuelve un valor: `undefined` si el
+      // cuerpo termina sin `return`. En Lua un cuerpo que termina sin `return`
+      // devuelve CERO valores, así que `console.log(f())` imprimía una línea
+      // vacía en vez de «undefined» y `[f()].length` daba 0. Se cierra con un
+      // `return nil` explícito (los `return` de verdad van dentro de `do … end`,
+      // así que éste sigue siendo la última sentencia, como exige Lua).
+      this.linea("do return nil; end;");
+    } else this.linea(`return ${this.expr(fn.body as JExpr)};`);
     this.nivel--;
     this.linea("end");
 
@@ -977,13 +1112,42 @@ class Traductor {
     this.enTry = enTryAntes;
     this.selfActual = selfAntes;
     this.claseActual = claseAntes;
-    this.pistaVars = pistaAntes;
+    // Lo que el cuerpo apuntó de una variable de FUERA no se puede creer sin
+    // más: la función puede no ejecutarse, y aun ejecutándose el valor cambió
+    // dentro. Se marca "?" (desconocida), que es lo conservador: `p++` dentro de
+    // una IIFE dejaba la pista del `p` de fuera en "obj" y el siguiente `p.k`
+    // salía como acceso crudo sobre un número (`attempt to index a number value`).
+    for (const [nombre, pista] of this.pistaVars) {
+      if (pistaAntes.get(nombre) !== pista) this.pistaVars.set(nombre, "?");
+    }
+    for (const nombre of pistaAntes.keys()) {
+      if (!this.pistaVars.has(nombre)) this.pistaVars.set(nombre, "?");
+    }
+    this.pistaVars = new Map([...pistaAntes].map(([n, v]) => [n, this.pistaVars.get(n) === "?" ? "?" : v]));
 
     const sangria = "  ".repeat(nivelAntes);
     const texto = cuerpo
       .map((l, i) => (i === 0 ? l : sangria + l))
       .join("\n");
-    return texto;
+    // `String(fn)` en JavaScript devuelve el TEXTO FUENTE de la función, no
+    // «function». Se guarda junto a la función; sin él, `String` y la
+    // inspección de Node no se pueden reproducir.
+    // Una expresión de función CON nombre (`const b = function named () {}`)
+    // se llama así: `b.name === "named"`. El nombre vive en su propio ámbito,
+    // pero para `name`/`console.log` se apunta igual que el de una declaración.
+    let salida = texto;
+    if (fn.src !== undefined) salida = `J.fuenteFn(${texto}, ${this.cadenaLua(fn.src)})`;
+    if (fn.name !== null && fn.name !== undefined && !fn.arrow) {
+      salida = `J.nombraFn(${salida}, ${this.cadenaLua(fn.name)})`;
+    }
+    // La cabecera dice si la función espera receptor. Una función normal sin
+    // `this` no lo espera aunque se llame como método (`{ g: f }.g(3)` es
+    // `f(3)`), y el prelude necesita saberlo para no colar el receptor como
+    // primer argumento: lo marca `J.sinReceptor` y lo consulta `J.aplica`. Un
+    // método de clase no lleva la marca (su `this` es el receptor), y una
+    // arrow tampoco (hereda `this` de fuera y nunca lo recibe por la izquierda).
+    if (!necesitaSelf) salida = `J.sinReceptor(${salida})`;
+    return salida;
   }
 
   private paramsDe(fn: JFn, conSelf: boolean): string {
@@ -1052,7 +1216,8 @@ class Traductor {
       for (const t of bindsC) this.desarma(t.pat, t.tmp, "local", false, null);
       if (!ctor && cls.superClass) this.linea(`J.super(${base}, self);`);
       for (const m of camposInst) {
-        this.linea(`self.${this.propSegura(m.key.k === "str" ? m.key.v : "?")} = ${this.expr(m.value!)};`);
+        const k = m.key.k === "str" ? m.key.v : "?";
+        this.linea(`self.${this.propSegura(k)} = ${this.conNombre(m.value!, k)};`);
       }
       if (ctor) {
         const antes = this.lineas;
@@ -1070,21 +1235,34 @@ class Traductor {
       this.linea("end");
     }
     this.linea(`${nombreLua} = J.clase(${base}, ${ctor || camposInst.length ? nombreCtor : "nil"});`);
+    // En JavaScript el nombre de la clase es su nombre (`A.name === "A"`) y los
+    // métodos declarados viven en `A.prototype`: no son enumerables y no cuentan
+    // en `Object.keys(A)`.
+    if (nombre !== null) this.linea(`J.nombraClase(${nombreLua}, ${this.cadenaLua(nombre)});`);
+    // `String(A)` es el texto de la clase, con su formato original (Node no lo
+    // reimprime: devuelve el fuente tal cual, comentarios incluidos).
+    if (cls.src !== undefined) this.linea(`J.fuenteClase(${nombreLua}, ${this.cadenaLua(cls.src)});`);
     for (const m of cls.members) {
-      if (m.kind === "method" || m.kind === "staticMethod") {
-        const destino = m.kind === "method" ? nombreLua : `${nombreLua}.statico`;
-        if (m.kind === "staticMethod") this.linea(`${nombreLua}.statico = ${nombreLua}.statico or {};`);
-        const clave = m.key.k === "str" ? this.propSegura(m.key.v) : `[${this.expr(m.key)}]`;
-        // `A.["repeat"] = …` no es Lua: con corchetes no lleva punto delante.
-        this.linea(`${destino}${clave.startsWith("[") ? "" : "."}${clave} = ${this.fnComoExpr({ ...m.fn!, method: m.kind === "method" }, m.kind === "method")};`);
+      if (m.kind === "method") {
+        // Un método del cuerpo es propiedad de `A.prototype`, no de `A`: no
+        // aparece en `Object.keys(A)` y no se puede pisar con `A.m = …`.
+        const claveInst = m.key.k === "str" ? this.cadenaLua(m.key.v) : this.expr(m.key);
+        this.linea(`J.metodo(${nombreLua}, ${claveInst}, ${this.fnComoExpr({ ...m.fn!, method: true }, true)});`);
+      } else if (m.kind === "staticMethod") {
+        // Un método estático NO es enumerable en JavaScript (`Object.keys(A)` no
+        // lo lista), así que no va en la tabla de la clase: `J.metodoEstatico`
+        // lo guarda aparte y `J.prop`/`J.met` lo encuentran al leerlo.
+        const claveEst = m.key.k === "str" ? this.cadenaLua(m.key.v) : this.expr(m.key);
+        this.linea(`J.metodoEstatico(${nombreLua}, ${claveEst}, ${this.fnComoExpr({ ...m.fn!, method: false }, false, true)});`);
       }
     }
     this.selfActual = antesSelf;
     this.claseActual = antesClase;
     for (const m of campos) {
       if (m.kind !== "staticField") continue;
-      const clave = m.key.k === "str" ? this.propSegura(m.key.v) : `[${this.expr(m.key)}]`;
-      this.linea(`${nombreLua}.${clave} = ${this.expr(m.value!)};`);
+      const clave = m.key.k === "str" ? this.cadenaLua(m.key.v) : this.expr(m.key);
+      const kv = m.key.k === "str" ? m.key.v : "?";
+      this.linea(`J.campoEstatico(${nombreLua}, ${clave}, ${this.conNombre(m.value!, kv)});`);
     }
     return nombreLua;
   }
@@ -1111,10 +1289,21 @@ class Traductor {
         return "J.NULO";
       case "undef":
         return "nil";
-      case "name":
+      case "name": {
+        const marca = this.marcasAmbito.get(e);
+        if (marca !== undefined) {
+          // En JavaScript leer un nombre que no existe (o uno en zona muerta)
+          // lanza ReferenceError; en Lua daría `nil` y el programa seguiría. El
+          // mensaje es el de Node para que el error sea el mismo en los dos.
+          const msg = marca === "tdz"
+            ? `Cannot access '${e.name}' before initialization`
+            : `${e.name} is not defined`;
+          return `J.referencia(${this.cadenaLua(msg)})`;
+        }
         if (e.name === "NaN") return "(0 / 0)";
         if (e.name === "Infinity") return "math.huge";
         return this.nombreDe(e.name);
+      }
       case "this":
         if (!this.selfActual) throw new TraductorError("`this` fuera de un método: Lua no tiene receptor implícito", e.line);
         return "self";
@@ -1127,7 +1316,20 @@ class Traductor {
         return trozos.length === 1 ? trozos[0] : trozos.join(" .. ");
       }
       case "arr": {
-        const partes = e.items.map((a) => (a.spread ? `J.ext(${this.expr(a.e)})` : this.expr(a.e)));
+        // Un hueco (`[1,,3]`) NO es `undefined`: `1 in [1,,3]` es false y
+        // `forEach` no lo visita, pero `[1, undefined, 3]` sí. En Lua los dos
+        // son `nil`, así que el hueco va marcado con `J.hueco()`.
+        // El texto del `CallPrinter` va con el `...` para que el `TypeError` de
+        // «no iterable» diga lo mismo que Node (`[...o]` → «o is not
+        // iterable», `[...o.M()]` → «o.M is not a function or its return value
+        // is not iterable»). Sólo se calcula si hay algún `...`.
+        const partes = e.items.map((a) =>
+          a.spread
+            ? `J.ext(${this.expr(a.e)}, ${this.cadenaLua(textoDeLlamada(a.e))})`
+            : a.hueco
+              ? "J.hueco()"
+              : this.expr(a.e),
+        );
         return `J.arr(${partes.join(", ")})`;
       }
       case "obj":
@@ -1135,7 +1337,11 @@ class Traductor {
       case "fn":
         return this.fnComoExpr(e, e.method);
       case "class":
-        return this.clase(e.cls, null);
+        // El nombre de la CLASE EXPRESADA (`const b = class Named {}`) es el
+        // suyo, no el de la variable: `b.name === "Named"`. Antes se pasaba
+        // `null` y se perdía, y el mensaje de Node al llamarla como función
+        // salía en plural.
+        return this.clase(e.cls, e.cls.name);
       case "member":
         return this.acceso(e);
       case "call":
@@ -1162,9 +1368,15 @@ class Traductor {
       case "upd":
         return this.actualiza(e);
       case "seq": {
-        const partes = e.items.map((x) => this.expr(x));
-        const sueltos = partes.slice(0, -1).map((p) => p + ";");
-        return `(function() ${sueltos.join(" ")} return ${partes[partes.length - 1]}; end)()`;
+        // La coma evalúa cada operando como EXPRESIÓN, no como sentencia: en Lua
+        // `(1, 2, 3)` no puede salir `1; 2; return 3` porque `1;` no es
+        // sentencia. Los que no son llamada ni asignación se asignan a un
+        // temporal desechable (el mismo recurso que `sentenciaExpr`).
+        const conEfecto = (x: JExpr): boolean =>
+          x.k === "call" || x.k === "new" || x.k === "assign" || x.k === "upd";
+        const previos = e.items.slice(0, -1).map((x) =>
+          conEfecto(x) ? this.expr(x) : `local ${this.nueva("s")} = ${this.expr(x)}`);
+        return `(function() ${previos.map((p) => p + ";").join(" ")} return ${this.expr(e.items[e.items.length - 1])}; end)()`;
       }
       case "paren": {
         const interior = this.expr(e.e);
@@ -1203,17 +1415,41 @@ class Traductor {
         continue;
       }
       if (pr.value.k === "spread") {
-        partes.push("J.extinto(" + this.expr(pr.value.e) + ")");
+        // `J.extinto` copia EN el destino que recibe como primer argumento. Sin
+        // el `nil` el destino era el propio origen: `{ ..."ab" }` escribía
+        // dentro de la cadena (que no tiene sitio) y salía un objeto vacío.
+        partes.push("J.extinto(nil, " + this.expr(pr.value.e) + ")");
         continue;
       }
       const clave = pr.computed
-        ? this.expr(pr.key)
+        ? `J.clave(${this.expr(pr.key)})`
         : pr.key.k === "num"
           ? this.cadenaLua(String(pr.key.v))
           : pr.key.k === "str"
             ? this.cadenaLua(pr.key.v)
             : this.expr(pr.key);
-      partes.push(clave, this.expr(pr.value));
+      // `{ m: function () {} }` nombra la función "m" (NamedEvaluation); un
+      // atajo `{ m }` copia una referencia y no la renombra.
+      const nombreProp = pr.computed ? null : pr.key.k === "str" ? pr.key.v : pr.key.k === "num" ? String(pr.key.v) : null;
+      // `{ h: function (a, b) { return a + b + this.z } }` SÍ tiene receptor: en
+      // JavaScript la propiedad de un literal de objeto es un método, aunque se
+      // escriba con `function`. Antes se rechazaba con «`this` en una función
+      // normal»; ahora se emite como el atajo `{ h(a, b) { … } }`, con `self`
+      // delante. La función se marca como método igual que las de `kind ===
+      // "fn"`, así que `J.aplica` le pasa el receptor y no lleva `J.sinReceptor`.
+      const valorFn = ((): string => {
+        let n: JExpr = pr.value;
+        while (n.k === "paren") n = n.e;
+        if (n.k === "fn" && n.usaThis && !n.arrow) {
+          const fun = this.lineaDentro(this.fnComoExpr({ ...n, method: true }, true));
+          return nombreProp !== null && n.name === null
+            ? `J.nombraFn(${fun}, ${this.cadenaLua(nombreProp)})`
+            : fun;
+        }
+        return nombreProp !== null ? this.conNombre(pr.value, nombreProp) : this.expr(pr.value);
+      })();
+      const valor = valorFn;
+      partes.push(clave, valor);
     }
     return `J.obj(${partes.join(", ")})`;
   }
@@ -1221,6 +1457,34 @@ class Traductor {
   /** Un literal de función no puede ir en medio de una línea de tabla. */
   lineaDentro(fun: string): string {
     return fun.replace(/\n/g, "\n" + "  ".repeat(this.nivel + 1));
+  }
+
+  /**
+   * `NamedEvaluation` de JavaScript: un literal de función ANÓNIMO toma el
+   * nombre del sitio donde se evalúa, y eso se ve en `f.name` y en
+   * `console.log`. Sólo pasa en (1) declaración con inicializador
+   * (`const f = function () {}`), (2) asignación a un IDENTIFICADOR
+   * (`f = function () {}`), (3) valor de propiedad de un literal de objeto
+   * (`{ m: function () {} }`, `{ m() {} }`) y (4) campo de clase
+   * (`class K { x = function () {} }`). NO pasa con `o.m = function () {}`
+   * (`z.m.name` es `""`), ni en arreglos, ni con un ternario de por medio.
+   * Los paréntesis no estorban: `const a = (function () {})` también se llama.
+   */
+  private conNombre(e: JExpr, nombre: string): string {
+    let n: JExpr = e;
+    while (n.k === "paren") n = n.e;
+    // `const a = class {}` también hereda el nombre (`a.name === "a"`): es la
+    // misma `NamedEvaluation`, y se ve en el mensaje de Node cuando la clase se
+    // llama como función (`Class constructor a cannot be invoked …`) y en
+    // `console.log`.
+    const clase = n.k === "class" ? n.cls : n.k === "fn" ? null : null;
+    if (n.k === "fn" && n.name === null) {
+      return `J.nombraFn(${this.expr(n)}, ${this.cadenaLua(nombre)})`;
+    }
+    if (n.k === "class" && clase && clase.name === null) {
+      return `J.nombraClase(${this.expr(n)}, ${this.cadenaLua(nombre)})`;
+    }
+    return this.expr(e);
   }
 
   acceso(e: Extract<JExpr, { k: "member" }>): string {
@@ -1233,12 +1497,23 @@ class Traductor {
     if (!e.computed && e.prop.k === "str") {
       const prop = e.prop.v;
       if (prop === "length" && (pista === "str" || pista === "arr")) {
-        return pista === "arr" ? `${obj}.n` : `J.prop(${obj}, "length")`;
+        return pista === "arr" ? `J.largo(${obj})` : `J.prop(${obj}, "length")`;
       }
       if (pista === "str") return `J.prop(${obj}, ${this.cadenaLua(prop)})`;
       if (pista === "?" || pista === "nil" || pista === "J.NULO") return `J.prop(${obj}, ${this.cadenaLua(prop)})`;
-      if (e.optional) return `(${this.vacio(obj)} and nil or ${obj}${this.une(prop)})`;
-      return `${obj}${this.une(prop)}`;
+      // Acceso crudo SÓLO cuando el receptor es una tabla Lua de verdad
+      // (objeto, función o arreglo). Sobre un número o un booleano, `x.length`
+      // revienta en Lua con «attempt to index a number value», y en JavaScript
+      // da `undefined`: esos van por `J.prop`, que conoce las cajas de ambos.
+      // Sólo `obj` y `arr`: una FUNCIÓN de Lua no se puede indexar
+      // (`g.name` → «attempt to index a function value»), y con pista `?` no se
+      // sabe qué hay: `J.prop` conoce las cajas de cadena, número y booleano.
+      const crudo = pista === "obj" || pista === "arr";
+      // `5.length` no es Lua (el lexer lee `5.l` como número malformado): un
+      // receptor que es un literal numérico va entre paréntesis.
+      const receptor = /^-?\d/.test(obj.trim()) ? `(${obj})` : obj;
+      if (e.optional) return `(${this.vacio(obj)} and nil or ${crudo ? receptor + this.une(prop) : `J.prop(${obj}, ${this.cadenaLua(prop)})`})`;
+      return crudo ? `${receptor}${this.une(prop)}` : `J.prop(${obj}, ${this.cadenaLua(prop)})`;
     }
     const clave = this.expr(e.prop);
     // Acceso con corchetes: se pasa por `J.at`, que es `J.prop`. En JavaScript
@@ -1273,13 +1548,28 @@ class Traductor {
   }
 
   arguementos(args: Array<{ spread: boolean; e: JExpr }>): string {
-    return args.map((a) => (a.spread ? `J.despl(${this.expr(a.e)})` : this.expr(a.e))).join(", ");
+    // El mensaje del `TypeError` de un `...` no iterable depende de la POSICIÓN
+    // (lo decide `CallBase::ComputeSpreadPosition` de V8 por el primer `...`):
+    // si el primer `...` es el último argumento, `CallWithSpread` consulta
+    // `Symbol.iterator` y el error es la constante «Spread syntax requires
+    // …»; si queda algo detrás, el motor empuja el iterador sin mirarlo y el
+    // mensaje es «<tipo> <valor> is not iterable (cannot read property
+    // Symbol(Symbol.iterator))». Antes los dos decían «-1 is not iterable».
+    const primero = args.findIndex((a) => a.spread);
+    const final = primero === args.length - 1;
+    return args
+      .map((a) =>
+        a.spread
+          ? `J.despl(${this.expr(a.e)}, ${this.cadenaLua(textoDeLlamada(a.e))}, ${final ? '"final"' : '"resto"'})`
+          : this.expr(a.e),
+      )
+      .join(", ");
   }
 
   /**
    * Lista de argumentos lista para meter entre paréntesis de llamada. Si hay un
-   * `...`, la lista entera pasa por `J.args`, que devuelve los valores ya
-   * extendidos: `f(J.args(1, J.despl(v), 2))`. En Lua slo se expande la ltima
+   * `...`, la lista entera pasa por `J.argsMulti`, que devuelve los valores ya
+   * extendidos: `f(J.argsMulti(1, J.despl(v), 2))`. En Lua sólo se expande la última
    * expresin de la lista, y `J.despl` por s sola es UN valor (una tabla
    * marcadora), as que `Math.max(J.despl(a))`, `new C(J.despl(a))` o
    * `super(J.despl(a))` llegaban con un argumento-envoltorio en vez de los
@@ -1295,11 +1585,34 @@ class Traductor {
     return `J.argsMulti(${partes})`;
   }
 
+  /**
+   * Llamar un valor que el emisor NO sabe que es una función. Se comprueba la
+   * misma expresión una sola vez (nunca dos: `f()()` ejecutaría `f` dos veces)
+   * con un IIFE, y el mensaje es el de Node, que `jsCallText.ts` reproduce.
+   */
+  private llamadaDeValor(valor: string, args: string, callee: JExpr): string {
+    const f = this.nueva("f");
+    const texto = this.cadenaLua(textoDeLlamada(callee));
+    return `(function() local ${f} = ${valor}; if type(${f}) ~= "function" then return J.noEsFuncion(${texto}) end; return ${f}(${args}) end)()`;
+  }
+
+  /**
+   * Igual que `llamadaDeValor` pero sobre una expresión que ya se evaluó (el
+   * método que devolvió `J.met`): si no es función, el `TypeError` de Node.
+   */
+  private llamable(expr: string, callee: JExpr): string {
+    return `(function() local f = ${expr}; if type(f) ~= "function" then return J.noEsFuncion(${this.cadenaLua(textoDeLlamada(callee))}) end; return f end)()`;
+  }
+
   llamada(e: Extract<JExpr, { k: "call" }>): string {
     const callee = e.callee;
     // Globales de JavaScript que en Lua son función del prelude, no tabla.
     const directo: Record<string, string> = {
-      Number: "J.num", String: "J.str", Boolean: "J.t", isNaN: "J.isNaN",
+      // `String` va por la tabla `J.String`, no por `J.str`: `String()` sin
+      // argumentos es la cadena vacía, y `J.str` recibe `nil` y da "undefined".
+      // `Number` igual: `J.Number` es la tabla llamable, y `Number()` o
+      // `Number(...[])` valen 0 mientras que `J.num(nil)` da NaN.
+      Number: "J.Number", String: "J.String", Boolean: "J.t", isNaN: "J.isNaN",
       isFinite: "J.isFinite", parseInt: "J.parseInt", parseFloat: "J.parseFloat",
     };
     if (callee.k === "name" && directo[callee.name]) {
@@ -1330,17 +1643,11 @@ class Traductor {
       const obj = this.expr(callee.obj);
       const pista = this.pistaDe(callee.obj);
       const prop = !callee.computed && callee.prop.k === "str" ? callee.prop.v : null;
-      if (prop !== null && (pista === "obj" || pista === "fn" || pista === "arr")) {
-        // `o:["repeat"](x)` no es Lua: el azúcar de método exige un nombre. Con
-        // palabra reservada se va por `J.met`, que es la forma del contrato.
-        const clave = this.propSegura(prop);
-        const extra = e.args.length ? ", " + this.invoc(e.args) : "";
-        const llamado = clave.startsWith("[")
-          ? `(J.met(${obj}, ${clave}))(${obj}${extra})`
-          : `${obj}:${clave}(${this.invoc(e.args)})`;
-        if (e.optional) return `(${this.vacio(obj)} and nil or ${llamado})`;
-        return llamado;
-      }
+      // NO se emite `o:metodo(...)`: el azúcar de método de Lua convierte un
+      // `nil` en «attempt to call a nil value», y en JavaScript eso es un
+      // `TypeError` con el texto de la expresión. Todo va por `J.met` + la
+      // comprobación, que es además el contrato del prelude.
+      void pista;
       const clave = prop !== null ? this.cadenaLua(prop) : this.expr(callee.prop);
       // Un receptor que no es una variable (lleva una llamada, o un literal de
       // función multi-línea) NO puede copiarse dos veces: `J.met(o,"m")(o, …)`
@@ -1353,27 +1660,39 @@ class Traductor {
         const kk = /[(`]/.test(clave) ? this.nueva("k") : null;
         const cabecera = kk ? `local ${kk} = ${clave};` : "";
         const nombreClave = kk ?? clave;
-        const interior = `local ${r} = ${obj}; ${cabecera}local ${m} = J.met(${r}, ${nombreClave}); return ${m}(${r}${e.args.length ? ", " + this.invoc(e.args) : ""});`;
+        const interior = `local ${r} = ${obj}; ${cabecera}local ${m} = J.met(${r}, ${nombreClave}); if type(${m}) ~= "function" then return J.noEsFuncion(${this.cadenaLua(textoDeLlamada(callee))}) end; return J.aplica(${m}, ${r}${e.args.length ? ", " + this.invoc(e.args) : ""});`;
         return `(function() ${interior.replace(/\n/g, "\n" + "  ".repeat(this.nivel + 1))} end)()`;
       }
       const resuelto = `J.met(${obj}, ${clave})`;
-      const llamada = `(${resuelto})(${obj}${e.args.length ? ", " + this.invoc(e.args) : ""})`;
+      // El `J.met` puede devolver `nil` (propiedad que no existe): se comprueba
+      // antes de llamar, con el mensaje que escribe Node. `J.aplica` pasa el
+      // receptor a quien lo espera: una función normal guardada en la propiedad
+      // (`{ g: f }.g(3)`) NO lo espera y con el receptor delante perdía su
+      // primer argumento.
+      const llamada = `J.aplica(${this.llamable(resuelto, callee)}, ${obj}${e.args.length ? ", " + this.invoc(e.args) : ""})`;
       return e.optional ? `(${this.vacio(obj)} or ${resuelto} == nil) and nil or ${llamada}` : llamada;
     }
     const fun = this.expr(callee);
     const args = this.invoc(e.args);
     if (e.optional) return `(${fun} and ${fun}(${args}) or nil)`;
-    return `${fun}(${args})`;
+    // Llamar a algo que no es función lanza `TypeError` en JavaScript; en Lua
+    // sería «attempt to call a nil value» (o de un número). `JM.llama` deja el
+    // valor y comprueba antes de llamar, una sola vez.
+    return this.llamadaDeValor(fun, args, callee);
   }
 
   unario(e: Extract<JExpr, { k: "un" }>): string {
     const x = this.expr(e.e);
     switch (e.op) {
-      case "-":
-        // `-0` no puede salir `(-0)`: en Lua el cero entero no tiene signo y
-        // `String(-0)` perdería el "-0" de JavaScript. Se va por el prelude.
-        if (e.e.k === "num" && e.e.v === 0) return "J.neg(0)";
-        return this.probablementeNumero(e.e) ? `(-${x})` : `J.neg(${x})`;
+      case "-": {
+        // `-0` no puede salir `(-x)`: en Lua el cero ENTERO no tiene signo, y
+        // `-(0 >> 0)` o `-(1 - 1)` daban `0` donde JavaScript da `-0`
+        // (`String` distinto, `1/x` distinto). No basta mirar si el operando es
+        // el literal `0`: cualquier expresión que valga cero entero pierde el
+        // signo. El prelude distingue el cero con signo (`J.neg`), así que el
+        // unario va siempre por ahí.
+        return `J.neg(${x})`;
+      }
       case "+":
         return this.probablementeNumero(e.e) ? x : `J.num(${x})`;
       case "!":
@@ -1386,7 +1705,11 @@ class Traductor {
       case "typeof":
         return `J.tipoDe(${x})`;
       case "void":
-        return `(function() ${x}; return nil end)()`;
+        // El operando se evalúa (una llamada con efectos cuenta), pero Lua no
+        // admite una expresión suelta como sentencia: `void 0` salía
+        // `function() 0; …` y el binario decía «unexpected symbol near '0'».
+        // Se descarga en un local de un solo uso.
+        return `(function() local _ = ${x}; return nil end)()`;
       case "delete": {
         const t = e.e;
         if (t.k !== "member") throw new TraductorError("`delete` sólo se traduce sobre propiedades (`delete o.k`)", e.line);
@@ -1406,11 +1729,19 @@ class Traductor {
   binarioDe(op: string, a: string, b: string, linea: number, num = false): string {
     switch (op) {
       case "+":
-        return num ? `(${a} + ${b})` : `J.add(${a}, ${b})`;
+        // Siempre `J.add`: el atajo `(a + b)` sumaba con ENTEROS de 64 bits de
+        // Lua, que no redondean. En JavaScript todo número es un doble, así que
+        // `1000000000000001 + 9007199254740992` da 10007199254740992 y en
+        // enteros da …993. `J.add` suma en doble y conserva el signo de `-0`.
+        void num;
+        return `J.add(${a}, ${b})`;
       case "-":
-        return num ? `(${a} - ${b})` : `J.sub(${a}, ${b})`;
+        return `J.sub(${a}, ${b})`;
       case "*":
-        return num ? `(${a} * ${b})` : `J.mul(${a}, ${b})`;
+        // SIEMPRE por `J.mul`: `0 * -1` es `-0` en JavaScript y `0` en Lua con la
+        // multiplicación cruda, porque los dos literales son enteros. `+` y `-`
+        // no tienen ese problema (un `-0` ya llega como flotante de `J.neg`).
+        return `J.mul(${a}, ${b})`;
       case "/":
         return `J.div(${a}, ${b})`;
       case "%":
@@ -1472,8 +1803,12 @@ class Traductor {
         return true;
       case "member":
         if (!e.computed && e.prop.k === "str") {
-          if (e.prop.v === "length") return true;
           const raiz = this.pistaDe(e.obj);
+          // `length` sólo es número seguro en una cadena o un arreglo. En un
+          // objeto cualquiera es una propiedad más (y casi siempre `undefined`):
+          // `o5.length` con la pista en «num» salía como acceso crudo y el `+`
+          // reventaba en Lua con «attempt to perform arithmetic on a nil value».
+          if (e.prop.v === "length") return raiz === "str" || raiz === "arr";
           if (raiz === "arr" || raiz === "obj" || raiz === "str") return PISTA_NUM.has(e.prop.v);
           return false;
         }
@@ -1508,12 +1843,13 @@ class Traductor {
 
   asignacionExpresion(e: Extract<JExpr, { k: "assign" }>): string {
     const t = e.target;
-    if (this.opLogica(e.op)) return this.asignacionLogica(t, e.op, this.expr(e.value), true);
+    if (this.opLogica(e.op)) return this.asignacionLogica(t, e.op, this.expr(e.value), true, e.value);
     const der = this.expr(e.value);
     if (t.k === "name") {
       const izq = this.nombreDe(t.name);
       this.apuntaPista(t.name, e.value);
-      const nuevo = e.op === "=" ? der : this.compuestoCon(t, e.op, izq, der);
+      const derecho = e.op === "=" ? this.conNombre(e.value, t.name) : der;
+      const nuevo = e.op === "=" ? derecho : this.compuestoCon(t, e.op, this.lecturaNombre(t), der);
       return `(function() ${izq} = ${nuevo}; return ${izq} end)()`;
     }
     if (t.k === "member") {
@@ -1547,10 +1883,13 @@ class Traductor {
   escritura(t: Extract<JExpr, { k: "member" }>, obj: string, valor: string): string {
     const pista = this.pistaDe(t.obj);
     if (!t.computed && t.prop.k === "str") {
-      if (pista === "?" || pista === "str" || pista === "nil" || pista === "J.NULO") {
-        return `J.escribe(${obj}, ${this.cadenaLua(t.prop.v)}, ${valor})`;
-      }
-      return `${obj}${this.une(t.prop.v)} = ${valor}`;
+      // Siempre por `J.escribe`. El acceso crudo (`o.k = v`) se saltaba las
+      // metatablas: en un `Map`/`Set` la clave no entraba en el orden de
+      // `Object.keys`, y una propiedad con `undefined` no quedaba marcada como
+      // PRESENTE. `J.escribe` además tiene el no-op del modo suelto para
+      // números, booleanos y cadenas, que es por lo que existía el atajo.
+      void pista;
+      return `J.escribe(${obj}, ${this.cadenaLua(t.prop.v)}, ${valor})`;
     }
     return `J.escribe(${obj}, ${this.expr(t.prop)}, ${valor})`;
   }
@@ -1572,17 +1911,25 @@ class Traductor {
     // conoce, igual que en posición de sentencia.
     const v = this.nueva("v");
     if (x.k === "name") {
+      // En JavaScript `p++` deja un número en `p`, también cuando la expresión
+      // se lee: si la pista se quedara en "obj", el siguiente `p.k` saldría como
+      // acceso crudo sobre un número y Lua cortaba.
+      this.pistaVars.set(x.name, "num");
       const n = this.nombreDe(x.name);
+      const leido = this.lecturaNombre(x);
       return e.pre
-        ? `(function() ${n} = ${this.sumando(x, n, e.op === "++" ? 1 : -1)}; return ${n} end)()`
-        : `(function() local ${v} = ${n}; ${n} = ${this.sumando(x, n, e.op === "++" ? 1 : -1)}; return ${v} end)()`;
+        ? `(function() ${n} = ${this.sumando(x, leido, e.op === "++" ? 1 : -1)}; return ${n} end)()`
+        : // `x++` devuelve el valor VIEJO ya convertido a número: `true--` da 1,
+          // no `true` (ToNumeric antes de devolver). Sin el `J.num` el temporal
+          // conservaba el booleano y `console.log(n--)` imprimía `true`.
+          `(function() local ${v} = J.num(${leido}); ${n} = ${this.sumando(x, n, e.op === "++" ? 1 : -1)}; return ${v} end)()`;
     }
     const base = this.receptorParaEscritura(x);
     const leido = this.expr(x);
     if (e.pre) {
       return `(function() ${base.definicion}local ${v} = ${this.sumando(x, leido, e.op === "++" ? 1 : -1)}; ${this.escritura(x, base.obj, v)}; return ${v} end)()`;
     }
-    return `(function() ${base.definicion}local ${v} = ${leido}; ${this.escritura(x, base.obj, this.sumando(x, v, e.op === "++" ? 1 : -1))}; return ${v} end)()`;
+    return `(function() ${base.definicion}local ${v} = J.num(${leido}); ${this.escritura(x, base.obj, this.sumando(x, v, e.op === "++" ? 1 : -1))}; return ${v} end)()`;
   }
 
   cond(e: JExpr): string {
@@ -1610,10 +1957,27 @@ class Traductor {
     if (pat.k === "name") this.pistaVars.set(pat.name, p);
   }
 
+  /** El tipo del objetivo de una escritura ya no se sabe (bucle, `for…of`). */
+  olvidaPista(t: JExpr): void {
+    if (t.k === "name") this.pistaVars.set(t.name, "?");
+  }
+
   apuntaPista(nombre: string, e: JExpr): void {
     const p = this.pistaDe(e);
     const antes = this.pistaVars.get(nombre);
     this.pistaVars.set(nombre, antes && antes !== p ? "?" : p);
+  }
+
+  /**
+   * Pista de una asignación LÓGICA (`&&=`, `||=`, `??=`): el resultado es uno de
+   * los dos operandos, así que sólo se conserva la pista si los dos coinciden.
+   * Sin esto, `o3 *= {…}` (aritmética, siempre número) heredaba la pista «obj»
+   * del valor y `(o3 *= {…}).length` salía como acceso crudo sobre un número.
+   */
+  apuntaPistaLogica(nombre: string, valor: JExpr): void {
+    const p = this.pistaDe(valor);
+    const antes = this.pistaVars.get(nombre) ?? "?";
+    this.pistaVars.set(nombre, antes === p ? p : "?");
   }
 
   private aplicPistaDeLlamada(c: JExpr): Pista {
@@ -1679,14 +2043,29 @@ class Traductor {
         if (e.op === "!" || e.op === "delete") return "bool";
         if (e.op === "typeof") return "str";
         return "num";
-      case "logic":
-        return this.pistaDe(e.r);
+      case "logic": {
+        // `?? ` devuelve el lado izquierdo salvo que sea null/undefined, así que
+        // el valor puede venir de los DOS. Con `a ?? b` donde sólo uno es
+        // arreglo, la pista "arr" hacía `a6[2]` como acceso crudo y sobre un
+        // booleano Lua revienta («attempt to index a boolean value») donde Node
+        // da `undefined`.
+        const l = this.pistaDe(e.l);
+        const r = this.pistaDe(e.r);
+        return l === r ? l : "?";
+      }
       case "cond":
         return this.pistaDe(e.a) === this.pistaDe(e.b) ? this.pistaDe(e.a) : "?";
       case "seq":
         return this.pistaDe(e.items[e.items.length - 1]);
       case "assign":
-        return this.pistaDe(e.value);
+        // Sólo `=` transmite la pista del valor; ver `case "assign"` de la
+        // sentencia: `x *= y` siempre deja un número.
+        if (e.op === "=") return this.pistaDe(e.value);
+        if (this.opLogica(e.op)) {
+          const destino = e.target.k === "name" ? this.pistaVars.get(e.target.name) ?? "?" : "?";
+          return destino === this.pistaDe(e.value) ? destino : "?";
+        }
+        return "num";
       case "upd":
         return "num";
       case "member": {

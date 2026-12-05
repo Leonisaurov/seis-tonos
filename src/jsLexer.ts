@@ -58,11 +58,15 @@ export interface Tok {
   sep: boolean;
   /** Se podía escribir una expresión justo antes de este token. */
   prevExpr: boolean;
+  /** Desplazamiento del primer carácter del token en el fuente. */
+  ini?: number;
+  /** Desplazamiento del carácter siguiente al último del token. */
+  fin?: number;
 }
 
 const PUNCT = [
   ">>>=", "...", "===", "!==", "**=", "<<=", ">>=", ">>>", "&&=", "||=", "??=",
-  "+=", "-=", "*=", "/=", "%=", "=>", "==", "!=", "<=", ">=", "&&", "||", "??", "?.",
+  "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "=>", "==", "!=", "<=", ">=", "&&", "||", "??", "?.",
   "++", "--", "**", "<<", ">>",
   "{", "}", "(", ")", "[", "]", ";", ",", "<", ">", "+", "-", "*", "/", "%", "&", "|",
   "^", "!", "~", "?", ":", "=", ".", "#", "@",
@@ -374,6 +378,15 @@ class Lector {
     if (c === "/") {
       // Aquí ya se descartaron // y /* en hueco().
       if (regexPermitida) return this.regex(nl, sep);
+      // `/=`, `//=` no existe, pero `/=`, `<<=`, `>>=`, `>>>=`… se prueban ANTES
+      // que la `/` suelta: si no, `a /= 2` salía `/` y `=` y el analizador decía
+      // «no sé empezar una expresión con "="».
+      if (this.src.startsWith("/=", this.i)) {
+        const line = this.line;
+        const col = this.col;
+        this.avanza(2);
+        return { k: "punct", raw: "/=", line, col, nl, sep, prevExpr: false };
+      }
       const line = this.line;
       const col = this.col;
       this.avanza();
@@ -403,7 +416,14 @@ function terminaOperando(t: Tok | null): boolean {
   if (t.k === "num" || t.k === "bigint" || t.k === "str" || t.k === "tmpl" || t.k === "regex") return true;
   if (t.k === "name") return true; // identificadores
   if (t.k === "keyword") return WORDS_END_EXPR.has(t.raw); // this, super, true…
-  if (t.k === "punct") return t.raw === ")" || t.raw === "]" || t.raw === "++" || t.raw === "--";
+  // `}` también: tras un bloque o un literal de objeto, una `/` es división
+  // (`console.log({a:1} / 2)`), que es lo que dice el comentario de abajo. Sin
+  // esto el lector abría una regex y fallaba con «expresión regular sin cerrar»
+  // en un programa válido. Un `/re/` que empiece tras `}` queda como división,
+  // que es el límite documentado: el traductor rechaza las regex de todos modos.
+  if (t.k === "punct") {
+    return t.raw === ")" || t.raw === "]" || t.raw === "}" || t.raw === "++" || t.raw === "--";
+  }
   return false;
 }
 
@@ -414,7 +434,10 @@ export function tokenizeJs(src: string): Tok[] {
   let prev: Tok | null = null;
   for (;;) {
     const { nl, sep } = r.hueco();
+    const ini = r.i;
     const t = r.siguiente(nl, sep, !terminaOperando(prev));
+    t.ini = ini;
+    t.fin = r.i;
     t.prevExpr = terminaOperando(prev);
     toks.push(t);
     if (t.k === "eof") break;

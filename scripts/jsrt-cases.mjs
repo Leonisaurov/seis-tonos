@@ -369,10 +369,19 @@ console.log((J.met("abc", "replace"))("abc", J.arr("b"), "X"),
     lua: `console.log(J.String.fromCharCode(65,97), J.String.fromCodePoint(0x4E2D, 0xE9))`,
   },
   {
-    nombre: "escribir en una cadena lanza",
+    // El Lua generado NO lleva `"use strict"`, así que corre en modo suelto, y
+    // ahí escribir en una cadena es un no-op silencioso (Node con un `.js`
+    // CommonJS). En modo estricto sería un TypeError: eso es el límite de abajo.
+    nombre: "escribir en una cadena en modo suelto no lanza",
+    js: `let s = "abc"; s[0] = "z"; s.x = 1; console.log(s, s.x)`,
+    lua: `J.escribe("abc", 0, "z"); J.escribe("abc", "x", 1); console.log("abc", J.escribe("abc", "x", 1))`,
+  },
+  {
+    nombre: "escribir en una cadena con use strict lanza",
     js: `"use strict"; try{"abc"[0]="z"}catch(e){console.log(e.constructor.name)}`,
     lua: `local ok, e = pcall(function() return J.escribe("abc", 0, "z") end)
           if not ok then console.log(J.errorAJS(e).name) else console.log("sin error") end`,
+    limite: "el traductor emite modo suelto: escribir en una cadena no lanza",
   },
   {
     nombre: "length de Number y toString",
@@ -622,7 +631,7 @@ console.log(m.get("a"), m.get(k), m.size, m.has("z"), m.get(NaN)); m.delete("a")
           console.log(J.prop(m,"size"),
             J.str(J.iterador(J.met(m,"keys")(m)):join(",")),
             table.concat((function() local r={} local es=J.iterador(J.met(m,"entries")(m))
-              for i=0,es.n-1 do local e=es[i]
+              for i=0,J.largo(es)-1 do local e=es[i]
                 r[#r+1]=J.str(J.at(e,0)) .. ":" .. J.str(J.at(e,1)) end
               return r end)(), " "))`,
   },
@@ -1072,10 +1081,10 @@ const c=["x","y","z"];c.reverse(); console.log(c.join(""), c.length)`,
     nombre: "split con límite y separador vacío tras methods",
     js: `console.log("a,b,c,d".split(",",3).join("-"), "uno dos".split(" ").length, "abc".split("").reverse().join(""), "".split(",").length, "".split("").length)`,
     lua: `console.log((J.met("a,b,c,d","split"))("a,b,c,d",",",3):join("-"),
-      (J.met("uno dos","split"))("uno dos"," ").n,
+      J.largo((J.met("uno dos","split"))("uno dos"," ")),
       (J.met("abc","split"))("abc",""):reverse():join(""),
-      (J.met("","split"))("",",").n,
-      (J.met("","split"))("","").n)`,
+      J.largo((J.met("","split"))("",",")),
+      J.largo((J.met("","split"))("","")))`,
   },
   {
     nombre: "trim, trimStart, trimEnd con espacios raros",
@@ -1154,7 +1163,7 @@ local out = J.arr()
 for v in seq() do
   J.met(out, "push")(out, J.mul(v, 10))
 end
-console.log(J.str(J.met(out, "join")(out, ",")), out.n)`,
+console.log(J.str(J.met(out, "join")(out, ",")), J.largo(out))`,
   },
   {
     nombre: "propiedades en funciones y métodos encadenados",
@@ -1353,6 +1362,62 @@ console.log(J.prop(a, "length"), J.prop(a, "etiqueta"), J.met(ks, "join")(ks, ",
     lua: `local function f(...) local xs = J.args(...) return xs:join("-") end
           console.log(f(1, J.despl(J.arr(2,3)), 4),
             J.str(J.args(1, J.despl(J.arr(2,3)), 4):join(" ")))`,
+  },
+  {
+    nombre: "toString(radix) de un doble grande (DoubleToRadixStringView)",
+    js: `const n=12345678901234567000;
+         console.log(n.toString(36), (1e21).toString(36), (255).toString(16), (1e18).toString(36), n % 36)`,
+    lua: `local n = 12345678901234567000
+          console.log(J.met(n, "toString")(n, 36), J.met(1e21, "toString")(1e21, 36),
+            J.met(255, "toString")(255, 16), J.met(1e18, "toString")(1e18, 36), J.mod(n, 36))`,
+  },
+  {
+    nombre: "JSON.stringify: space booleano se ignora, número indenta",
+    js: `console.log(JSON.stringify([1,2], null, true), JSON.stringify([1,2], null, 0),
+         JSON.stringify({a:1}, null, "--"))`,
+    lua: `console.log(J.JSON.stringify(J.arr(1,2), nil, true), J.JSON.stringify(J.arr(1,2), nil, 0),
+          J.JSON.stringify(J.obj("a", 1), nil, "--"))`,
+  },
+  {
+    nombre: "menos cero de una expresión entera",
+    js: `console.log(-(0), -(0 >> 0), -(1 - 1), -[].length, String(-(0>>0)), 1/(-(0>>0)))`,
+    lua: `console.log(J.neg(0), J.neg(J.shr(0, 0)), J.neg(J.sub(1, 1)), J.neg(J.prop(J.arr(), "length")),
+          J.str(J.neg(J.shr(0, 0))), J.div(1, J.neg(J.shr(0, 0))))`,
+  },
+  {
+    nombre: "inspect: los vacíos se imprimen a cualquier profundidad",
+    js: `console.log({a:{b:{c:{}}}}, {a:{b:{c:[]}}}, {a:{b:{c:{d:1}}}}, [[[[]]]])`,
+    lua: `console.log(J.obj("a", J.obj("b", J.obj("c", J.obj()))),
+          J.obj("a", J.obj("b", J.obj("c", J.arr()))),
+          J.obj("a", J.obj("b", J.obj("c", J.obj("d", 1)))),
+          J.arr(J.arr(J.arr(J.arr()))))`,
+  },
+  {
+    nombre: "inspect: una clase con campos estáticos",
+    js: `class K { static st = 9007199254740992; static ver(){ return 1 } }
+         class Q { static ver(){} }
+         console.log(K, Q)`,
+    lua: `local K = J.clase(nil, function(self) end)
+          J.nombraClase(K, "K")
+          J.fuenteClase(K, "class K {...}")
+          J.campoEstatico(K, "st", 9007199254740992)
+          local Q = J.clase(nil, function(self) end)
+          J.nombraClase(Q, "Q")
+          J.fuenteClase(Q, "class Q {...}")
+          console.log(K, Q)`,
+  },
+  {
+    nombre: "TypeError de un valor no iterable: protocolo, ... final y ... con resto",
+    js: `const o={};const f=(...a)=>0;
+         const m=(d,fn)=>{try{fn();return "ok"}catch(e){return e.message}};
+         console.log(m("a",()=>f(...o)), m("b",()=>f(...5)), m("c",()=>f(...o,1)), m("d",()=>[...o]))`,
+    lua: `local o = J.obj()
+          local f = function(...) return 0 end
+          local m = function(d, fn) local ok, e = pcall(fn); if ok then return "ok" end return e.message end
+          console.log(m("a", function() return f(J.argsMulti(J.despl(o, "o", "final"))) end),
+            m("b", function() return f(J.argsMulti(J.despl(5, "5", "final"))) end),
+            m("c", function() return f(J.argsMulti(J.despl(o, "o", "resto"), 1)) end),
+            m("d", function() return J.arr(J.ext(o, "o")) end))`,
   },
   {
     nombre: "huecos: forEach, map y join los tratan distinto",

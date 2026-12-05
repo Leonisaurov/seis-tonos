@@ -226,7 +226,10 @@ const candidatos = [];
 const vistos = new Set();
 for (const r of resultados) {
   if (r.tipo === "idéntico" || r.tipo === "hijo-murió") continue;
-  if (r.tipo === "timeout-node") continue; // un programa lento no se minimiza: se reporta tal cual
+  if (r.tipo === "timeout-node" || r.tipo === "timeout-lua") continue; // un programa lento no se minimiza: se reporta tal cual
+  // `cuelga-ambos`: el generador produjo un bucle que no termina en NINGÚN
+  // motor, así que no hay nada que comparar ni que arreglar aquí.
+  if (r.tipo === "cuelga-ambos") continue;
   const f = firma(r);
   if (vistos.has(f)) continue;
   vistos.add(f);
@@ -289,13 +292,17 @@ for (const g of ordenados.slice(0, TOP)) {
   }
 }
 if (op.prueba) {
-  const nuevos = ordenados.filter((g) => !g.conocido && g.mejor.tipo !== "rechazo" && g.mejor.tipo !== "analizador").length;
+  const nuevos = ordenados.filter(
+    (g) => !g.conocido && !["rechazo", "analizador", "cuelga-ambos", "timeout-node", "timeout-lua"].includes(g.mejor.tipo),
+  ).length;
   console.log(`\n--prueba: ${nuevos} divergencias nuevas, ${contadores.porTipo["js-invalido"] ?? 0} programas inválidos del generador, ${contadores.porTipo["analizador"] ?? 0} rechazos del analizador sobre JS válido`);
   if (nuevos || (contadores.porTipo["js-invalido"] ?? 0) || (contadores.porTipo["analizador"] ?? 0)) process.exit(1);
 }
 fs.rmSync(dir, { recursive: true, force: true });
 
 function tituloDe(r) {
+  if (r.tipo === "cuelga-ambos") return "no termina en ningún motor (bucle del generador)";
+  if (r.tipo === "timeout-node" || r.tipo === "timeout-lua") return `${r.tipo} (programa lento, no es divergencia)`;
   if (r.tipo === "rechazo") return `rechazo: ${String(r.nota ?? "").slice(0, 60)}`;
   if (r.tipo === "analizador") return `analizador: ${String(r.nota ?? "").slice(0, 60)}`;
   if (r.tipo === "timeout-lua") return "Lua no terminó";

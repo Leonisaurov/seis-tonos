@@ -65,6 +65,21 @@ function recorta(s) {
   return s.length > LIMITE_SALIDA ? s.slice(0, LIMITE_SALIDA) + "\n…[recortado]" : s;
 }
 
+/**
+ * Quita los marcos de pila de un `Error` impreso con `console.log`. Node
+ * escribe `    at Object.<anonymous> (/tmp/…/p.js:28:9)` con la ruta y la línea
+ * de SU archivo; el Lua generado no puede reproducirlas (ni tiene por qué: el
+ * traducido no mantiene un mapa de líneas). La PRIMERA línea —`TypeError: …`—
+ * sí se compara, que es el mensaje. Sin esto, cualquier programa que imprima un
+ * Error es una divergencia permanente por un dato que no es del programa.
+ */
+function sinPila(s) {
+  return s
+    .split("\n")
+    .filter((l) => !/^\s+at .+/.test(l))
+    .join("\n");
+}
+
 /** Ejecuta con timeout y condición de salida siempre (nulidad incluida). */
 function correr(cmd, args, ms) {
   const r = spawnSync(cmd, args, { encoding: "utf8", timeout: ms, cwd: raiz });
@@ -97,20 +112,29 @@ function evaluar(codigo, opciones = {}) {
   fs.writeFileSync(archivoJs, codigo);
   fs.writeFileSync(archivoLua, `dofile(${JSON.stringify(jsrt)})\n` + lua);
   const n = correr("node", [archivoJs], opciones.nodeMs ?? 8000);
-  if (n.timeout) return { tipo: "timeout-node", nota: "Node no terminó en el presupuesto" };
   const l = correr(LUA_BIN, [archivoLua], opciones.luaMs ?? 8000);
+  if (n.timeout) {
+    // Si el programa no termina en NINGÚN motor, no falta nada del traductor: el
+    // generador produjo un bucle infinito (`do { c22 = 0; c22++ } while (c22 < 3)`
+    // vuelve a 0 en cada vuelta). Se marca aparte para no contarlo como bug
+    // nuestro, y se dice cuál de los dos se colgó.
+    if (l.timeout) return { tipo: "cuelga-ambos", nota: "no termina ni con Node ni con Lua", sena: "cuelga-ambos|generador" };
+    return { tipo: "timeout-node", nota: "Node no terminó en el presupuesto" };
+  }
   if (l.timeout) return { tipo: "timeout-lua", nota: "Lua no terminó en el presupuesto", sena: "timeout-lua|cuelga", luaTraducido: opciones.conLua ? lua : undefined };
   const nodeOk = n.codigo === 0;
   const luaOk = l.codigo === 0;
-  const mismo = n.stdout === l.stdout;
+  const nOut = sinPila(n.stdout);
+  const lOut = sinPila(l.stdout);
+  const mismo = nOut === lOut;
   let tipo = "idéntico";
   if (!mismo) tipo = nodeOk && !luaOk ? "sólo-lua" : !nodeOk && luaOk ? "sólo-node" : "divergencia";
   else if (nodeOk !== luaOk) tipo = nodeOk ? "sólo-node" : "sólo-lua";
   const primera = (nodeOk ? n : l).stderr.split("\n").find(Boolean) ?? "";
   const r = {
     tipo,
-    node: n.stdout,
-    lua: l.stdout,
+    node: nOut,
+    lua: lOut,
     nota: nodeOk !== luaOk || !nodeOk ? `node=${n.codigo} lua=${l.codigo} · ${primera}`.slice(0, 220) : "",
     stderrNode: n.stderr.split("\n").find(Boolean) ?? "",
     stderrLua: l.stderr.split("\n").find(Boolean) ?? "",

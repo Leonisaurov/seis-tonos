@@ -407,13 +407,49 @@ minimizar hacia otro bug.
   `test-results/fuzz-j2l.md`. Código 1 si hay divergencia **nueva**; las que
   coinciden con los límites escritos (astral, `J.despl`, propiedades sobre
   funciones) se marcan como conocidas.
-- **Deuda actual, no verde:** `--prueba` (semilla 1234, 40 programas) da **31
-  divergencias nuevas** y 3 rechazos del analizador sobre JS válido. Es el mismo
-  número en el worktree de la rama, así que no es daño de la fusión. Por eso
-  **no está en CI** ni en `npm run check`; `npm run fuzz:j2l` lo ejecuta a mano.
-  Las que se ven son de dos familias: `1/false` frente a `1/false/true/…` (el
-  formato de `String` de un booleano en una concatenación) y objetos con claves
-  numéricas que se pierden (`{"2":100,"-1000":true}` → `{"2":100}`).
+- **Verde de verdad, medido:** las 20 semillas de Fibonacci (1, 2, 3, 5, 8, 13,
+  21, 34, 55, 89, 144, 233, 377, 610, 987, 1597, 2584, 4181, 6765, 10946) × 60
+  programas dan **60 idénticos y 0 bugs distintos cada una**. `--prueba`
+  (semilla 1234, 40 programas) también. No está en CI porque un barrido de 20
+  semillas no cabe en un trabajo razonable: `npm run fuzz:j2l` lo corre a mano y
+  su informe es `test-results/fuzz-j2l.md`.
+- Lo que hizo falta para llegar ahí, y que hay que respetar al tocar el
+  arnés: el veredicto `cuelga-ambos` (los dos motores sin terminar es un
+  empate, no una divergencia), `timeout-node`/`timeout-lua` fuera de «nuevos» y
+  de la minimización, y `sinPila` quitando las líneas `    at …` antes de
+  comparar, porque la pila de Node y la de Lua nunca coinciden línea a línea.
+- El mensaje del `TypeError` de un valor **no iterable** es lo último que se
+  portó, y tiene **tres rutas** en V8 (medidas, con el código de V8 delante):
+  - protocolo de iteración (`for…of`, `[...v]`, desestructurar un nombre o
+    literal): «<texto> is not iterable», con el texto del `CallPrinter`; si el
+    texto es una llamada (`o.M(...)`), «… is not a function or its return value
+    is not iterable»;
+  - `...` **final** en argumentos: «Spread syntax requires
+    ...iterable[Symbol.iterator] to be a function», salvo `null`/`undefined`, que
+    dan «<texto> is not iterable (cannot read property null|undefined)»;
+  - `...` con algo detrás: «<tipo> <valor> is not iterable (cannot read property
+    Symbol(Symbol.iterator))» con el formato de `BuildDefaultCallSite` (`number
+    -1`, `object null`, `object` a secas para un objeto, `undefined` sin
+    «object»).
+  La ruta la decide `CallBase::ComputeSpreadPosition` por el **primer** `...`, y
+  llega al prelude como dos argumentos más de `J.despl`/`J.ext` (texto y ruta);
+  el envoltorio los guarda y `J.args`/`J.argsMulti`/`J.arr`/`_varargs` los
+  propagan al aplastar. Los envoltorios viejos sin texto siguen valiendo.
+- Tres cosas del emisor que sólo se ven en estos mensajes: un `...` dentro de un
+  literal de arreglo pasa por `J.ext` (ruta «protocolo»), la desestructuración
+  de arreglo pide el texto de su fuente **y** cambia de ruta según el tipo de
+  fuente (nombre/literal → «protocolo»; miembro/llamada/`new` → «resto», que es
+  el mensaje por valor), y `for…of` pasa el texto de su sujeto.
+- Lo que costó llegar aquí, y que hay que respetar al tocar el prelude: el
+  modelo de **huecos** de arreglo (`J.hueco()` y el conjunto `\1h`, un hueco no
+  es `undefined`), la **presencia de `undefined` como propiedad** propia, el
+  **`String(fn)`** (el texto fuente lo captura el lexer y lo guarda
+  `J.fuenteFn`/`FUENTE_FN`), las **claves `undefined`/`NaN`** de `Map`/`Set`
+  (`NILCLAVE`/`NANCLAVE`: en Lua `nil` no puede ser clave), el `ToPrimitive` de
+  función (su texto, no «function»), `localeCompare` con el modelo de collation
+  generado, y las **tres lecturas que lanzan en JavaScript y en Lua no**:
+  nombre sin declarar y zona muerta temporal (`src/jsScopes.ts` → `J.referencia`)
+  y llamar a algo que no es función (`src/jsCallText.ts` → `J.noEsFuncion`).
 
 ## El traductor JavaScript → Lua (`src/jsToLua.ts`)
 
@@ -487,16 +523,17 @@ recortado es idéntica, y que los dos **se ejecutan igual** en un `vm`.
 - El encabezado del archivo es el contrato: modelo de valores (entero <2^53 en
   el canal entero, `-0`/NaN/±Inf en el flotante; `undefined` = `nil`, con
   `J.NULO` si se quiere distinguir `null`), y los convenios del generado
-  (`J.despl` en llamada —**no es invocable**, ver los cuatro abiertos de abajo—,
+  (`J.argsMulti(J.despl(v, texto, ruta))` en llamada —`J.despl` **no es
+  invocable**, es un envoltorio—,
   `J.args(...)` devuelve ARREGLO, `J.it` devuelve FUNCIÓN
   para el `for` y `J.iterador` la tabla encadenable, `J.met` da la función cruda
   con el receptor delante, `J.clase`/`J.nuevo`/`J.SUPER`, errores como clases
   globales, `J.cierra` para `finally`).
 - Palabras reservadas de Lua como nombre de método (`repeat`, `end`, `in`) no
   se pueden escribir con dos puntos: `(J.met(s,"repeat"))(s,2)`.
-- `node scripts/test-jsrt.mjs` — 146 casos **comparados con Node** (salida
-  byte a byte) y ejecutados además con el Lua oficial y con `src/interp.ts`.
-  `--solo=texto`, `--verbose`; escribe `test-results/jsrt.md`. Hoy: **143 verdes**,
+- `node scripts/test-jsrt.mjs` — **153 casos comparados con Node** (salida byte a
+  byte) y ejecutados además con el Lua oficial y con `src/interp.ts`.
+  `--solo=texto`, `--verbose`; escribe `test-results/jsrt.md`. Hoy: **150 verdes**,
   **3 límites** (`String(función)`, `in sobre arreglos y cadenas`, y el corte de
   línea de `console.log` en contenedores largos), **0 `pendiente`**, 0 desacuerdos
   de motor, 0 fallos. Estable en tres ejecuciones.
@@ -524,25 +561,71 @@ recortado es idéntica, y que los dos **se ejecutan igual** en un `vm`.
   manejan con `s:metodo(...)`** sino con `J.met("metodo", s)` / `J.strLen`. Era lo
   que bloqueaba la mayoría de los pendientes; reescritos con `J.met` pasan.
 - `node scripts/test-j2l.mjs` — los casos de `scripts/js-cases.mjs` traducidos
-  con `src/jsToLua.ts` y ejecutados sobre el prelude, contra Node. Hoy **32/32**
-  (12 rechazos verificados + 20 programas con salida idéntica byte a byte).
-- Cuatro cosas que quedaron abiertas en la barrida, encontradas y **no** arregladas
-  por estar fuera del reparto de archivos (la primera y la cuarta son bugs reales):
-  - **`src/interp.ts` no recorre secuencias UTF-8 de cuatro bytes**:
-    `utf8.len(utf8.char(0x1f600))` da `nil` aquí y `1` en el binario. Por eso el
-    caso astral se quedó en BMP: afirmarlo aparecería como desacuerdo de motor, no
-    como límite de cadenas. Anotado en el caso `charCodeAt y codePointAt`.
-  - **`src/jsToLua.ts` emite objetos con spread mal**: `{...a, ...b, k:v}` sale
-    `J.obj(J.extinto(a), J.extinto(b), "k", v)` — cuatro argumentos en posición par,
-    que `J.obj` tomaba como pares clave/valor y se perdían los orígenes. El prelude
-    lo absorbe (tabla en posición de clave = fuente de spread), pero el emisor
-    debería poner el destino delante.
-  - **`J.despl` no es invocable** aunque el encabezado del prelude lo anuncia como
-    la forma de llamada: devuelve la tabla `DESPL` → `attempt to call a spread
-    value`. La llamada de método va por `J.met`. Corregir el encabezado o el alias.
-  - **Propiedades sobre funciones sin enlatar**: `f.doble = function…; f:doble(3)`
-    falla en el binario (el `__index` de funciones no cubre asignaciones a locales).
-    Probado aparte, sigue abierto.
+  con `src/jsToLua.ts` y ejecutados sobre el prelude, contra Node. Hoy **34/34**
+  (12 rechazos verificados + 22 programas con salida idéntica byte a byte).
+- Lo que dejó cerrado la barrida del fuzzador (todas medidas contra Node y
+  anotadas como caso en `scripts/jsrt-cases.mjs` o `scripts/js-cases.mjs`):
+  - **`enteroBase`** es el `DoubleToRadixStringView` de V8 portado: mientras
+    `entero / r >= 2^53` se va sacando un `"0"` y dividiendo. Sin eso,
+    `(12345678901234567000).toString(36)` salía con dígitos de más. Validado en
+    14 371 pares (valor × base).
+  - **`copiaFuente`** (spread de objeto): un origen con `undefined` en una clave
+    hace `rawset(o, k, nil)` **y** `marcaPresente`, así que
+    `{a:1, ...{a:undefined}}` se imprime `{}` y `Object.keys` ve la clave. Un
+    `rawset` a `nil` solo borraría la clave y el objeto seguiría diciendo `{a:1}`.
+  - **`Number()`** va por `J.Number` (el emisor ya no emite `J.num`):
+    `Number()` y `Number(...[])` dan `0` porque el `__call` de `numero` trata la
+    lista vacía como cero, que es lo que hace `ToNumber()` de `undefined`.
+  - **`MET_STR.search`** rechaza un patrón con metacaracteres con el error de
+    «regex sin traducir» (antes lo interpretaba como texto literal); el detector
+    es `J.tieneMeta`, colgado de `J` y no un `local` nuevo, porque el prelude
+    está en el tope de 200 locales activos del chunk.
+  - **`insp`**: una clase con campos estáticos sale `[class K] { st: 5 }` — los
+    campos propios de la tabla de la clase, en orden de `ORD`, sin los métodos.
+    Y el corte por profundidad va **después** de resolver el vacío: `[]`, `{}`,
+    `Map(0) {}`, `Set(0) {}` y las instancias se imprimen enteros a cualquier
+    profundidad; sólo un valor **no vacío** degrada a `[Array]`/`[Object]`/`[Q]`.
+    Por eso `[[[[]]]]` conserva sus corchetes.
+  - **`JSON.stringify`**: `space` sólo se honra si es número o cadena; un
+    booleano se ignora (antes `'true'` como tercer argumento indentaba).
+  - **`-` siempre por `J.neg`**: Lua pierde el signo de un cero entero, y
+    `-(0 >> 0)` o `-(1 - 1)` tienen que dar `-0` (y `1/-(0>>0)` dar `-Infinity`).
+- De las cuatro deudas que dejó la barrida, **tres ya están cerradas** (medidas
+  contra Node; las tres tienen caso en `scripts/js-cases.mjs`):
+  - `src/interp.ts` sí recorre secuencias UTF-8 de cuatro bytes:
+    `utf8.len(utf8.char(0x1f600))` da `1`, como el binario (medido hoy; la nota
+    vieja decía que daba `nil`). El caso `charCodeAt y codePointAt` **sigue** en
+    `limite:` por otra razón, la de verdad: las cadenas del prelude miden puntos
+    de código, no unidades UTF-16.
+  - El spread de objeto lo emite `J.extinto(nil, a)` con el destino delante, así
+    que `{...a, ...b, k: 4}` da `{"x":1,"y":2,"z":3,"k":4}` y `{..."ab"}` da
+    `{"0":"a","1":"b"}`. El trabajo de `J.obj` con una tabla en posición de clave
+    se queda como red de seguridad.
+  - El encabezado de `lua/jsrt.lua` ya no dice que `J.despl` sea la forma de
+    llamada: documenta `J.argsMulti(J.despl(v, texto, ruta))` y avisa de que
+    `J.despl` es un envoltorio, no algo invocable.
+- **El receptor de una llamada de método lo decide la función, no la llamada**
+  (esto era la cuarta deuda y está cerrada). `J.met(o,"m")` sólo resuelve la
+  función; quien llama es `J.aplica(f, receptor, …)`, que pasa el receptor
+  delante **sólo si la función lo espera**. El emisor marca con
+  `J.sinReceptor(f)` toda función cuya cabecera no lleva `self` (ya sabía
+  `fn.usaThis`), y `J.aplica` lo consulta. Antes el receptor iba siempre, y
+  `const p = { g: f }; p.g(3)` con `f = function (n) { return n * 2 }` daba
+  `NaN` (el `3` entraba como `self` y `n` quedaba `nil`); `arr[0](4)` devolvía
+  la propia función concatenada. Lo respetan las tres rutas de llamada:
+  `J.met` directo, el IIFE del receptor temporal (receptor con llamada o
+  literal multilínea) y la llamada opcional.
+- Los registros son tres y no uno, cada uno con su significado: `MARCA` (función
+  → clase) lo usan `super` y la inspección, `SIN_RECEPTOR` dice a quién se le
+  pasa el receptor, y `ARIDAD` es `Function.length`. Los tres son tablas débiles.
+  `SIN_RECEPTOR` cuelga de `J` (`J._sinReceptor`) como todo lo demás: el chunk
+  está en el tope de 200 locales activos.
+- `{ h: function (a, b) { return a + b + this.z } }` **se admite**: la propiedad
+  de un literal de objeto es un método en JavaScript aunque se escriba con
+  `function`, así que se emite con `self` delante igual que el atajo
+  `{ h(a, b) { … } }` (antes se rechazaba con «`this` en una función normal»). El
+  caso sigue siendo rechazo para una función normal **fuera** de un objeto: ahí
+  Lua no tiene receptor implícito y adivinarlo sería inventar.
 - Cuatro huecos del traductor que tapó la prueba diferencial, y que hay que
   respetar al tocar `src/jsToLua.ts`:
   - un literal de función que pasa por `paren` **pierde los paréntesis**, y

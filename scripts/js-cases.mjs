@@ -83,6 +83,35 @@ f({ p: 1 }, [2, 3]);
 const [[p1, p2] = [8, 9]] = [];
 console.log(p1, p2);
 ` },
+  { nombre: "spread con undefined borra el valor previo; TDZ en cabecera de for-in", js: `
+const a = { x: 1, ...{ x: undefined } };
+console.log(JSON.stringify(a), a.x);
+const arr = [1, 2];
+let visto = "";
+for (const k in arr) visto += k;
+console.log(visto);
+try { for (const k in k) { } } catch (e) { console.log(e instanceof ReferenceError || e.name); }
+` },
+  { nombre: "método por propiedad: el receptor sólo va a quien lo espera", js: `
+const x = 10;
+const o = { x: 20, m() { return this.x + 1; } };
+console.log(o.m());
+const f = function (n) { return n * 2; };
+const p = { g: f };
+console.log(p.g(3));
+const arr = [function (n) { return n + 1; }, (n) => n * 5];
+console.log(arr[0](4), arr[1](6));
+const q = { z: 1, h: function (a, b) { return a + b + this.z; } };
+console.log(q.h(1, 2), x);
+class K { constructor() { this.v = 3; } doble(n) { return n * this.v; } }
+console.log(new K().doble(4));
+console.log([1, 2, 3].map(function (v) { return v * 2; }).join(","), "abc".slice(1));
+` },
+  { nombre: "menos cero, base 36 grande y space de JSON", js: `
+console.log(-(0 >> 0), String(-(1 - 1)), 1 / -(0 >> 0));
+console.log((12345678901234567000).toString(36), (1e21).toString(36));
+console.log(JSON.stringify([1, 2], null, true));
+` },
   { nombre: "bucles, break y continue", js: `
 let s = 0;
 for (let i = 0; i < 10; i++) { if (i % 2 === 0) continue; s += i; }

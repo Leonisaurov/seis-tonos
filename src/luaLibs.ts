@@ -43,16 +43,22 @@ export function installMath(I: LuaHost): LuaTable {
   put("ceil", (args) => [floatToIntResult(Math.ceil(checkNumber(args, 1, "ceil", I)))]);
   put("floor", (args) => [floatToIntResult(Math.floor(checkNumber(args, 1, "floor", I)))]);
   put("fmod", (args) => {
-    const a = checkInteger(args, 1, "fmod", I);
-    const b = checkInteger(args, 2, "fmod", I);
-    if (typeof a === "bigint" && typeof b === "bigint") {
-      if (b === 0n) argError(2, "fmod", "zero");
-      return [intVal(BigInt.asIntN(64, a % b))];
+    // El binario usa `luaL_checknumber`: `math.fmod(2.5, 1)` es 0.5. Aquí se
+    // pedían ENTEROS, así que el prelude (`J.mod`) no podía usarlo con dobles y
+    // el intérprete se separaba del Lua oficial.
+    const ra = checkNumber(args, 1, "fmod", I);
+    const rb = checkNumber(args, 2, "fmod", I);
+    // `checkNumber` ya convierte a `number`, así que el canal de origen se mira
+    // en los argumentos crudos. Con los DOS del canal entero la cuenta es exacta
+    // en bigint, como el int64 del binario; con alguno doble, `%` de JavaScript
+    // es el resto TRUNCADO, igual que `fmod`.
+    const ia = args[0], ib = args[1];
+    if (typeof ia === "bigint" && typeof ib === "bigint") {
+      if (ib === 0n) argError(2, "fmod", "zero");
+      return [intVal(BigInt.asIntN(64, ia % ib))];
     }
-    const x = I.toNum(a);
-    const y = I.toNum(b);
-    if (y === 0) argError(2, "fmod", "zero");
-    return [x % y];
+    if (rb === 0) argError(2, "fmod", "zero");
+    return [ra % rb];
   });
   put("modf", (args) => {
     const x = checkNumber(args, 1, "modf", I);

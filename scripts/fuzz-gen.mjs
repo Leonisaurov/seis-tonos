@@ -529,10 +529,15 @@ export class Generador {
     const c = this.nombreBase("c");
     const lim = this.r.entre(1, 4);
     this.push(`let ${c} = 0;`);
-    this.marco[this.marco.length - 1].vars.push({ n: c, t: "num", asignable: true });
+    // El contador NO es asignable: la guarda del bucle es `c < lim` y el cuerpo
+    // sólo hace `c++` (lo escribe este método, no el generador de sentencias).
+    // Si el cuerpo pudiera tocarlo —`--c` en una actualización o `c = Math.max(…)`—
+    // el bucle no terminaba en NINGÚN motor: `do { c++; … (--c == x) } while (c < 3)`
+    // se quedaba en 0 para siempre y el fuzzador lo apuntaba como `cuelga-ambos`.
+    this.marco[this.marco.length - 1].vars.push({ n: c, t: "num", asignable: false });
     this.push(`while (${c} < ${lim}) {`);
     this.nivel++;
-    this.marco.push({ vars: [{ n: c, t: "num", asignable: true }] });
+    this.marco.push({ vars: [{ n: c, t: "num", asignable: false }] });
     this.push(`${c}++;`);
     this.sentenciaAlazar(["log", "asig", "cadenas", "arreglos"]);
     if (this.r.prob(0.3)) this.push(`if (${c} === ${lim}) break;`);
@@ -544,10 +549,11 @@ export class Generador {
   sent_dowhile() {
     const c = this.nombreBase("c");
     this.push(`let ${c} = 0;`);
-    this.marco[this.marco.length - 1].vars.push({ n: c, t: "num", asignable: true });
+    // Igual que en `sent_while`: el cuerpo no puede tocar el contador.
+    this.marco[this.marco.length - 1].vars.push({ n: c, t: "num", asignable: false });
     this.push("do {");
     this.nivel++;
-    this.marco.push({ vars: [{ n: c, t: "num", asignable: true }] });
+    this.marco.push({ vars: [{ n: c, t: "num", asignable: false }] });
     this.push(`${c}++;`);
     this.sentenciaAlazar(["log", "arreglos", "cadenas", "decl", "asig"]);
     this.marco.pop();
@@ -746,7 +752,10 @@ export class Generador {
     const f = this.nombreBase("ar");
     const p = this.nombreBase("x");
     const cuerpoExpresion = this.r.prob(0.6);
-    const cuerpo = cuerpoExpresion ? this.E(this.r.pick(["num", "str", "any"]), 2) : `{ return ${this.E("num", 2)}; }`;
+    // El cuerpo de expresión va entre paréntesis SIEMPRE: `E("any")` puede dar
+    // un literal de objeto, y `(x) => { a: 1 }` es un bloque con una etiqueta
+    // (`do10: {...}` no es JavaScript válido), no un objeto.
+    const cuerpo = cuerpoExpresion ? `(${this.E(this.r.pick(["num", "str", "any"]), 2)})` : `{ return ${this.E("num", 2)}; }`;
     this.push(this.fin(`const ${f} = (${p}) => ${cuerpo};`));
     this.marco[this.marco.length - 1].vars.push({ n: f, t: "fn", asignable: false });
     const a = this.varDe("arr") ?? this.nueva("arr", this.arrLiteral());
@@ -907,7 +916,14 @@ export class Generador {
       return;
     }
     const op = this.r.pick(["indexOf", "lastIndexOf", "includes", "startsWith", "endsWith", "replace", "replaceAll", "search", "slice", "substring", "substr", "repeat", "concat"]);
-    if (op === "replace" || op === "replaceAll") {
+    if (op === "search") {
+      // `search` SIEMPRE convierte su argumento en una RegExp (también una
+      // cadena): con un objeto daba «[object Object]» como patrón, que es una
+      // clase de caracteres, y con un patrón con metacaracteres el prelude no
+      // puede responder (los regex están fuera del modelo, `esPatronCrudo`).
+      // Un literal sin metacaracteres se busca igual como texto.
+      this.push(this.fin(`console.log(${s}.search(${JSON.stringify(this.r.pick(["a", "l", " ", "ab"]))}));`));
+    } else if (op === "replace" || op === "replaceAll") {
       this.push(this.fin(`console.log(${s}.${op}(${JSON.stringify(this.r.pick(["a", " ", "l", "ó"]))}, ${JSON.stringify(this.r.pick(["X", "$&!", "-"]))}));`));
     } else if (op === "repeat") {
       this.push(this.fin(`console.log(${s}.repeat(${this.r.entre(0, 3)}));`));
