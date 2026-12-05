@@ -18,11 +18,11 @@ Sitio estático de **tres páginas escritas en Lua** (`lua/indice.lua`, `lua/pag
 | --- | --- | --- |
 | `site/` | `scripts/build-site.mjs` | no (ignorado) |
 | `public/lua/page.js` + `lua/runtime.lua` | `scripts/build-client.mjs` | no |
-| `src/luaSources.ts` | `scripts/embed-lua.mjs` | sí |
+| `src/luaSources.ts` | `scripts/embed-lua.mjs` | no (ignorado) |
 
-`src/luaSources.ts` hoy no lo importa ningún script (todos leen `lua/` del disco), pero se
-regenera igual tras tocar un `.lua`. **Nunca copies estos generados entre árboles**: se
-reconstruyen con `npm run site:js`.
+`src/luaSources.ts` hoy no lo importa ningún script (todos leen `lua/` del disco) y está
+ignorado: se regenera igual, pero no ensucia el diff. **Nunca copies estos generados entre
+árboles**: se reconstruyen con `npm run site:js`.
 
 ## Arranque y comandos
 
@@ -30,13 +30,16 @@ Node ≥ 22.18 (los scripts importan `.ts` directamente); no hay dependencias de
 se hace `pnpm install --frozen-lockfile` sólo para fijar la versión de pnpm.
 
 ```bash
-npm run dev        # build-site --js + serve en http://127.0.0.1:8123/
+npm run dev        # build-client → build-site --js → serve en :8123
 npm run serve      # sirve site/ (no regenera)
+npm run build      # audio si falta, paquete, check-lua y site/ listo
+npm run typecheck  # tsc -p tsconfig.json (0 errores; sólo tipos)
 npm run site:js    # build-client → embed-lua → build-site --js
 npm run site       # variante estática sin <script>
 npm run check      # suites sin navegador (NO incluye check-client)
 npm run check:rapida  # sólo check-lua
 npm run audio      # regenera los 67 WAV (~5 min)
+npm run audio -- --si-faltan  # sólo si falta alguno (lo que hace `build`)
 npm run publish    # genera y empuja gh-pages (worktree .gh-pages/)
 npm run publish:static
 ```
@@ -44,8 +47,8 @@ npm run publish:static
 - **Orden que importa**: tras editar `lua/*.lua`, `client/*.lua` o `src/*.ts`, corre
   `npm run site:js`. `build-client` tiene que ir antes de `build-site` porque este último
   lee `lua/runtime.lua` para decidir si la página lleva el paquete.
-- En un árbol recién clonado `npm run dev` falla (`build-site.mjs --js` exige
-  `public/lua/page.js`): ejecuta antes `npm run client`.
+- `dev` y `check` empiezan generando `public/lua/page.js`: un clon recién hecho
+  funciona sin pasos previos.
 - Las suites diferenciales necesitan Lua 5.4:
   `LUA_BIN=/usr/bin/lua5.4` o `~/.cache/lua/lua-5.4.7/src/lua`.
 - `node scripts/serve.mjs [puerto]`; por defecto 8123.
@@ -60,11 +63,11 @@ una está declarada en el caso, no contada a ojo.
 | `npm run test:lua` | intérprete (walk-AST) contra Lua 5.4 oficial | 228 casos: 215 ✓, **13 skip** (`skip: true`, sólo los corre el traductor) |
 | `npm run test:js` | los mismos casos traducidos a JS | **223/223**, y **5 rechazos declarados** con `refuse` |
 | `npm run test:jsrt` | prelude `lua/jsrt.lua` (`J`) en Node vs Lua | 153 casos: **150 ✓ + 3 límites documentados** |
-| `npm run test:j2l` | JS → Lua contra **Node** y el **binario** de Lua | **35/35** (12 rechazos comprobados) |
-| `npm run test:dom` | puente de DOM con DOM de juguete; corre los `client/*.lua` reales | **15/15** |
+| `npm run test:j2l` | JS → Lua contra **Node** y el **binario** de Lua | **36/36** (12 rechazos comprobados) |
+| `npm run test:dom` | puente de DOM con DOM de juguete; corre los `client/*.lua` reales | **17/17** |
 | `npm run check:rapida` | HTML en los dos modos, presupuestos, CI | verde |
-| `npm run test:page` | Chromium real por CDP + sitio servido | **11 pruebas** |
-| `node scripts/audit.mjs` | 3 páginas × 4 anchos (1280/820/390/320) | 0 desbordes/contrastes |
+| `npm run test:page` | Chromium real por CDP + sitio servido | **12 pruebas** |
+| `node scripts/audit.mjs` | 3 páginas × 4 anchos (1280/820/390/320) × 2 temas | 0 desbordes/contrastes |
 | `npm run fuzz:j2l` | fuzzador diferencial JS → Lua | a mano; informe en `test-results/` |
 
 - Filtros de un solo caso: `--only=texto` en `test-lua` y `test-js`; argumento posicional en
@@ -87,14 +90,18 @@ una está declarada en el caso, no contada a ojo.
   `client.css()`, botón Sonar, botón Empezar, aviso de teclas, pie). **Si añades un séptimo
   sitio dependiente de JS, actualiza esa lista o `check-lua` falla.**
 - El paquete es **un archivo** (hoy 19 módulos enlazados); tope `TOPE_BYTES = 204_000` en
-  `check-lua.mjs` sobre 162 841 bytes / 38 370 gzip (159,0 / 37,5 KiB). Para subirlo hay que
-  decirlo en el commit.
+  `check-lua.mjs` sobre ~163 KiB / ~38,2 KiB gzip. Para subirlo hay que decirlo en el
+  commit.
 - 49 marcos del guqin y **98 zonas táctiles** (49 × 2 maquetas) en cantonés y guqin.
 - `public/audio`: máximo 90 WAV y 12 MiB (hoy 67 y 8,7 MiB); todos referenciados por el HTML.
+- `site/` lleva `robots.txt`, `favicon.svg`, `sitemap.xml` y `fonts/`; cada página enlaza
+  icono y `canonical`, y la barra de Android sigue el tema con el segundo `theme-color`.
+- Las dos tipografías (WOFF2 en `public/fonts`, copiadas al build) se sirven desde el
+  propio sitio. **Nada de `fonts.googleapis.com`/`gstatic`**: `check-lua` falla si vuelven.
 - `og:image` en las **tres** páginas: URL absoluta, 1200×630, `twitter:card`; el PNG de
   `public/` se comprueba leyendo su IHDR, no lo que devolvió el navegador.
 - En `.github/workflows`, un `name:` de paso con `: ` sin comillas rompe el job **en 0 s y sin
-  log**. `check-lua` revisa los 13 nombres; no lo quites.
+  log**. `check-lua` revisa el nombre de todos los pasos; no lo quites.
 
 ## Guqin y partitura
 

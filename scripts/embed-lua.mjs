@@ -2,8 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 
 /**
- * Embed lua/*.lua into src/luaSources.ts so the build scripts can run the
- * page without a filesystem. Run after editing any Lua file:
+ * Copia `lua/*.lua` a `src/luaSources.ts` como texto.
+ *
+ * Hoy **ningún script lo importa**: los builds leen `lua/` del disco, así que
+ * este archivo es una copia de cortesía que no se versiona (`.gitignore`) y no
+ * puede quedarse vieja en un diff. Si alguna vez el build quiere correr sin
+ * sistema de archivos, este es el archivo que lo permite.
+ *
  *   node scripts/embed-lua.mjs
  */
 const root = path.resolve(import.meta.dirname, "..");

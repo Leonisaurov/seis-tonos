@@ -276,6 +276,37 @@ if (!failures) {
     if (oidas.has(titulo)) fail(`${archivo}: repite el título de otra página («${titulo}»)`);
     oidas.add(titulo);
     if (!/og:image/.test(fija)) fail(`${archivo}: sin og:image`);
+    // Icóno, canonical y los dos `theme-color`: sin ellos el navegador pide un
+    // favicon que no existe y la barra de Android se queda clara sobre página
+    // oscura.
+    if (!/<link rel="icon" href="favicon\.svg" type="image\/svg\+xml">/.test(fija)) {
+      fail(`${archivo}: sin favicon SVG`);
+    }
+    // La tipografía se sirve desde el propio sitio (public/fonts): pedirla a
+    // Google rompería la promesa de «copiar y servir en cualquier parte».
+    if (/fonts\.googleapis\.com|fonts\.gstatic\.com/.test(fija)) {
+      fail(`${archivo}: pide tipografías a Google en vez de servirlas con el sitio`);
+    }
+    if (!/fonts\/instrument-sans-latin\.woff2/.test(fija)) {
+      fail(`${archivo}: el CSS no declara la tipografía autoalojada`);
+    }
+    if (!new RegExp(`<link rel="canonical" href="https://[^"]+/${archivo.replace(".", "\\.")}">`).test(fija)) {
+      fail(`${archivo}: sin canonical a su propia URL`);
+    }
+    if (!/<meta name="theme-color" media="\(prefers-color-scheme: dark\)"/.test(fija)) {
+      fail(`${archivo}: sin theme-color para el modo oscuro`);
+    }
+
+    // El marco accesible: un `<main>` y el enlace de salto que lleva a él.
+    if (!/<a class="salto" href="#contenido">Saltar al contenido<\/a>/.test(fija)) {
+      fail(`${archivo}: sin enlace de salto al contenido`);
+    }
+    if (!/<main id="contenido"/.test(fija)) fail(`${archivo}: sin <main id="contenido">`);
+    // El chino va con `lang="zh"`: un lector con voz española no puede leerlo.
+    const hanzi = [...fija.matchAll(/<span class="[^"]*hanzi[^"]*"[^>]*>/g)];
+    for (const m of hanzi) {
+      if (!/ lang="zh"/.test(m[0])) fail(`${archivo}: un .hanzi sin lang="zh": ${m[0]}`);
+    }
 
     // El guqin tocable: 49 marcos, 49 enlaces a WAV, los dos dibujos.
     if (chunk === "pagina-guqin.lua" || chunk === "page.lua") {
@@ -400,14 +431,14 @@ if (!failures) {
       }
     })(pkgDir, "");
     const bytes = paquetes.reduce((t, f) => t + fs.statSync(path.join(pkgDir, f)).size, 0);
-    // Tope del bundle: 204 KB crudos sobre ~144,8 KB de hoy (recorte por defecto).
+    // Tope del bundle: 204 KB crudos sobre ~163 KB de hoy (recorte por defecto).
     // Estaba en 200 KB (sobre ~183 KB) hasta que el `<close>` aplazado de las
     // corrutinas se arregló: la regla nueva son ~3,5 KB de código y ~1,8 de
     // comentario en `luaHost`/`luaLibs`/`stdlib`/`luaValues`, que se van todos al
     // paquete porque el navegador recibe esos cuatro archivos enteros. El arreglo
     // se puede medir en `node scripts/test-lua.mjs`. Después, el minificador pasó a
-    // ser el default del build y devolvió el margen: hoy sobran ~59 KB. Si se
-    // quiere el paquete legible, `SEIS_TONOS_MINIFY=0` (222,1 KB, por encima del
+    // ser el default del build y devolvió el margen: hoy sobran ~41 KB. Si se
+    // quiere el paquete legible, `SEIS_TONOS_MINIFY=0` (~249 KB, por encima del
     // tope: es para leer, no para publicar).
     const TOPE_BYTES = 204_000;
     // Tope de archivos: el paquete se sirve entero en UN archivo, que es lo que se
@@ -430,9 +461,9 @@ if (!failures) {
 
     // ------------------------------------------- ¿la misma página en los dos modos?
     //
-    // Apagar el JavaScript no puede cambiar la página: solo los cinco sitios que
+    // Apagar el JavaScript no puede cambiar la página: solo los seis sitios que
     // preguntan `client.enabled()`. Esta prueba es la que evita que alguien añada
-    // un sexto sitio dependiente de JS y la versión estática se quede atrás.
+    // un séptimo sitio dependiente de JS y la versión estática se quede atrás.
   const sinJs = normalizar(staticHtml);
     const conJs = normalizar(liveHtml);
     if (sinJs !== conJs) {
@@ -448,8 +479,38 @@ if (!failures) {
   }
 }
 
-// ------------------------------------------------------- los trabajos de CI
+// ----------------------------------------- lo que se publica junto a la página
+//
+// El árbol tiene `robots.txt` y un favicon, pero lo que se sirve es `site/`, que
+// se genera. Copiarlos es una línea de `build-site.mjs`: si alguien la quita, el
+// navegador pide `/favicon.ico` y recibe 404 sin que nada lo diga.
+{
+  const build = fs.readFileSync(path.join(root, "scripts", "build-site.mjs"), "utf8");
+  if (!/robots\.txt/.test(build)) {
+    fail("build-site.mjs no copia robots.txt: el sitio publicado pierde la regla");
+  }
+  if (!/favicon\.svg/.test(build)) {
+    fail("build-site.mjs no copia el favicon: el navegador pedirá un icono que no existe");
+  }
+  if (!/sitemap\.xml/.test(build)) {
+    fail("build-site.mjs no genera sitemap.xml: el sitio publicado no lo tiene");
+  }
+  if (!fs.existsSync(path.join(root, "public", "robots.txt"))) {
+    fail("falta public/robots.txt");
+  }
+  if (!fs.existsSync(path.join(root, "public", "favicon.svg"))) {
+    fail("falta public/favicon.svg (lo enlaza cada página)");
+  }
+  // Las fuentes se sirven desde el sitio: si no están, la página se queda con
+  // `system-ui` y nadie se enteraría (el CSS no falla, simplemente no carga).
+  for (const f of ["instrument-sans-latin.woff2", "bricolage-grotesque-latin.woff2"]) {
+    if (!fs.existsSync(path.join(root, "public", "fonts", f))) {
+      fail(`falta public/fonts/${f} (el CSS lo declara con @font-face)`);
+    }
+  }
+}
 
+// ------------------------------------------------------- los trabajos de CI
 // Un `name:` de paso con «: » sin comillas no parece YAML roto a simple vista,
 // pero lo es: `name: prelude J: los programas, en Node` se lee como un mapa
 // anidado y GitHub no llega ni a arrancar el trabajo (falla en 0 s y sin log).

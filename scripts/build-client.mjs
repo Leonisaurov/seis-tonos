@@ -303,9 +303,9 @@ fs.mkdirSync(outDir, { recursive: true });
 const destino = path.join(outDir, "page.js");
 /**
  * El paquete sale **recortado** por defecto: `scripts/minify.mjs` lo hace sobre su
- * propio lexer y no sobre expresiones regulares. Da 191,8 KiB → ~119 KiB, y ese
- * margen es lo que permite seguir añadiendo programas de Lua a la página sin tocar
- * el tope de 200 000 bytes.
+ * propio lexer y no sobre expresiones regulares. Hoy ronda 250 KiB → ~163 KiB, y
+ * ese margen es lo que permite seguir añadiendo programas de Lua a la página sin
+ * tocar el tope (`TOPE_BYTES = 204_000` en `scripts/check-lua.mjs`).
  *
  * `SEIS_TONOS_MINIFY=0` lo devuelve legible, que es lo que quieres cuando tienes
  * que leer lo que se mandó al navegador. En los dos casos es UN archivo: se

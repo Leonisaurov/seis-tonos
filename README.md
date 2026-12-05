@@ -68,10 +68,12 @@ public/lua/        el paquete traducido, enlazado en un solo archivo (generado)
 ```
 
 No hay servidor propio: **no hace falta**. `scripts/build-site.mjs` renderiza la página
-ejecutando el Lua y deja en `site/` exactamente lo que se sirve. `src/luaSources.ts` es
-un archivo **generado** que copia el texto de `lua/*.lua` para que esos scripts corran
-sin sistema de archivos; si editas un `.lua`, vuelve a ejecutar `npm run embed`. Lo
-mismo `lua/runtime.lua` y `public/lua/page.js`, que produce `npm run client`.
+ejecutando el Lua —leyendo `lua/` del disco— y deja en `site/` exactamente lo que se
+sirve. `src/luaSources.ts` es una copia **generada** del texto de `lua/*.lua` que hoy
+**no importa ningún script**: se deja como puente para un build sin sistema de
+archivos, pero no se versiona (está en `.gitignore`), así que nunca se queda vieja en
+el repo. Lo que sí se produce en cada build es `lua/runtime.lua` y `public/lua/page.js`,
+que genera `npm run client`; los dos también están ignorados y se reconstruyen.
 
 Y hay **dos traductores**, no uno. `src/emit.ts` va de Lua a JavaScript (es el
 que produce el paquete de la página); `src/jsToLua.ts` va de JavaScript a Lua, sobre
@@ -102,14 +104,20 @@ pnpm install
 npm run dev        # genera site/ y lo sirve en http://127.0.0.1:8123/
 ```
 
+`dev` y `check` generan antes el paquete traducido (`public/lua/page.js` y
+`lua/runtime.lua`), así que funcionan en un clon recién hecho. Los dos archivos
+están ignorados por git: se reconstruyen, no se copian.
+
 Otros comandos:
 
 ```bash
-npm run check      # analiza los Lua y comprueba el HTML en los dos modos
-npm run embed      # regenera src/luaSources.ts desde lua/
-npm run audio      # reescribe public/audio/*.wav (unos 5 min)
-npm run client     # traduce client/*.lua y enlaza public/lua/page.js
-npm run serve      # sirve site/ sin regenerarlo
+npm run check        # analiza los Lua y comprueba el HTML en los dos modos
+npm run typecheck    # tipos de src/*.ts (tsc --noEmit)
+npm run embed        # regenera src/luaSources.ts desde lua/ (ignorado)
+npm run audio        # reescribe public/audio/*.wav (unos 5 min)
+npm run client       # traduce client/*.lua y enlaza public/lua/page.js
+npm run build        # audio si falta, paquete, comprobación y site/ listo
+npm run serve        # sirve site/ sin regenerarlo
 ```
 
 Para generar las dos variantes a mano:
@@ -126,10 +134,11 @@ npm run test:lua   # 228 casos diferenciales contra el Lua 5.4 oficial (13 omiti
 npm run test:js    # los mismos casos, traducidos a JavaScript (223/223)
 npm run test:dom   # el puente de DOM contra un DOM de juguete, sin navegador
 npm run test:jsrt  # el prelude `J`: los mismos programas, en Node y en Lua
-npm run test:j2l   # 35 casos JS → Lua (rechazos comprobados + salida idéntica)
+npm run test:j2l   # 36 casos JS → Lua (rechazos comprobados + salida idéntica)
 npm run fuzz:j2l   # fuzzador diferencial JS → Lua (semilla, delta-debugging)
 npm run test:page  # Chromium real, con gestos que el navegador acepta
-npm run check      # todas las suites sin navegador (~13 s)
+npm run audit      # maquetación y contraste: 3 páginas × 4 anchos × 2 temas
+npm run check      # todas las suites sin navegador (~20 s)
 npm run check:rapida  # sólo la página, en los dos modos
 ```
 
@@ -146,8 +155,9 @@ en el dedo de alguien. Los topes están a ~5× sobre lo medido.
 comprobar que el barrido suena, porque el navegador solo deja reproducir audio tras
 un gesto verdadero.
 
-`npm run check` corre todas las suites de arriba y luego la página. En la página
-falla si la versión estática lleva una etiqueta `<script>`, si la
+`npm run check` corre todas las suites de arriba **sin navegador** (la de la
+página es `test:page`) y comprueba el HTML de las tres páginas en los dos modos.
+Falla si la versión estática lleva una etiqueta `<script>`, si la
 versión en vivo lleva más de una, si faltan los seis tonos o los doce contornos, si
 el paquete traducido pasa de su presupuesto, o si las dos variantes dejan de ser
 **la misma página** fuera de los seis sitios que preguntan a `client.enabled()`.

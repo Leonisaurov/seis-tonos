@@ -10,9 +10,9 @@
   },
   "packageManager": "pnpm@12.21.0",
   "scripts": {
-    "dev": "node scripts/build-site.mjs --js && node scripts/serve.mjs",
+    "dev": "node scripts/build-client.mjs && node scripts/build-site.mjs --js && node scripts/serve.mjs",
     "serve": "node scripts/serve.mjs",
-    "check": "node scripts/test-lua.mjs && node scripts/test-js.mjs && node scripts/test-jsrt.mjs && node scripts/test-j2l.mjs && node scripts/test-dom.mjs && node scripts/check-lua.mjs",
+    "check": "node scripts/build-client.mjs && node scripts/test-lua.mjs && node scripts/test-js.mjs && node scripts/test-jsrt.mjs && node scripts/test-j2l.mjs && node scripts/test-dom.mjs && node scripts/check-lua.mjs",
     "check:rapida": "node scripts/check-lua.mjs",
     "embed": "node scripts/embed-lua.mjs",
     "audio": "node scripts/build-audio.mjs",
@@ -28,11 +28,11 @@
     "build": "node scripts/build-audio.mjs --si-faltan && node scripts/build-client.mjs && node scripts/embed-lua.mjs && node scripts/check-lua.mjs && node scripts/build-site.mjs --js",
     "test:j2l": "node scripts/test-j2l.mjs",
     "test:jsrt": "node scripts/test-jsrt.mjs",
-    "fuzz:j2l": "node scripts/fuzz-j2l.mjs --prueba",
-    "minify": "node scripts/minify.mjs public/lua/page.js",
     "audit": "node scripts/audit.mjs",
     "check-qin": "node scripts/check-qin.mjs",
     "check-audio": "python3 scripts/check-audio.py",
+    "fuzz:j2l": "node scripts/fuzz-j2l.mjs --prueba",
+    "minify": "node scripts/minify.mjs public/lua/page.js",
     "typecheck": "tsc -p tsconfig.json"
   },
   "devDependencies": {
