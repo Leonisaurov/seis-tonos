@@ -71,9 +71,12 @@ const TOPES = {
   // volver a cargar). Ver el comentario del bloque 6 sobre el contador.
   store: 500,
   storeBloqueado: 400, // medido 50: una tecla con localStorage lanzando SecurityError
-  juego: 2000, // medido 771: empezar, caer hasta la primera nota (25 cuadros) y una tecla
-  olvido: 2000, // medido 437: ~23 cuadros con la pista entera viva, 19 pasos por cuadro
-  juegoMovil: 2600, // medido 798: empezar y tocar la calle con el dedo, sin teclado
+  // El juego va a 62 fotogramas por segundo (`timer.frame`), no a los 17 de un
+  // `timer.every(60)`: el mismo tiempo de espera cuesta 3,6× más pasos, y eso es
+  // justo lo que se quería (las notas se mueven, no saltan).
+  juego: 4500, // medido 2138: empezar, caer hasta la primera nota (~1,5 s) y una tecla
+  olvido: 3000, // medido 1469: 1,4 s de pista viva, ~17 pasos por fotograma
+  juegoMovil: 4500, // medido 2264: empezar y tocar la calle con el dedo, sin teclado
 };
 
 /**

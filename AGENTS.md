@@ -229,7 +229,8 @@ Tablas globales: `dom` (`query`, `all`, `create`, `body`, `point`, `on`, `ready`
 `active`, `hidden`, `selection`, `log`), cada elemento envuelto (`el:attr`, `el:closest`,
 `el:all`, `el:query`, `el:addClass`, `el:class`, `el:style`, `el:on`, `el:focus`,
 `el:click`, `el:scroll`, `el:box`, `el:dataset`), `timer` (`after`, `every`,
-`clear`), `sound` (`play`, `stop`, `playing`, `volume`: la misma pila de `Audio`
+`frame`, `clear`), `sound` (`play` —con volumen por nota opcional—, `stop`,
+`playing`, `volume`: la misma pila de `Audio`
 con los WAV existentes), `store` (`get`, `set`, `remove`, `clear`: localStorage, y
 ninguno lanza nunca — si el navegador lo bloquea, `get` da nil y los demás no
 hacen nada) y `win`/`ventana`.
@@ -333,11 +334,14 @@ hacen nada) y `win`/`ventana`.
 
 - `node scripts/test-dom.mjs` — DOM de juguete (elementos, burbujeo de eventos,
   reloj falso, `Audio`, `localStorage`) e instala el puente de verdad sobre un
-  `LuaHost`. Corre los `client/*.lua` traducidos (13 casos, ~3.900 pasos): el
-  barrido de 7 cuerdas, el botón Sonar y el juego de notas —tecla, nota que se
-  pasa y **toque en una calle**— se comprueban aquí sin abrir navegador. El motor
-  de selectores es un subconjunto (compuestos y descendientes) y **dice** cuando
-  un selector no lo entiende, en vez de fallar en silencio.
+  `LuaHost`. Corre los `client/*.lua` traducidos (14 casos, ~12.300 pasos): el
+  barrido de 7 cuerdas, el botón Sonar, el juego de notas —tecla, nota que se
+  pasa (y suena), **toque en una calle**— y que `teclas.lua` y `ritmo.lua` no se
+  pisen (una sola reproducción por tecla durante la partida). El reloj de juguete
+  trae `requestAnimationFrame` **de un solo disparo** (con `cada` duplicaba la
+  cola y no terminaba) y `avanzar` tiene tope de vueltas. El motor de selectores
+  es un subconjunto (compuestos y descendientes) y **dice** cuando un selector no
+  lo entiende, en vez de fallar en silencio.
 - Cada caso de `test-dom.mjs` y cada interacción de `check-client.mjs` llevan
   **presupuesto de pasos** (`H.steps`, acumulado, así que se mide la diferencia
   entre dos lecturas). Los topes van con el número medido en el comentario y con
@@ -709,6 +713,27 @@ recortado es idéntica, y que los dos **se ejecutan igual** en un `vm`.
   - **Una nota resuelta no se cuenta dos veces**: `fallar` sale si `n.hecha`.
     Sin eso, acertar la primera y dejar pasar el resto daba 9 fallos en una pieza
     de 9 notas.
+  - **El tablero se anima con `timer.frame`, no con `timer.every(60)`**: lo
+    segundo daba 16 fotogramas por segundo y las notas caían a saltos de 12 px;
+    medido en Chromium, con fotograma van a 62 fps, 16,7 ms por fotograma y un
+    salto máximo de 4 px. El reloj de la partida es el tiempo REAL que pasa
+    `timer.frame`, no una suma de 60: si la pestaña se atasca, al volver está
+    donde debe (medido: 1 000 ms de reloj por 1 000 ms de pared). El puente
+    estrena `timer.frame(fn)`, con id negativo para no chocar con los de
+    `setTimeout`, y `timer.clear` cancela también el `requestAnimationFrame` en
+    vuelo.
+  - **`sound.play(url, volumen)`**: el volumen por nota va en la misma llamada.
+    `sound.volume` es global y actúa sobre el reproductor que ya suena, así que
+    llamarlo después de `play` suavizaba la nota siguiente en vez de ésta (era
+    lo que decía el comentario de la racha y no hacía).
+  - **Las teclas `1`–`7` son del juego mientras hay partida**: `client/teclas.lua`
+    las guarda con `dom.query(".rcaja.juego") ~= nil`. Sin eso sonaban dos veces
+    (un `play` por programa) y la tecla movía la cuerda y el punto del guqin.
+  - **La nota que se pasa también suena**: `fallar` reproduce su WAV, que es lo
+    que promete el texto de la página. Estuvo mudo y sólo sonaba al pulsar.
+  - Tolerancia del golpe: ±240 ms efectivos, medido golpeando con desfases de
+    −400 a 300 ms. La ventana es holgada a propósito (aprender la melodía), pero
+    un golpe en vacío cuenta como fallo.
 - La llave es `lua/client.lua`: `enabled()`, `head()` (la única `<script>` del
   documento), `css()` (lo que no tiene sentido en la versión estática) y
   `summary()` (el pie de página dice de dónde sale el JS).

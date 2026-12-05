@@ -470,6 +470,18 @@ function crearReloj() {
     },
     clearTimeout: (clave) => programados.delete(clave),
     clearInterval: (clave) => programados.delete(clave),
+    // `timer.frame` del puente usa `requestAnimationFrame` si está: aquí se
+    // simula con el mismo reloj falso, a 16 ms por fotograma y con el instante
+    // del fotograma como argumento, que es lo que espera el programa del juego.
+    // De UN solo disparo, como el del navegador: el puente vuelve a pedir el
+    // siguiente al terminar, y dejarlo con `cada` duplicaba la cola en cada
+    // fotograma hasta no terminar nunca.
+    requestAnimationFrame: (fn) => {
+      const clave = id++;
+      programados.set(clave, { en: ahora + 16, fn: () => fn(ahora), cada: 0 });
+      return clave;
+    },
+    cancelAnimationFrame: (clave) => programados.delete(clave),
     addEventListener: (t, f) => {
       if (!win._listeners.has(t)) win._listeners.set(t, []);
       win._listeners.get(t).push(f);
@@ -506,7 +518,9 @@ function crearReloj() {
   };
   win.avanzar = (ms) => {
     const hasta = ahora + ms;
+    let vueltas = 0;
     for (;;) {
+      if (++vueltas > 200000) throw new Error("avanzar no termina: probablemente un timer que se reprograma sin fin");
       let siguiente = null;
       for (const [clave, t] of programados) {
         if (t.en <= hasta && (siguiente === null || t.en < programados.get(siguiente).en)) siguiente = clave;
@@ -1038,6 +1052,76 @@ await prueba("el barrido de client/barrido.lua", async (doc, win) => {
   porQue: "el caso entero son carga + 9 eventos + 7 temporizadores, todos de coste fijo (medida base: 194 pasos)",
 });
 
+/*
+ * Los dos programas de teclado conviven en `guqin.html`: `client/teclas.lua`
+ * (las cuerdas al aire con `1`–`7`) y `client/ritmo.lua` (el juego). Durante una
+ * partida la tecla es del juego; fuera, del instrumento. Sin la guarda sonaba
+ * dos veces —una por programa— y además la tecla movía la cuerda del guqin, que
+ * el juego no debe tocar.
+ */
+await prueba("teclas y juego no se pisan", async (doc, win) => {
+  globalThis.Audio = MiniAudio;
+  const caja = doc.createElement("div");
+  caja.className = "rcaja";
+  doc.body.append(caja);
+  const pista = doc.createElement("div");
+  pista.className = "rpista rpista-escalera enjuego";
+  const ficha = doc.createElement("a");
+  ficha.className = "rn rn-2";
+  ficha.setAttribute("data-c", "2");
+  ficha.setAttribute("data-t", "0");
+  pista.append(ficha);
+  doc.body.append(pista);
+  const radio = doc.createElement("input");
+  radio.setAttribute("name", "ritmo");
+  radio.setAttribute("value", "1");
+  radio.checked = true;
+  doc.body.append(radio);
+  const boton = doc.createElement("button");
+  boton.className = "rplay";
+  doc.body.append(boton);
+  for (const clase of ["rv-ok", "rv-miss", "rv-racha", "rv-mejor"]) {
+    const b = doc.createElement("b");
+    b.className = `rv ${clase}`;
+    b.textContent = "0";
+    doc.body.append(b);
+  }
+  const aviso = doc.createElement("p");
+  aviso.className = "rsilencio";
+  doc.body.append(aviso);
+  const letrero = doc.createElement("span");
+  letrero.className = "qin-estado";
+  letrero.textContent = "1 · 4";
+  doc.body.append(letrero);
+
+  // Primero el instrumento: fuera del juego la tecla 2 toca la cuerda 2.
+  const teclas = fs.readFileSync(path.resolve(import.meta.dirname, "../client/teclas.lua"), "utf8");
+  await correr(teclas, doc, win);
+  const antesFuera = MiniAudio.suenan.length;
+  win.dispatch("keydown", { key: "2", target: doc.body });
+  igual(letrero.textContent, "2 · 4", "fuera del juego la tecla mueve la cuerda del guqin");
+  if (MiniAudio.suenan.length !== antesFuera + 1) throw new Error("fuera del juego la tecla no sonó una vez");
+
+  // Y el juego encima, con una partida en marcha.
+  const ritmo = fs.readFileSync(path.resolve(import.meta.dirname, "../client/ritmo.lua"), "utf8");
+  await correr(ritmo, doc, win);
+  caja.rect = { left: 0, top: 0, right: 490, bottom: 378, x: 0, y: 0, width: 490, height: 378 };
+  boton.dispatchEvent(new MiniEvent("click", { target: boton }));
+  win.avanzar(1500); // reloj 0: la nota (cuerda 2, t=0) está en la línea
+  const antesJuego = MiniAudio.suenan.length;
+  win.dispatch("keydown", { key: "2", target: doc.body });
+  // Una sola reproducción: la del juego. Antes sonaban dos (juego + teclas).
+  const nuevas = MiniAudio.suenan.slice(antesJuego);
+  igual(nuevas.length, 1, "durante la partida la tecla suena una sola vez");
+  igual(nuevas[0], "qin-2-4.wav", "y suena la cuerda de la nota");
+  igual(letrero.textContent, "2 · 4", "el juego no mueve el letrero del guqin");
+  igual(domTexto(doc, ".rv-ok"), "1", "y la nota cuenta como acierto");
+  return "la tecla es del juego dentro de la partida y del instrumento fuera";
+}, {
+  pasos: 3000,
+  porQue: "dos programas cargados, una tecla de cada uno y el fotograma del juego; medido 812 con margen para que quepa un cambio de programa",
+});
+
 await prueba("el botón Sonar de client/partitura.lua", async (doc, win) => {
   globalThis.Audio = MiniAudio;
   /*
@@ -1238,10 +1322,15 @@ await prueba("el juego de notas de client/ritmo.lua", async (doc, win) => {
   // tolerancia pasa a fallo por sí sola, sin tocar nada.
   const antesOlvido = H.steps;
   win.avanzar(1000);
-  presupuesto("mil ms de tablero (17 cuadros)", H.steps - antesOlvido, 3000,
-    "medido 624: diecisiete cuadros de ocho notas = 136 comparaciones, más el pintado cuando algo se pasó");
+  presupuesto("mil ms de tablero (62 fotogramas)", H.steps - antesOlvido, 3600,
+    "medido 1065: sesenta y dos fotogramas de ocho notas = 496 comparaciones, más el pintado cuando algo se pasó; es 3,6× lo que costaba con el reloj de 60 ms");
   const misses = Number(domTexto(doc, ".rv-miss"));
   if (misses < 2) throw new Error(`la nota que se pasó no contó como fallo (fallos ${misses})`);
+  // Y suena: el texto de la página promete que la nota fallada se oye igual que
+  // la acertada, y durante un tiempo no fue verdad (sólo sonaba al pulsar).
+  if (!MiniAudio.suenan.some((u) => u.includes("qin-3-4"))) {
+    throw new Error("la nota que se pasó no sonó: el tablero se queda mudo justo donde dice que no");
+  }
 
   // Fin de la pieza: la última nota vale t=7·620=4340 y el programa para cuando el
   // reloj pasa de t+tolerancia+500, es decir de 5080 (con 6100 ms de reloj falso).
@@ -1287,8 +1376,8 @@ await prueba("el juego de notas de client/ritmo.lua", async (doc, win) => {
 
   return `${mensaje} · mejor guardado ${guardado} · teclas, caída y toque sin trabajo vivo`;
 }, {
-  pasos: 10000,
-  porQue: "medido 5013 el caso entero; el doble, porque cada parcial lleva ya su propio margen encima",
+  pasos: 16000,
+  porQue: "medido 9624 el caso entero con el fotograma a 16 ms; queda ~1,6× de margen sobre la medida, que es lo que caza un bucle cuadrático sin fallar por una décima",
 });
 
 // ------------------------------------------------------------------ informe

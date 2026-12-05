@@ -360,8 +360,67 @@ export function installDom(H: LuaHost, options: DomOptions = {}) {
     }, ms);
     return [BigInt(id)];
   });
+  /*
+   * `timer.frame(fn)`: un bucle de fotograma, al ritmo del navegador
+   * (`requestAnimationFrame`, ~60 por segundo) y con los milisegundos
+   * transcurridos como argumento. Es lo que necesita una animación de verdad:
+   * `timer.every(60)` da 16 fotogramas por segundo y un objeto que cae a saltos
+   * de 12 px, que es como no se juega.
+   *
+   * El id es **negativo** para no chocar con los de `setTimeout`/`setInterval`
+   * (son contadores distintos del navegador y sus números se pisan): `timer.clear`
+   * mira el signo. Al cancelar no se llama a `cancelAnimationFrame`: se quita del
+   * registro y el fotograma que estaba en vuelo sale en la primera comprobación,
+   * así no hay forma de cancelar el bucle de otro por un id repetido.
+   */
+  const frames = new Set<number>();
+  // El handle del fotograma que está en vuelo de cada bucle, para poder
+  // cancelarlo de verdad: si no, el `requestAnimationFrame` ya programado vuelve
+  // a entrar y el bucle renace después de `timer.clear`.
+  const pendingFrame = new Map<number, number>();
+  let frameSeq = 0;
+  H.setNative(timer, "frame", (a) => {
+    const id = ++frameSeq;
+    frames.add(id);
+    let inicio: number | null = null;
+    const programar = () => {
+      const w = win as unknown as { requestAnimationFrame?: (cb: (t: number) => void) => number };
+      if (typeof w.requestAnimationFrame === "function") pendingFrame.set(id, w.requestAnimationFrame(paso));
+      else pendingFrame.set(id, win.setTimeout(() => paso(Date.now()), 16) as unknown as number);
+    };
+    function paso(t: number) {
+      if (!frames.has(id)) return;
+      const ahora = typeof t === "number" && Number.isFinite(t) ? t : Date.now();
+      if (inicio === null) inicio = ahora;
+      try {
+        H.beginRun(4000);
+        // `frame(fn)`: el callback es el PRIMER argumento (en `after`/`every`
+        // hay dos, el retardo delante, y por eso allí es `a[1]`).
+        H.callAll(a[0], [ahora - inicio]);
+      } catch (err) {
+        frames.delete(id);
+        console.error("[lua] error en timer.frame:", (err as Error)?.message ?? err);
+        return;
+      }
+      if (frames.has(id)) programar();
+    }
+    programar();
+    return [BigInt(-id)];
+  });
   H.setNative(timer, "clear", (a) => {
     const id = Number(H.toNum(a[0] ?? null));
+    if (id < 0) {
+      const bucle = -id;
+      frames.delete(bucle);
+      const handle = pendingFrame.get(bucle);
+      if (handle !== undefined) {
+        pendingFrame.delete(bucle);
+        const w = win as unknown as { cancelAnimationFrame?: (h: number) => void };
+        if (typeof w.cancelAnimationFrame === "function") w.cancelAnimationFrame(handle);
+        win.clearTimeout(handle as unknown as number);
+      }
+      return [];
+    }
     win.clearTimeout(id);
     win.clearInterval(id);
     return [];
@@ -389,7 +448,11 @@ export function installDom(H: LuaHost, options: DomOptions = {}) {
     const url = asString(a[0]);
     const player = takePlayer();
     player.src = url;
-    player.volume = soundVolume;
+    // Volumen por nota opcional: `sound.play(url, 0.8)`. Hace falta porque
+    // `sound.volume` es global y se aplica al reproductor ya sonando: llamarlo
+    // después de `play` cambia la nota SIGUIENTE, no la que acaba de empezar.
+    const vol = a.length > 1 && a[1] !== null ? Math.min(1, Math.max(0, H.toNum(a[1]))) : soundVolume;
+    player.volume = vol;
     player.currentTime = 0;
     void player.play().catch(() => undefined);
     return [];

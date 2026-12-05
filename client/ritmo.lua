@@ -16,7 +16,6 @@
 ]]
 
 local CAIDA = 1500 -- ms que tarda una nota en recorrer el tablero
-local PASO = 60 -- el reloj avanza de 60 en 60 (16 cuadros por segundo)
 local TOLERANCIA = 240 -- ± ms para contar el golpe como acierto
 local CLAVE = "qin.ritmo.mejor"
 
@@ -86,6 +85,10 @@ local function fallar(n)
   if n.hecha then return end
   n.hecha = true
   marcar(n.el, "rperdida", 300)
+  -- La nota que se pasa suena igual que la acertada: es lo que promete el texto
+  -- de la página y lo que hace falta para aprenderse la melodía sin instrumento.
+  -- Pulsar en vacío ya sonaba; esto era lo único que se quedaba mudo.
+  sound.play("audio/qin-" .. tostring(n.c) .. "-4.wav")
   fallos = fallos + 1
   racha = 0
 end
@@ -93,12 +96,14 @@ end
 local function acertar(n, limpio)
   n.hecha = true
   marcar(n.el, "rgolpe", 260)
-  sound.play("audio/qin-" .. tostring(n.c) .. "-4.wav")
+  -- La racha larga no da puntos extra: da un ataque más suave, que es lo que
+  -- hace un intérprete cuando ya está dentro de la pieza. El volumen va en la
+  -- MISMA llamada que reproduce: `sound.volume` es global y actúa sobre el
+  -- reproductor que ya suena, así que llamarlo después suavizaba la nota
+  -- siguiente en vez de ésta.
+  sound.play("audio/qin-" .. tostring(n.c) .. "-4.wav", limpio and 0.85 or 1)
   aciertos = aciertos + 1
   racha = racha + 1
-  -- La racha larga no da puntos extra: da un ataque más suave, que es lo que
-  -- hace un intérprete cuando ya está dentro de la pieza.
-  sound.volume(limpio and 0.85 or 1)
   if aciertos > mejor then
     mejor = aciertos
     store.set(CLAVE, texto(mejor))
@@ -130,8 +135,14 @@ end
 
 local terminar -- asignada abajo: `cuadro` la llama al acabar la última nota
 
-local function cuadro()
-  reloj = reloj + PASO
+-- Un fotograma. `timer.frame` pasa los milisegundos REALES desde que empezó la
+-- partida, así que el reloj no se desvía aunque el navegador pierda cuadros (una
+-- pestaña ocupada, un móvil lento). Antes se sumaba 60 fijos con `timer.every`,
+-- y lo que se veía era la pieza a 16 fotogramas por segundo: las notas caían a
+-- saltos de 12 px. Un Guitar Hero se juega a 60.
+local function cuadro(ms)
+  local t = tonumber(ms)
+  if t ~= nil then reloj = -CAIDA + math.floor(t) end
   if caja ~= nil then caja:style("--reloj", texto(reloj)) end
   -- Lo que se pasó de la línea sin que nadie lo pulsara es un fallo. Se cuenta
   -- al pasar, una vez por nota, porque `hecha` lo impide.
@@ -236,7 +247,10 @@ local function empezar()
   aviso("")
   pintar()
   if caja ~= nil then caja:style("--reloj", texto(reloj)) end
-  cronometro = timer.every(PASO, cuadro)
+  -- El reloj de la partida es el del fotograma, no un contador de cuadros: si
+  -- una pestaña se atasca 200 ms, al volver el reloj está donde debe y no 200 ms
+  -- atrás. La tolerancia del golpe se mide contra ese mismo reloj.
+  cronometro = timer.frame(cuadro)
 end
 
 dom.ready(function()

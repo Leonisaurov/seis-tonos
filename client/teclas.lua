@@ -61,6 +61,12 @@ dom.ready(function()
     if destino and destino.tag == "input" then return end
     if destino and destino.tag == "textarea" then return end
 
+    -- Con el juego del tablero en marcha, las teclas `1`–`7` son del juego:
+    -- `client/ritmo.lua` las usa para golpear y reproduce él la cuerda. Sin esta
+    -- guarda sonaban dos veces (una por cada programa) y además la tecla movía
+    -- la cuerda y el punto del guqin, que es lo que el juego no debe tocar.
+    if dom.query(".rcaja.juego") ~= nil then return end
+
     local n = tonumber(k)
     if n ~= nil and n >= 1 and n <= 7 then
       cuerda = math.floor(n)
