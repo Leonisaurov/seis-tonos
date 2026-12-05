@@ -1,2 +1,4 @@
 User-agent: *
 Allow: /
+
+Sitemap: https://leonisaurov.github.io/seis-tonos/sitemap.xml

@@ -7,17 +7,17 @@ import { Interpreter } from "../src/interp.ts";
  * El sitio se sirve estático: los WAV son archivos, nunca se sintetizan al
  * pedir la página (eso tardaba 5 s y cortaba la petición).
  *
- * Uso: node scripts/build-audio.mjs
+ * Uso: node scripts/build-audio.mjs            (regenera todo, ~5 min)
+ *      node scripts/build-audio.mjs --si-faltan (solo si falta algún WAV)
+ *
+ * `--si-faltan` es el modo de `npm run build`: comprobar los 67 nombres es
+ * instantáneo y evita regenerar ocho segundos de audio por cada commit.
  */
 const root = path.resolve(import.meta.dirname, "..");
 const luaDir = path.join(root, "lua");
 const outDir = path.join(root, "public", "audio");
 
 fs.mkdirSync(outDir, { recursive: true });
-// Borra los WAV anteriores para no dejar restos de versiones viejas.
-for (const f of fs.readdirSync(outDir)) {
-  if (f.endsWith(".wav")) fs.unlinkSync(path.join(outDir, f));
-}
 
 const files = {};
 for (const name of fs.readdirSync(luaDir).filter((f) => f.endsWith(".lua"))) {
@@ -57,6 +57,23 @@ for (let c = 1n; c <= BigInt(STRINGS); c++) {
 }
 
 jobs.push(["pieza.wav", method(audio, "piece"), tones]);
+
+// Con `--si-faltan` basta con que estén todos los nombres: si faltan, se
+// regenera el juego entero (el sintetizador es determinista, así que el
+// resultado es el mismo archivo).
+if (process.argv.includes("--si-faltan")) {
+  const faltan = jobs.filter(([name]) => !fs.existsSync(path.join(outDir, name)));
+  if (faltan.length === 0) {
+    console.log(`  audio ya completo: ${jobs.length} WAV, no se regenera`);
+    process.exit(0);
+  }
+  console.log(`  faltan ${faltan.length} WAV: se regenera el audio entero`);
+}
+
+// Borra los WAV anteriores para no dejar restos de versiones viejas.
+for (const f of fs.readdirSync(outDir)) {
+  if (f.endsWith(".wav")) fs.unlinkSync(path.join(outDir, f));
+}
 
 let total = 0;
 for (const [name, fn, ...args] of jobs) {

@@ -96,7 +96,7 @@ end
 function indice.faltas()
   local cosas = {
     { "汉字", "hànzì", "Los caracteres por dentro: radicales, cuántos hay de verdad, y por qué «aprenderse 3.000» es una frase mal contada." },
-    { "平仄", "píngzěng", "El tono como material del verso: el pareado, el 近體詩, y por qué el cantonés conserva cosas que el mandarino ya no se oye a sí mismo." },
+    { "平仄", "píngzè", "El tono como material del verso: el pareado, el 近體詩, y por qué el cantonés conserva cosas que el mandarino ya no se oye a sí mismo." },
     { "文言", "wényán", "El chino clásico escrito: veinte caracteres que son un párrafo." },
     { "茶", "chá", "El té, pero por la parte que se puede comprobar: seis clases, qué les pasa con el agua." },
     { "易", "yì", "El 周易 y su vocabulario, sin prometer adivinación." },
@@ -142,6 +142,8 @@ function indice.render()
     activa = "inicio",
     pagina = "index.html",
     titulo = "Seis tonos — cultura china, empezando por el cantonés y el guqin",
+    imagenAlt =
+      "Seis líneas que suben, bajan o se mantienen: los contornos de los tonos del cantonés, con el título «Seis tonos».",
     descripcion =
       "Dos páginas hechas: los seis tonos del cantonés, con sus contornos y su audio, y el guqin tocable con su afinación, sus dos manos y su historia. Todo escrito en Lua, sin servidor.",
     cuerpo = table.concat({

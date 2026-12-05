@@ -129,7 +129,7 @@ end
 
 function guqin.partes()
   return table.concat({
-    '<div class="prosa"><p>La tabla es una sola pieza de madera (tradicionalmente 梧桐, firul), hueca por dentro, con la cara superior redonda y la inferior plana: cielo y tierra. Un metro veinticinco de largo, tres chi seis cun cinco fen, que la tradición lee como los 365 días del año. Las trece marcas de los armónicos son los doce meses más el intercalario. Los dos agujeros de salida se llaman estanque del dragón y pantano del fénix.</p></div>',
+    '<div class="prosa"><p>La tabla es una sola pieza de madera (tradicionalmente 梧桐, wútóng), hueca por dentro, con la cara superior redonda y la inferior plana: cielo y tierra. Un metro veinticinco de largo, tres chi seis cun cinco fen, que la tradición lee como los 365 días del año. Las trece marcas de los armónicos son los doce meses más el intercalario. Los dos agujeros de salida se llaman estanque del dragón y pantano del fénix.</p></div>',
     ficha({
       { "琴頭", "qítóu · la cabeza", "El extremo ancho, donde están las clavijas por debajo." },
       { "額", "é · la frente", "La parte plana de la cabeza, donde se escribe el nombre del instrumento." },
@@ -198,7 +198,7 @@ function guqin.anecdotas()
   return table.concat({
     '<div class="prosa">',
     "<h3>El que tocaba para uno solo</h3>",
-    "<p><b class=\"hanzi\">伯牙</b> tocaba y <b class=\"hanzi\">钟子期</b>, leñador, le entendía: «alto como las montañas», «amplio como el agua». Cuando子期 murió, 伯牙 rompió su qin: no había nadie a quien tocarle. Desde entonces <span class=\"hanzi\">知音</span>, «conocer el sonido», es la palabra para un amigo de verdad, y 《流水》 la pieza que lo cuenta.</p>",
+    "<p><b class=\"hanzi\">伯牙</b> tocaba y <b class=\"hanzi\">钟子期</b>, leñador, le entendía: «alto como las montañas», «amplio como el agua». Cuando 子期 murió, 伯牙 rompió su qin: no había nadie a quien tocarle. Desde entonces <span class=\"hanzi\">知音</span>, «conocer el sonido», es la palabra para un amigo de verdad, y 《流水》 la pieza que lo cuenta.</p>",
     "<h3>La madera que sonaba bien</h3>",
     "<p>Se cuenta que <b class=\"hanzi\">蔡邕</b>, oyendo crujir una leña en el fuego, reconoció madera de paulownia de buena calidad, la sacó de las llamas y hizo un instrumento al que quedó un extremo quemado. 《焦尾》 — cola quemada — sigue siendo nombre de qin, y la historia se usa para lo que vale más que su aspecto: un guqin viejo, apagado y con reparaciones, puede ser el mejor de la sala.</p>",
     "<h3>Lo que no se toca en público</h3>",
@@ -297,6 +297,8 @@ function guqin.render()
     activa = "guqin",
     pagina = "guqin.html",
     titulo = "El guqin — siete cuerdas, trece marcas, tres mil años",
+    imagenAlt =
+      "Gráfico con los seis contornos de tono del cantonés, la imagen que abre el sitio de Seis tonos.",
     descripcion =
       "El guqin tocable: pulsa las siete cuerdas y suenan, con su afinación, los tres timbres, qué hace cada mano, cómo se lee una partitura de 減字 y quién lo tocó.",
     -- El tablero del juego trae su CSS en `lua/ritmo.lua`: sin él las notas

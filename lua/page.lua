@@ -66,14 +66,18 @@ function page.head(o)
     '<meta property="og:image" content="https://leonisaurov.github.io/seis-tonos/og.png">',
     '<meta property="og:image:width" content="1200">',
     '<meta property="og:image:height" content="630">',
-    '<meta property="og:image:alt" content="Gráfico con los seis contornos de tono del cantonés: seis líneas que suben, bajan o se mantienen, cada una con su número y su forma.">',
+    '<meta property="og:image:alt" content="' .. esc(o.imagenAlt or "Gráfico con los seis contornos de tono del cantonés: seis líneas que suben, bajan o se mantienen, cada una con su número y su forma.") .. '">',
     '<meta property="og:url" content="https://leonisaurov.github.io/seis-tonos/' .. (o.pagina or "") .. '">',
     '<meta name="twitter:card" content="summary_large_image">',
     '<meta name="color-scheme" content="light dark">',
     '<meta name="theme-color" content="#eef0ea">',
-    '<link rel="preconnect" href="https://fonts.googleapis.com">',
-    '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>',
-    '<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..700&family=Instrument+Sans:wght@400..600&display=swap" rel="stylesheet">',
+    '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0d100e">',
+    '<link rel="icon" href="favicon.svg" type="image/svg+xml">',
+    '<link rel="canonical" href="https://leonisaurov.github.io/seis-tonos/' .. (o.pagina or "") .. '">',
+    -- Las dos tipografías viajan con el sitio (`public/fonts`, copiadas al
+    -- build): una página sin servidor no debería pedirle la letra a Google.
+    '<link rel="preload" href="fonts/instrument-sans-latin.woff2" as="font" type="font/woff2" crossorigin>',
+    '<link rel="preload" href="fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin>',
   }, "\n")
 end
 
@@ -104,6 +108,29 @@ end
 
 function page.styles()
   return [==[
+@font-face {
+  font-family: "Instrument Sans";
+  font-style: normal;
+  font-weight: 400 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url("fonts/instrument-sans-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Bricolage Grotesque";
+  font-style: normal;
+  font-weight: 400 700;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url("fonts/bricolage-grotesque-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 :root {
   --paper: #eef0ea;
   --surface: #fafbf6;
@@ -973,6 +1000,22 @@ footer strong { color: var(--ink-2); font-weight: 500; }
   font-weight: 400;
 }
 
+/* El enlace de salto sólo se ve al enfocarlo con el teclado. */
+.salto {
+  position: absolute;
+  left: 12px;
+  top: -60px;
+  z-index: 20;
+  padding: 10px 16px;
+  border-radius: 6px;
+  background: var(--ink);
+  color: var(--paper);
+  font: 500 14px/1.2 var(--display);
+  transition: top 120ms ease;
+}
+.salto:focus { top: 12px; }
+main:focus { outline: none; }
+
 .prosa { max-width: 64ch; }
 .prosa p { margin: 0 0 1.1em; }
 .prosa p:last-child { margin-bottom: 0; }
@@ -1387,11 +1430,14 @@ function page.words()
   }, "\n")
 end
 
+-- El pie es igual en las tres páginas: por eso no habla de programas concretos
+-- (la portada no tiene guqin) ni de piezas. El audio se sintetiza en el build,
+-- no lo sirve ningún servidor; decirlo al revés contradecía al índice y al README.
 function page.footer()
   return table.concat({
     '<footer class="wrap">',
     '<p><strong>Seis tonos del cantonés.</strong> ' .. esc(client.summary()) .. '</p>',
-    '<p>El audio de cada tono lo genera el servidor.</p>',
+    '<p>El audio de cada tono se sintetiza en el build; la página se sirve estática.</p>',
     '</footer>',
   }, "\n")
 end
@@ -1402,7 +1448,7 @@ end
 -- pasa su `cuerpo` y lo que quiera añadir de CSS; lo otro es idéntico en las tres,
 -- que es lo que permite seguir comparando byte a byte los dos modos.
 function page.doc(o)
-  return table.concat({
+  local html = table.concat({
     '<!doctype html>',
     '<html lang="es">',
     '<head>',
@@ -1416,12 +1462,19 @@ function page.doc(o)
     '</style>',
     '</head>',
     '<body>',
+    '<a class="salto" href="#contenido">Saltar al contenido</a>',
     page.masthead(o),
+    '<main id="contenido" tabindex="-1">',
     o.cuerpo,
+    '</main>',
     o.pie or page.footer(),
     '</body>',
     '</html>',
   }, "\n")
+  -- Los caracteres chinos van marcados con `lang="zh"` para que un lector de
+  -- pantalla no los lea con la fonética del español. Se hace aquí, en un solo
+  -- sitio, porque el marcado sale de tres archivos y con dos formas de comillas.
+  return (string.gsub(html, '(<[%w]+ class="[^"]*hanzi[^"]*")', '%1 lang="zh"'))
 end
 
 function page.render()

@@ -64,9 +64,39 @@ for (const f of fs.readdirSync(path.join(root, "public", "audio"))) {
 }
 
 // `og:image` apunta a /seis-tonos/og.png (páginas servidas bajo ese prefijo).
-for (const f of ["og.png", "favicon.svg"]) {
+// `robots.txt` y el favicon viajan igual: sin ellos, el sitio publicado pierde
+// una regla que el árbol sí tiene y el navegador pide un icono que no existe.
+for (const f of ["og.png", "favicon.svg", "robots.txt"]) {
   const p = path.join(root, "public", f);
   if (fs.existsSync(p)) fs.copyFileSync(p, path.join(out, f));
+  else if (f !== "robots.txt") console.error(`✗ falta public/${f}: la página lo referencia`);
+}
+
+// `sitemap.xml` sale de la misma lista de páginas que se acaba de escribir, así
+// que nunca lista una página que no existe. Sin `lastmod`: el build es
+// reproducible y una fecha de hoy cambiaría el archivo en cada ejecución.
+const SITIO = "https://leonisaurov.github.io/seis-tonos/";
+const urls = paginas
+  .map(([archivo]) => `  <url><loc>${SITIO}${archivo}</loc></url>`)
+  .join("\n");
+fs.writeFileSync(
+  path.join(out, "sitemap.xml"),
+  `<?xml version="1.0" encoding="UTF-8"?>\n` +
+    `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`,
+);
+
+// Las tipografías viajan con el sitio: sin esto, el navegador pediría las
+// fuentes a Google, que es justo la dependencia externa que el proyecto evita.
+{
+  const origen = path.join(root, "public", "fonts");
+  if (!fs.existsSync(origen)) {
+    console.error("✗ falta public/fonts: las páginas enlazan sus tipografías");
+  } else {
+    fs.mkdirSync(path.join(out, "fonts"), { recursive: true });
+    for (const f of fs.readdirSync(origen)) {
+      if (f.endsWith(".woff2")) fs.copyFileSync(path.join(origen, f), path.join(out, "fonts", f));
+    }
+  }
 }
 
 if (withJs) {

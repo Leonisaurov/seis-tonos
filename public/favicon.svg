@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="t d">
+  <title id="t">Seis tonos</title>
+  <desc id="d">Seis líneas que suben, bajan o se mantienen: los contornos de los tonos del cantonés.</desc>
+  <rect width="64" height="64" rx="14" fill="#eef0ea"/>
+  <g fill="none" stroke-linecap="round" stroke-width="4">
+    <path d="M12 20h18" stroke="#2f4d63"/>
+    <path d="M12 28l9-4 9 4" stroke="#3a7078"/>
+    <path d="M12 36h18" stroke="#5c8a5e"/>
+    <path d="M12 44l9 4 9-4" stroke="#b08533"/>
+    <path d="M12 50h18" stroke="#bf5a3a"/>
+    <path d="M40 18v28" stroke="#12160f" stroke-width="3"/>
+  </g>
+</svg>
