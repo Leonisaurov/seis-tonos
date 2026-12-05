@@ -86,7 +86,7 @@ a la vez la semántica y que el generado sea Lua estándar.
 
 El paquete del navegador es **un archivo**: `scripts/bundle.mjs` enlaza los 19
 módulos (el motor copiado y el Lua traducido) en `public/lua/page.js`, un script
-clásico con una IIFE por módulo en orden de dependencias. Eran 18 peticiones al
+clásico con una IIFE por módulo en orden de dependencias. Eran 19 peticiones al
 cargar la página; ahora es una, con un solo hash de caché. El enlazador se niega
 si un `import` no resuelve, si se exporta algo que no existe, si aparece una forma
 que no maneja (`import * as`, `export default`) o si hay círculos: no enlaza a

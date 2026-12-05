@@ -52,13 +52,11 @@ jobs:
           LUA_BIN: /usr/bin/lua5.4
         run: node scripts/test-jsrt.mjs
 
-      # El Lua que emite src/jsToLua.ts, ejecutado sobre el prelude. No corta la
-      # comprobación: quedan dos casos, uno de `reverse`/`concat` en el prelude y
-      # otro por una excepción que escapa sin capturar. Con 30/32 (12 rechazos
-      # verificados y 18 programas byte a byte contra Node) se informa y se mira.
-      # 32/32: doce rechazos comprobados y veinte programas con salida idéntica
-      # entre Node y Lua 5.4. Corta, porque un caso que se cae es semántica
-      # rotA, no trabajo en curso.
+      # El Lua que emite src/jsToLua.ts, ejecutado sobre el prelude `J`. Corta la
+      # comprobación: 35/35, doce rechazos declarados (`rechazo: /texto/`, se
+      # exige que el analizador se niegue con ese mensaje) y 23 programas cuya
+      # salida es idéntica byte a byte entre Node y Lua 5.4. Un caso que se cae
+      # es semántica rota, no trabajo en curso.
       - name: traductor JS → Lua sobre el prelude
         env:
           LUA_BIN: /usr/bin/lua5.4
