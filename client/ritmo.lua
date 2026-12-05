@@ -7,9 +7,14 @@
   La posición la calcula CSS con una resta, así que el juego cuesta una escritura
   de estilo por cuadro y poco más.
 
-  Lo demás es de libro: ventana de tolerancia, acierto y fallo, racha, y el mejor
-  tanto en `store` para que se pueda volver mañana a batirlo. La nota fallada se
-  oye igual: esto es para aprenderse la melodía, no para aprobar.
+  Dos modos sobre el mismo tablero:
+
+  - **Práctica** (el de siempre): cuenta aciertos, fallos, racha y guarda el
+    mejor tanto. No se pierde, y la nota fallada se oye igual: está para
+    aprenderse la melodía.
+  - **Concierto** (el de verdad): tres vidas, puntuación que crece con el combo y
+    bonus por acertar en el centro del instante. A la tercera nota perdida, se
+    acabó, y queda el récord de esa pieza en `store`.
 
   Sin este archivo la página sigue siendo la partitura de siempre — el tablero se
   ve como una fila de notas y cada una suena al pulsarla.
@@ -17,23 +22,57 @@
 
 local CAIDA = 1500 -- ms que tarda una nota en recorrer el tablero
 local TOLERANCIA = 240 -- ± ms para contar el golpe como acierto
+local LIMPIO = 90 -- ± ms para el golpe «en el centro», que vale más
 local CLAVE = "qin.ritmo.mejor"
+local CLAVE_RECORD = "qin.ritmo.record"
+
+--[[
+  Puntos del modo concierto: base por nota, más un bonus por el centro del
+  instante, todo multiplicado por el combo. Los números importan menos que su
+  forma: acertar seguido paga más que acertar de uno en uno, y acertar en el
+  centro paga el doble. Así una partida limpia vale bastante más que una partida
+  a trompicones, que es lo que hace querer repetirla.
+]]
+local PUNTOS_NOTA = 100
+local PUNTOS_CENTRO = 100
 
 local caja, cronometro, notas = nil, nil, {}
 local reloj, aciertos, fallos, racha, mejor = 0, 0, 0, 0, 0
--- Los cuatro números del marcador se buscan una vez al enlazar la página y se guardan
--- envueltos: buscarlos cada cuadro costaba cuatro consultas por cuadro, y el cuadro
--- corre dieciséis veces por segundo mientras dura la partida.
-local ok, miss, rachaEl, mejorEl = nil, nil, nil, nil
+-- Estado del modo concierto: puntos de la partida, récord de la pieza, vidas que
+-- quedan y en qué modo se está jugando (`vidasMax` = 0 es práctica).
+local puntos, record, vidas, vidasMax = 0, 0, 0, 0
+-- `perdida` es «se acabaron las vidas» y `completa` es «llegó al final de la
+-- pieza». Son dos cosas distintas de «el jugador pulsó Parar», y el aviso las
+-- cuenta por separado: decir «pieza entera» a quien paró a la mitad es mentirle.
+local concierto, perdida, completa = false, false, false
+local piezaId = "escalera"
+-- Los números del marcador se buscan una vez al enlazar la página y se guardan
+-- envueltos: buscarlos cada cuadro costaba consultas dentro del bucle del juego.
+local okEl, missEl, rachaEl, mejorEl = nil, nil, nil, nil
+local puntosEl, multEl, crechaEl, vidasEl, recordEl = nil, nil, nil, nil, nil
 -- `pendiente` es el índice de la primera nota que no ha pasado la línea. La pista
 -- viene ordenada por tiempo, así que contar los fallos es avanzar un dedo por la
 -- lista una vez por nota, no repasarla entera en cada cuadro.
 local pendiente = 1
 local vivo = false
 
+local terminar -- asignada abajo: `fallar`, `golpear` y `cuadro` la llaman
+
 local function texto(n) return tostring(math.floor(n)) end
 
 local function cuenta() return #notas end
+
+--[[
+  El multiplicador del combo. `n` es cuántas notas lleva la racha CONTANDO la que
+  se va a sumar: la primera vale ×1, la segunda ×2, la cuarta ×3 y la octava ×4.
+  Tope, porque si no una racha larga acabaría valiendo más que la pieza entera.
+]]
+local function multiplicador(n)
+  if n >= 8 then return 4 end
+  if n >= 4 then return 3 end
+  if n >= 2 then return 2 end
+  return 1
+end
 
 local function marcar(el, clase, ms)
   if el == nil then return end
@@ -41,21 +80,44 @@ local function marcar(el, clase, ms)
   timer.after(ms, function() if el ~= nil then el:removeClass(clase) end end)
 end
 
-local function pintar()
-  if caja == nil then return end
-  local ok = dom.query(".rv-ok")
-  if ok ~= nil then ok.text = texto(aciertos) end
-  local miss = dom.query(".rv-miss")
-  if miss ~= nil then miss.text = texto(fallos) end
-  local r = dom.query(".rv-racha")
-  if r ~= nil then r.text = texto(racha) end
-  local m = dom.query(".rv-mejor")
-  if m ~= nil then m.text = mejor > 0 and texto(mejor) or "—" end
+local function vidasTexto()
+  local llenas = {}
+  for i = 1, vidasMax do
+    llenas[#llenas + 1] = i <= vidas and "♥" or "♡"
+  end
+  return table.concat(llenas, "")
 end
 
-local function leerMejor()
-  local v = tonumber(store.get(CLAVE))
-  if v ~= nil and v > 0 then mejor = math.floor(v) end
+--[[
+  El marcador se pinta de una vez, con los elementos ya buscados. Antes se
+  buscaban los cuatro números con `dom.query` en cada `pintar()`, y `pintar` se
+  llama al menos una vez por nota y otra por fallo: eran consultas al DOM dentro
+  del bucle del juego.
+]]
+local function pintar()
+  if caja == nil then return end
+  if okEl ~= nil then okEl.text = texto(aciertos) end
+  if missEl ~= nil then missEl.text = texto(fallos) end
+  if rachaEl ~= nil then rachaEl.text = texto(racha) end
+  if mejorEl ~= nil then mejorEl.text = mejor > 0 and texto(mejor) or "—" end
+  if not concierto then return end
+  if puntosEl ~= nil then puntosEl.text = texto(puntos) end
+  if crechaEl ~= nil then crechaEl.text = texto(racha) end
+  if multEl ~= nil then
+    -- Lo que va a valer la PRÓXIMA nota, que es lo que el jugador necesita saber
+    -- antes de pulsar, no lo que valió la última.
+    local m = multiplicador(racha + 1)
+    multEl.text = "×" .. texto(m)
+    if m > 1 then multEl:addClass("activo") else multEl:removeClass("activo") end
+  end
+  if vidasEl ~= nil then vidasEl.text = vidasTexto() end
+  if recordEl ~= nil then recordEl.text = record > 0 and texto(record) or "—" end
+end
+
+local function numero(clave)
+  local v = tonumber(store.get(clave))
+  if v ~= nil and v > 0 then return math.floor(v) end
+  return 0
 end
 
 -- La nota sin golpear de esa cuerda que esté más cerca de la línea. El `goto`
@@ -77,6 +139,22 @@ local function buscar(cuerda)
   return elegida
 end
 
+-- Una vida menos y, si era la última, el final. Está aparte porque lo gastan las
+-- dos formas de fallar (dejar pasar la nota y pulsar en vacío) y tiene que contar
+-- igual en las dos.
+local function quitarVida()
+  if not concierto or vidas <= 0 then return end
+  vidas = vidas - 1
+  if vidas <= 0 then
+    perdida = true
+    terminar()
+  end
+end
+
+--[[
+  La nota que se pasa sin tocar. En práctica sólo cuenta; en concierto cuesta una
+  vida, y con la última se acaba la partida.
+]]
 local function fallar(n)
   -- Una nota ya resuelta no se vuelve a contar: `cuadro` pasa por la lista en
   -- orden de tiempo y puede encontrarse con una que se ACERTÓ antes. Sin esta
@@ -91,20 +169,33 @@ local function fallar(n)
   sound.play("audio/qin-" .. tostring(n.c) .. "-4.wav")
   fallos = fallos + 1
   racha = 0
+  quitarVida()
+end
+
+--[[
+  Puntos de un acierto. `centro` es haber caído dentro de ±`LIMPIO` ms del
+  instante exacto: dobla la nota. El combo multiplica, y se aplica ANTES de sumar
+  la racha nueva, porque la primera nota de una racha vale ×1 y la segunda ×2,
+  como en cualquier juego de este tipo.
+]]
+local function sumar(centro)
+  local base = PUNTOS_NOTA + (centro and PUNTOS_CENTRO or 0)
+  puntos = puntos + base * multiplicador(racha + 1)
 end
 
 local function acertar(n, limpio)
   n.hecha = true
   marcar(n.el, "rgolpe", 260)
-  -- La racha larga no da puntos extra: da un ataque más suave, que es lo que
-  -- hace un intérprete cuando ya está dentro de la pieza. El volumen va en la
-  -- MISMA llamada que reproduce: `sound.volume` es global y actúa sobre el
-  -- reproductor que ya suena, así que llamarlo después suavizaba la nota
-  -- siguiente en vez de ésta.
+  -- La racha larga no da puntos extra: da un ataque más suave, que es lo que hace
+  -- un intérprete cuando ya está dentro de la pieza. El volumen va en la MISMA
+  -- llamada que reproduce: `sound.volume` es global y actúa sobre el reproductor
+  -- que ya suena, así que llamarlo después suavizaba la nota siguiente en vez de
+  -- ésta.
   sound.play("audio/qin-" .. tostring(n.c) .. "-4.wav", limpio and 0.85 or 1)
+  if concierto then sumar(limpio) end
   aciertos = aciertos + 1
   racha = racha + 1
-  if aciertos > mejor then
+  if not concierto and aciertos > mejor then
     mejor = aciertos
     store.set(CLAVE, texto(mejor))
   end
@@ -117,13 +208,17 @@ local function golpear(c)
   local objetivo = buscar(c)
   if objetivo ~= nil then
     local delta = objetivo.t - reloj
-    acertar(objetivo, delta < 90 and delta > -90)
+    local centro = delta < LIMPIO and delta > -LIMPIO
+    acertar(objetivo, centro)
   else
     -- Pulsación en vacío: suena igual (hay que oír lo que se pulsa) pero no suma;
-    -- sólo corta la racha y cuenta como fallo.
+    -- sólo corta la racha y cuenta como fallo. En concierto también cuesta una
+    -- vida: pulsar de más es tan caro como no pulsar.
     sound.play("audio/qin-" .. tostring(c) .. "-4.wav")
     fallos = fallos + 1
     racha = 0
+    quitarVida()
+    if not vivo then return end
   end
   pintar()
 end
@@ -132,8 +227,6 @@ local function aviso(textoNuevo)
   local a = dom.query(".rsilencio")
   if a ~= nil then a.text = textoNuevo end
 end
-
-local terminar -- asignada abajo: `cuadro` la llama al acabar la última nota
 
 -- Un fotograma. `timer.frame` pasa los milisegundos REALES desde que empezó la
 -- partida, así que el reloj no se desvía aunque el navegador pierda cuadros (una
@@ -153,6 +246,9 @@ local function cuadro(ms)
     -- sólo cuando de verdad se sumó un fallo, o el marcador se repintaría de más.
     if not n.hecha then
       fallar(n)
+      -- La última vida se fue en esta nota: `terminar` ya paró el juego y el
+      -- fotograma no puede seguir tocando el marcador de una partida muerta.
+      if not vivo then return end
       hablo = hablo + 1
     end
     pendiente = pendiente + 1
@@ -160,7 +256,10 @@ local function cuadro(ms)
   -- La cuenta se pinta aquí y no en cada tecla: si nadie pulsa nada, el marcador
   -- tiene que bajar solo, que es lo que le pasa a una nota que se pasó.
   if hablo > 0 then pintar() end
-  if #notas > 0 and reloj > notas[#notas].t + TOLERANCIA + 500 then terminar() end
+  if #notas > 0 and reloj > notas[#notas].t + TOLERANCIA + 500 then
+    completa = true
+    terminar()
+  end
   return true
 end
 
@@ -175,7 +274,23 @@ terminar = function()
   if boton ~= nil then boton.text = "Empezar" end
   if caja ~= nil then caja:removeClass("juego") end
   local total = cuenta()
-  if total > 0 then
+  if concierto then
+    if perdida then
+      -- `fallos` es cuántas notas se perdieron, no el número de nota: decir «en
+      -- la nota 3» cuando son tres fallos en cualquier sitio se lee mal.
+      aviso("Sin vidas tras " .. texto(fallos) .. " fallos, con " .. texto(puntos) .. " puntos.")
+    elseif total > 0 and completa then
+      aviso("Pieza entera con " .. texto(vidas) .. " de " .. texto(vidasMax) .. " vidas: " .. texto(puntos) .. " puntos.")
+    else
+      aviso("Paraste a mitad con " .. texto(puntos) .. " puntos.")
+    end
+    if puntos > record then
+      record = puntos
+      store.set(CLAVE_RECORD .. "." .. piezaId, texto(record))
+    end
+  elseif total > 0 and not completa then
+    aviso("Paraste a mitad con " .. texto(aciertos) .. " de " .. texto(total) .. " notas.")
+  elseif total > 0 then
     local veredicto
     if fallos == 0 then
       veredicto = " entera, sin un solo fallo."
@@ -186,10 +301,31 @@ terminar = function()
     end
     aviso(texto(aciertos) .. " de " .. texto(total) .. " notas" .. veredicto)
   end
+  perdida, completa = false, false
   pintar()
 end
 
--- Lee la pieza elegida del DOM: el orden lo decide el `--t` del build, no aquí.
+-- La pista elegida y sus notas. El orden lo decide el `--t` del build, no aquí.
+local function leerNotas(nueva)
+  notas = {}
+  -- El dedo que recorre la lista vuelve al principio: sin esto, rejugar la MISMA
+  -- pieza dejaba `pendiente` al final de la lista anterior y la segunda partida
+  -- no contaba ni un fallo (se quedaba en «0 de 9» con las tres vidas intactas).
+  pendiente = 1
+  local celdas = nueva:all(".rn")
+  for i = 1, #celdas do
+    local el = celdas[i]
+    local t = tonumber(el:attr("data-t"))
+    local c = tonumber(el:attr("data-c"))
+    if t ~= nil and c ~= nil then
+      notas[#notas + 1] = { el = el, t = math.floor(t), c = math.floor(c), hecha = false }
+    end
+  end
+  table.sort(notas, function(a, b) return a.t < b.t end)
+  return #notas > 0
+end
+
+-- Lee la pieza elegida del DOM.
 local function elegir()
   -- Qué pieza se juega: con un selector, no con la propiedad `checked`. El puente de
   -- DOM expone métodos (`attr`, `all`, `closest`) y unos pocos valores, y `checked` es
@@ -212,9 +348,6 @@ local function elegir()
   local pistas = dom.all(".rpista")
   local nueva = pistas[indice] or pistas[1]
   if nueva == nil then return false end
-  -- Y que el radio marcado y la pista en juego sean el MISMO índice: si la
-  -- página trae otro orden, el CSS de `:has()` y esto se separarían.
-  local n = tostring(indice)
   -- La marca de «ésta es la que se juega» se mueve aquí, no en CSS: el programa
   -- ya tiene que leer la pista para colocar las notas.
   local anteriores = dom.all(".rpista.enjuego")
@@ -222,23 +355,49 @@ local function elegir()
     if anteriores[i] ~= nueva then anteriores[i]:removeClass("enjuego") end
   end
   nueva:addClass("enjuego")
-  notas = {}
-  local celdas = nueva:all(".rn")
-  for i = 1, #celdas do
-    local el = celdas[i]
-    local t = tonumber(el:attr("data-t"))
-    local c = tonumber(el:attr("data-c"))
-    if t ~= nil and c ~= nil then
-      notas[#notas + 1] = { el = el, t = math.floor(t), c = math.floor(c), hecha = false }
+  -- El récord es de la PIEZA, no del juego: una pieza de nueve notas y otra de
+  -- dieciséis no se pueden comparar con el mismo número.
+  local id = nueva:attr("data-pieza")
+  if id ~= nil and id ~= "" then piezaId = id end
+  record = numero(CLAVE_RECORD .. "." .. piezaId)
+  return leerNotas(nueva)
+end
+
+--[[
+  Qué modo está marcado. Igual que con la pieza: `:checked` sigue al usuario y el
+  `value` del radio es la posición. Las vidas del modo las escribe el build en
+  `data-vidas` del radio (0 = práctica), así que el programa no repite la tabla.
+]]
+local function modoElegido()
+  local radios = dom.all("input[name=modo]")
+  local marcada = dom.query("input[name=modo]:checked")
+  local indice = 1
+  if marcada ~= nil then
+    for i = 1, #radios do
+      if radios[i] == marcada then indice = i end
     end
   end
-  table.sort(notas, function(a, b) return a.t < b.t end)
-  return #notas > 0
+  local radio = radios[indice] or radios[1]
+  local v = radio ~= nil and tonumber(radio:attr("data-vidas")) or 0
+  return v ~= nil and math.floor(v) or 0
+end
+
+local function reiniciar()
+  aciertos, fallos, racha, puntos = 0, 0, 0, 0
+  perdida, completa = false, false
+  vidasMax = modoElegido()
+  concierto = vidasMax > 0
+  vidas = vidasMax
+  -- En práctica `vidasMax` es 0 y esto es la cadena vacía: el marcador de vidas
+  -- no se queda con los corazones muertos del modo anterior (el CSS ya lo esconde,
+  -- pero un texto que no se ve y dice «♡♡♡» es una trampa para quien lo lea).
+  if vidasEl ~= nil then vidasEl.text = vidasTexto() end
+  pintar()
 end
 
 local function empezar()
   if not elegir() then return end
-  aciertos, fallos, racha = 0, 0, 0
+  reiniciar()
   reloj = -CAIDA
   if caja ~= nil then caja:addClass("juego") end
   local boton = dom.query(".rplay")
@@ -256,13 +415,18 @@ end
 dom.ready(function()
   caja = dom.query(".rcaja")
   if caja == nil then return end -- la portada y el cantonés no tienen tablero
-  ok = dom.query(".rv-ok")
-  miss = dom.query(".rv-miss")
+  okEl = dom.query(".rv-ok")
+  missEl = dom.query(".rv-miss")
   rachaEl = dom.query(".rv-racha")
   mejorEl = dom.query(".rv-mejor")
-  leerMejor()
+  puntosEl = dom.query(".rv-puntos")
+  multEl = dom.query(".rv-mult")
+  crechaEl = dom.query(".rv-crecha")
+  vidasEl = dom.query(".rv-vidas")
+  recordEl = dom.query(".rv-record")
+  mejor = numero(CLAVE)
   elegir()
-  pintar()
+  reiniciar()
 
   local boton = dom.query(".rplay")
   if boton ~= nil then
@@ -280,11 +444,36 @@ dom.ready(function()
     end)
   end
 
+  local modos = dom.all("input[name=modo]")
+  for i = 1, #modos do
+    modos[i]:on("change", function()
+      -- Cambiar de modo a mitad no se permite: la partida se para y el marcador
+      -- vuelve a cero. Los números de un modo no se mezclan con los del otro.
+      if vivo then terminar() end
+      -- Cambiar de modo rehace la lista de notas: una nota que se acertó en
+      -- práctica sigue marcada como hecha, y en concierto tiene que volver a
+      -- contar. `elegir` también reinicia `pendiente`.
+      elegir()
+      reiniciar()
+      aviso("")
+    end)
+  end
+
   win.on("keydown", function(ev)
     local k = ev.key
     if k == nil then return end
+    -- No se roba la tecla a un campo de texto. Pero un RADIO o una casilla no
+    -- escriben: después de elegir el modo con el ratón el foco se queda en el
+    -- radio, y con la guarda vieja (`tag == "input"`, sin mirar el tipo) las
+    -- teclas 1–7 dejaban de sonar hasta pulsar en otro sitio. Se mira el tipo.
     local destino = ev.target
-    if destino ~= nil and (destino.tag == "input" or destino.tag == "textarea") then return end
+    if destino ~= nil then
+      if destino.tag == "textarea" then return end
+      if destino.tag == "input" then
+        local tipo = destino:attr("type")
+        if tipo ~= "radio" and tipo ~= "checkbox" and tipo ~= "button" then return end
+      end
+    end
     local n = tonumber(k)
     if n == nil or n < 1 or n > 7 then return end
     golpear(math.floor(n))

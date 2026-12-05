@@ -334,10 +334,12 @@ hacen nada) y `win`/`ventana`.
 
 - `node scripts/test-dom.mjs` — DOM de juguete (elementos, burbujeo de eventos,
   reloj falso, `Audio`, `localStorage`) e instala el puente de verdad sobre un
-  `LuaHost`. Corre los `client/*.lua` traducidos (14 casos, ~12.300 pasos): el
+  `LuaHost`. Corre los `client/*.lua` traducidos (15 casos, ~36.700 pasos): el
   barrido de 7 cuerdas, el botón Sonar, el juego de notas —tecla, nota que se
   pasa (y suena), **toque en una calle**— y que `teclas.lua` y `ritmo.lua` no se
-  pisen (una sola reproducción por tecla durante la partida). El reloj de juguete
+  pisen (una sola reproducción por tecla durante la partida), y el modo
+  **concierto** entero —tres vidas, ×2 en la segunda nota, derrota a la tercera
+  pérdida, récord por pieza y rejugar la misma pieza—. El reloj de juguete
   trae `requestAnimationFrame` **de un solo disparo** (con `cada` duplicaba la
   cola y no terminaba) y `avanzar` tiene tope de vueltas. El motor de selectores
   es un subconjunto (compuestos y descendientes) y **dice** cuando un selector no
@@ -359,8 +361,10 @@ hacen nada) y `win`/`ventana`.
   7 cuerdas, reproducción de la pieza, teclas, el **barrido táctil en la maqueta
   vertical** y el **juego con el dedo**, los dos a 390 px con
   `Emulation.setDeviceMetricsOverride` e `Input.dispatchTouchEvent`, que es como
-  se usa de verdad. Son 10 pruebas. Escribe `test-results/client.md`. Necesita el
-  sitio servido: `node scripts/build-site.mjs --js && node scripts/serve.mjs`.
+  se usa de verdad, y el **modo concierto** (elegir el modo con un clic de verdad,
+  ver que cambia el marcador y que una tecla suma puntos con combo). Son 11
+  pruebas. Escribe `test-results/client.md`. Necesita el sitio servido:
+  `node scripts/build-site.mjs --js && node scripts/serve.mjs`.
 
 ### Cosas que se rompieron y cómo se arreglaron
 
@@ -734,6 +738,32 @@ recortado es idéntica, y que los dos **se ejecutan igual** en un `vm`.
   - Tolerancia del golpe: ±240 ms efectivos, medido golpeando con desfases de
     −400 a 300 ms. La ventana es holgada a propósito (aprender la melodía), pero
     un golpe en vacío cuenta como fallo.
+  - **Dos modos, y no son el mismo juego.** `lua/ritmo.lua` declara `ritmo.modos`
+    (Práctica, vidas 0; Concierto, vidas 3) y lo escribe como un radio con
+    `data-vidas`; `client/ritmo.lua` no repite la tabla, lee `data-vidas` del
+    radio marcado. El CSS de qué marcador se ve se **genera** de esa tabla con el
+    `id` del modo (`#modo-concierto`), porque escribirlo a mano ya falló dos
+    veces: `#modo-2` no existía, y `.rm { display:none }` perdía contra
+    `.rlectura span` y se veían los dos marcadores a la vez. Si se añade un modo,
+    basta con añadirlo a la tabla; el marcador necesita sus `span.rm.rm-<id>`.
+  - **Concierto se puede perder**: tres vidas, y la cuesta tanto dejar pasar una
+    nota como pulsar en vacío (`quitarVida` lo hace en un solo sitio). El combo
+    va ×1, ×2 desde la 2.ª, ×3 desde la 4.ª y ×4 desde la 8.ª; el multiplicador
+    se aplica a la nota que se suma (`multiplicador(racha + 1)`), y el marcador
+    enseña el de la **próxima**. El centro (±90 ms) dobla la nota.
+  - **El récord es por pieza** (`qin.ritmo.record.<id>`, con `data-pieza` en la
+    pista): comparar una pieza de 9 notas con una de 16 con el mismo número no
+    significa nada. El de práctica (`qin.ritmo.mejor`) sigue siendo global.
+  - **`pendiente` vuelve a 1 en `leerNotas`.** Sin eso, rejugar la misma pieza
+    dejaba el dedo al final de la lista y la segunda partida no contaba ni un
+    fallo (se cerraba con «0 de 9» y las tres vidas intactas). Se vio en el
+    navegador, no en las suites.
+  - **Un radio con el foco no se come las teclas 1–7**: el `keydown` sólo se
+    aparta de `textarea` y de los `input` que escriben (`type` texto). Antes
+    miraba la etiqueta `input` a secas, y después de elegir el modo con el ratón
+    las teclas dejaban de sonar.
+  - **Parar a mano no es «pieza entera»**: `completa` la pone sólo el final de la
+    pieza; si se para antes, el aviso dice «Paraste a mitad».
 - La llave es `lua/client.lua`: `enabled()`, `head()` (la única `<script>` del
   documento), `css()` (lo que no tiene sentido en la versión estática) y
   `summary()` (el pie de página dice de dónde sale el JS).

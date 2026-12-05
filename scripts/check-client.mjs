@@ -77,6 +77,9 @@ const TOPES = {
   juego: 4500, // medido 2138: empezar, caer hasta la primera nota (~1,5 s) y una tecla
   olvido: 3000, // medido 1469: 1,4 s de pista viva, ~17 pasos por fotograma
   juegoMovil: 4500, // medido 2264: empezar y tocar la calle con el dedo, sin teclado
+  // Cambiar a concierto rehace la lista de notas y elegir pieza: trabajo de una
+  // vez, más la caída entera hasta la primera nota a 62 fotogramas.
+  concierto: 4500, // medido ~2400
 };
 
 /**
@@ -769,7 +772,84 @@ if (tableroHay) {
       "medido 520: empezar con un toque, caer hasta la primera nota y tocarla; el gesto no cuesta más que la tecla",
     ),
   );
+  /*
+   * El modo **concierto**, en el navegador de verdad: elegirlo, ver que cambia el
+   * marcador, acertar una nota con tecla y comprobar que suma puntos con combo.
+   * Lo que no se puede probar aquí es la derrota sin esperar diez segundos; para
+   * eso está `test-dom`, que lleva el reloj a mano.
+   */
   await cdp.send("Emulation.clearDeviceMetricsOverride");
+  await wait(300);
+  const antesConcierto = await pasosLua();
+  // `llevar` sólo desplaza: el radio se pulsa de verdad con un clic, que es lo
+  // que dispara el `change` del programa. Antes se quedaba en práctica y la
+  // prueba leía el marcador del modo equivocado (y por eso «no sumaba puntos»).
+  await llevar("#ritmo");
+  const cModo = await centro("#modo-concierto");
+  if (cModo) {
+    await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: cModo.x, y: cModo.y, button: "left", clickCount: 1 });
+    await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: cModo.x, y: cModo.y, button: "left", clickCount: 1 });
+  }
+  await wait(350);
+  await llevar(".rplay");
+  await wait(250);
+  const marcadorConcierto = JSON.parse(await evaluate(cdp, `JSON.stringify({
+    practica: getComputedStyle(document.querySelector(".rm-practica")).display,
+    concierto: getComputedStyle(document.querySelector(".rm-concierto")).display,
+    vidas: document.querySelector(".rv-vidas")?.textContent,
+    mult: document.querySelector(".rv-mult")?.textContent,
+    record: document.querySelector(".rv-record")?.textContent,
+  })`));
+  await evaluate(cdp, `document.querySelector(".rplay").click()`);
+  const primeraConcierto = JSON.parse(
+    await evaluate(cdp, `(() => {
+      const n = document.querySelector(".rpista.enjuego .rn");
+      return JSON.stringify({ c: Number(n?.getAttribute("data-c")), t: Number(n?.getAttribute("data-t") ?? NaN) });
+    })()`),
+  );
+  for (let i = 0; i < 200; i++) {
+    const rel = await evaluate(cdp, relojDe);
+    if (Number.isFinite(rel) && rel >= primeraConcierto.t) break;
+    await wait(10);
+  }
+  const teclaConcierto = String(primeraConcierto.c);
+  for (const type of ["keyDown", "keyUp"]) {
+    await cdp.send("Input.dispatchKeyEvent", { type, key: teclaConcierto, text: teclaConcierto, windowsVirtualKeyCode: 48 + Number(teclaConcierto) });
+  }
+  await wait(250);
+  const trasConcierto = JSON.parse(
+    await evaluate(cdp, `JSON.stringify({
+      puntos: Number(document.querySelector(".rv-puntos")?.textContent ?? "0"),
+      combo: document.querySelector(".rv-mult")?.textContent,
+      vidas: document.querySelector(".rv-vidas")?.textContent,
+      aviso: document.querySelector(".rsilencio")?.textContent ?? "",
+    })`),
+  );
+  const gastoConcierto = (await pasosLua()) - antesConcierto;
+  prueba(
+    "el modo concierto (guqin.html)",
+    marcadorConcierto.practica === "none" &&
+      marcadorConcierto.concierto !== "none" &&
+      marcadorConcierto.vidas === "♥♥♥" &&
+      trasConcierto.puntos > 0 &&
+      trasConcierto.combo === "×2" &&
+      trasConcierto.vidas === "♥♥♥",
+    `elegir concierto cambia el marcador (práctica ${marcadorConcierto.practica}, concierto ${marcadorConcierto.concierto}); ` +
+      `tres vidas, y la tecla ${teclaConcierto} suma ${trasConcierto.puntos} puntos, deja el combo en ${trasConcierto.combo} y no toca las vidas`,
+    presupuesto(
+      "elegir concierto y acertar",
+      gastoConcierto,
+      TOPES.concierto,
+      "medido ~2400: cambiar de modo (rehacer la lista) y caer hasta la primera nota con el fotograma a 16 ms",
+    ),
+  );
+  await evaluate(cdp, `(() => {
+    const caja = document.querySelector(".rcaja");
+    const b = document.querySelector(".rplay");
+    if (caja && b && caja.classList.contains("juego")) b.click();
+    return true;
+  })()`);
+  await wait(300);
   // Parar la partida si sigue viva antes de devolver la maqueta al ancho normal.
   await evaluate(cdp, `(() => {
     const caja = document.querySelector(".rcaja");

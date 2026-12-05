@@ -250,8 +250,9 @@ function ritmosSeccion()
   return table.concat({
     '<div class="prosa">',
     "<h3>Y ahora, a jugar</h3>",
-    "<p>Las mismas piezas de abajo, colocadas en el tiempo en vez de en una fila. Las notas caen por la calle de su cuerda y hay que pulsar la tecla <b>1</b> a <b>7</b> cuando cruzan la línea de abajo. El acierto suena; el fallo también, a propósito: un juego que te castiga con silencio no te enseña la melodía, te enseña a no equivocaros.</p>",
-    "<p>Se juega de dos maneras y las dos valen: con las teclas, que es más rápido y obliga a encontrar la calle de oído; o pulsando la nota que cae, que es lo que puedes hacer en el móvil. La partida se para sola si cambias de pestaña, y el mejor tanto se queda guardado en este navegador.</p>",
+    "<p>Las mismas piezas de abajo, colocadas en el tiempo en vez de en una fila. Las notas caen por la calle de su cuerda y hay que pulsar la tecla <b>1</b> a <b>7</b> cuando cruzan la línea. Se juega de dos maneras y las dos valen: con las teclas, que es más rápido y obliga a encontrar la calle de oído; o pulsando la nota que cae, que es lo que puedes hacer en el móvil.</p>",
+    "<p>Hay dos modos y no son el mismo juego. En <b>Práctica</b> no se pierde: cuenta aciertos, fallos y racha, la nota fallada suena igual que la acertada —un juego que te castiga con silencio no te enseña la melodía, te enseña a no equivocarte— y guarda tu mejor tanto. En <b>Concierto</b> hay <b>tres vidas</b>, la nota vale más si va en racha (hasta ×4) y acertarla justo en el centro del instante vale el doble: a la tercera que se pasa, o a la tercera pulsación en vacío, se acabó. Ahí sí hay récord que batir, y es de cada pieza, no del juego entero.</p>",
+    "<p>La partida se para sola si cambias de pestaña. Las dos cosas que se guardan en este navegador, y sólo en él, son tu mejor tanto de práctica y tu récord de concierto.</p>",
     "</div>",
     ritmo.tablero(),
   }, "\n")

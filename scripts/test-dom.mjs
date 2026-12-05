@@ -1077,6 +1077,20 @@ await prueba("teclas y juego no se pisan", async (doc, win) => {
   radio.setAttribute("value", "1");
   radio.checked = true;
   doc.body.append(radio);
+
+  // El modo se elige con otro radio y su número de vidas va en `data-vidas`
+  // (0 = práctica, 3 = concierto). Sin estos dos, el programa no sabe qué jugar.
+  const modoPractica = doc.createElement("input");
+  modoPractica.setAttribute("name", "modo");
+  modoPractica.setAttribute("value", "1");
+  modoPractica.setAttribute("data-vidas", "0");
+  modoPractica.checked = true;
+  doc.body.append(modoPractica);
+  const modoConcierto = doc.createElement("input");
+  modoConcierto.setAttribute("name", "modo");
+  modoConcierto.setAttribute("value", "2");
+  modoConcierto.setAttribute("data-vidas", "3");
+  doc.body.append(modoConcierto);
   const boton = doc.createElement("button");
   boton.className = "rplay";
   doc.body.append(boton);
@@ -1249,7 +1263,8 @@ await prueba("el juego de notas de client/ritmo.lua", async (doc, win) => {
   doc.body.append(caja);
 
   const pista = doc.createElement("div");
-  pista.className = "rpista rpista-1 enjuego";
+  pista.className = "rpista rpista-escalera enjuego";
+  pista.setAttribute("data-pieza", "escalera");
   const fichas = CUERDAS.map((c, i) => {
     const a = doc.createElement("a");
     a.className = `rn rn-${c}`;
@@ -1378,6 +1393,183 @@ await prueba("el juego de notas de client/ritmo.lua", async (doc, win) => {
 }, {
   pasos: 16000,
   porQue: "medido 9624 el caso entero con el fotograma a 16 ms; queda ~1,6× de margen sobre la medida, que es lo que caza un bucle cuadrático sin fallar por una décima",
+});
+
+/*
+ * El modo **concierto**: tres vidas, puntos con combo y una partida que se puede
+ * perder. Es el modo que convierte el tablero en un juego y no en una
+ * demostración, así que lo que se prueba aquí es justo lo que lo distingue:
+ * que las vidas bajen, que el combo multiplique de verdad, que a la tercera se
+ * acabe, y que el récord quede guardado POR PIEZA.
+ */
+await prueba("el modo concierto: vidas, combo y derrota", async (doc, win) => {
+  globalThis.Audio = MiniAudio;
+  const CUERDAS = [1, 3, 5, 7, 6, 4, 2, 5];
+
+  const caja = doc.createElement("div");
+  caja.className = "rcaja";
+  doc.body.append(caja);
+
+  const pista = doc.createElement("div");
+  pista.className = "rpista rpista-escalera enjuego";
+  pista.setAttribute("data-pieza", "escalera");
+  CUERDAS.forEach((c, i) => {
+    const a = doc.createElement("a");
+    a.className = `rn rn-${c}`;
+    a.setAttribute("data-c", String(c));
+    a.setAttribute("data-t", String(i * 620));
+    pista.append(a);
+  });
+  doc.body.append(pista);
+
+  const pieza = doc.createElement("input");
+  pieza.setAttribute("name", "ritmo");
+  pieza.setAttribute("value", "1");
+  pieza.checked = true;
+  doc.body.append(pieza);
+
+  const practica = doc.createElement("input");
+  practica.setAttribute("name", "modo");
+  practica.setAttribute("value", "1");
+  practica.setAttribute("data-vidas", "0");
+  doc.body.append(practica);
+  const concierto = doc.createElement("input");
+  concierto.setAttribute("name", "modo");
+  concierto.setAttribute("value", "2");
+  concierto.setAttribute("data-vidas", "3");
+  concierto.checked = true; // se juega concierto desde el principio
+  doc.body.append(concierto);
+
+  const boton = doc.createElement("button");
+  boton.className = "rplay";
+  doc.body.append(boton);
+  for (const clase of [
+    "rv-ok", "rv-miss", "rv-racha", "rv-mejor",
+    "rv-puntos", "rv-mult", "rv-crecha", "rv-vidas", "rv-record",
+  ]) {
+    const b = doc.createElement("b");
+    b.className = `rv ${clase}`;
+    b.textContent = "0";
+    doc.body.append(b);
+  }
+  const aviso = doc.createElement("p");
+  aviso.className = "rsilencio";
+  doc.body.append(aviso);
+
+  const lua = fs.readFileSync(path.resolve(import.meta.dirname, "../client/ritmo.lua"), "utf8");
+  const carga = await correr(lua, doc, win);
+  const H = carga.H;
+  presupuesto("cargar ritmo en concierto", H.steps, 1200,
+    "medido 294: los mismos enlaces que en práctica, más buscar los cinco números del otro marcador",
+  );
+
+  // Sin partida el marcador ya dice en qué modo se está: tres corazones y ×1.
+  igual(domTexto(doc, ".rv-vidas"), "♥♥♥", "el marcador arranca con las tres vidas del modo");
+  igual(domTexto(doc, ".rv-mult"), "×1", "y con el combo a uno");
+  igual(domTexto(doc, ".rv-puntos"), "0", "sin puntos hasta la primera nota");
+  igual(domTexto(doc, ".rv-record"), "—", "y sin récord guardado todavía");
+
+  boton.dispatchEvent(new MiniEvent("click", { target: boton }));
+  win.avanzar(1500); // reloj 0: la primera nota (cuerda 1) cruza la línea
+  const antes1 = H.steps;
+  win.dispatch("keydown", { key: "1", target: doc.body });
+  presupuesto("un acierto en concierto", H.steps - antes1, 700,
+    "medido 145: buscar, sonar, sumar con el multiplicador y pintar nueve números",
+  );
+  // Primera nota de la racha: ×1, y como cae justo en el centro del instante
+  // lleva el bonus, así que son 200 y no 100. El combo que se enseña es el de la
+  // PRÓXIMA nota, que ya vale ×2.
+  igual(domTexto(doc, ".rv-puntos"), "200", "la primera nota vale ×1 y el centro la dobla");
+  igual(domTexto(doc, ".rv-mult"), "×2", "y el marcador ya enseña el ×2 que vale la siguiente");
+
+  // Segunda nota (cuerda 3, t=620), golpeada en el centro del instante: ×2 y con
+  // el bonus de centro, así que suma 400 y no 200.
+  win.avanzar(620);
+  win.dispatch("keydown", { key: "3", target: doc.body });
+  igual(domTexto(doc, ".rv-puntos"), "600", "la segunda en racha vale ×2 y el centro dobla la nota");
+  igual(domTexto(doc, ".rv-crecha"), "2", "la racha de concierto lleva su cuenta aparte");
+
+  // Y ahora se dejan pasar tres notas seguidas: cada una cuesta una vida y la
+  // tercera acaba la partida. El juego tiene que pararse solo.
+  win.avanzar(900); // reloj 1520: la nota 3 (t=1240) se pasó
+  igual(domTexto(doc, ".rv-vidas"), "♥♥♡", "dejar pasar una nota cuesta una vida");
+  if (!caja.className.includes("juego")) throw new Error("con dos vidas la partida no debe pararse");
+  win.avanzar(620); // reloj 2140: la nota 4 (t=1860) también
+  igual(domTexto(doc, ".rv-vidas"), "♥♡♡", "la segunda pérdida baja la segunda vida");
+  win.avanzar(620); // reloj 2760: la nota 5 (t=2480) y se acabó
+  if (caja.className.includes("juego")) throw new Error("a la tercera vida perdida la partida no se paró");
+  igual(domTexto(doc, ".rv-vidas"), "♡♡♡", "no queda ninguna vida");
+  igual(boton.textContent, "Empezar", "y el botón vuelve a ofrecer empezar");
+  if (!/Sin vidas/.test(aviso.textContent)) {
+    throw new Error(`el aviso de derrota no lo dice: «${aviso.textContent}»`);
+  }
+  if (!/600 puntos/.test(aviso.textContent)) {
+    throw new Error(`el aviso de derrota no lleva los puntos: «${aviso.textContent}»`);
+  }
+  // El récord es de la pieza y se guardó.
+  const guardado = win.localStorage._mapa.get("qin.ritmo.record.escalera");
+  igual(guardado, "600", "el récord de la pieza queda en localStorage");
+  igual(domTexto(doc, ".rv-record"), "600", "y el marcador lo enseña al terminar");
+
+  // Pulsar en vacío también cuesta vida: una partida nueva y tres pulsaciones
+  // donde no hay nota. Es lo que impide ganar aporreando todas las teclas.
+  boton.dispatchEvent(new MiniEvent("click", { target: boton }));
+  win.avanzar(200); // reloj −1300: la primera nota está a punto de nacer
+  for (let i = 0; i < 3; i++) win.dispatch("keydown", { key: "7", target: doc.body });
+  if (caja.className.includes("juego")) throw new Error("aporrear en vacío no acabó con la partida");
+  igual(domTexto(doc, ".rv-vidas"), "♡♡♡", "tres pulsaciones en vacío gastan las tres vidas");
+
+  /*
+   * La tecla sigue siendo del juego después de elegir el modo con el ratón. El
+   * foco se queda en el radio, y una guarda que sólo miraba `tag == "input"`
+   * apagaba las teclas 1–7: se pulsaba Empezar, se veían caer las notas y no
+   * sonaba nada. Se mira el tipo de input, no la etiqueta.
+   */
+  concierto.checked = true;
+  practica.checked = false;
+  concierto.dispatchEvent(new MiniEvent("change", { target: concierto }));
+  concierto.setAttribute("type", "radio");
+  boton.dispatchEvent(new MiniEvent("click", { target: boton }));
+  win.avanzar(1500);
+  win.dispatch("keydown", { key: "1", target: concierto });
+  igual(domTexto(doc, ".rv-puntos"), "200", "con el foco en el radio del modo, la tecla sigue jugando");
+  boton.dispatchEvent(new MiniEvent("click", { target: boton }));
+
+  // Y en práctica no hay vidas: es lo que separa los dos modos.
+  practica.checked = true;
+  concierto.checked = false;
+  practica.dispatchEvent(new MiniEvent("change", { target: practica }));
+  igual(domTexto(doc, ".rv-vidas"), "", "en práctica no se pinta ningún corazón");
+  boton.dispatchEvent(new MiniEvent("click", { target: boton }));
+  // La pieza entera sin tocar nada: el reloj arranca en −1500, la última nota
+  // vale 4340 y la partida cierra al pasar de 5080, o sea a los 6580 ms de reloj.
+  win.avanzar(7000);
+  igual(boton.textContent, "Empezar", "en práctica la partida termina al acabar la pieza, no por vidas");
+  if (!/de 8 notas/.test(aviso.textContent)) {
+    throw new Error(`el aviso de práctica no cuenta la pieza: «${aviso.textContent}»`);
+  }
+
+  /*
+   * Y rejugar la MISMA pieza vuelve a contar desde el principio. Falló en el
+   * navegador: `pendiente` (el dedo que recorre la lista) se quedaba al final de
+   * la partida anterior, así que la segunda partida no veía pasar ninguna nota y
+   * se acababa con «0 de 9» y las tres vidas intactas.
+   */
+  practica.checked = true;
+  concierto.checked = false;
+  practica.dispatchEvent(new MiniEvent("change", { target: practica }));
+  boton.dispatchEvent(new MiniEvent("click", { target: boton }));
+  win.avanzar(7000); // la pieza entera, como arriba: cierra a los 6580 ms de reloj
+  if (!/de 8 notas/.test(aviso.textContent)) {
+    throw new Error(`la segunda partida no contó las notas: «${aviso.textContent}»`);
+  }
+  const fallosSegunda = Number(domTexto(doc, ".rv-miss"));
+  if (fallosSegunda < 2) throw new Error(`la segunda partida no contó ningún fallo (${fallosSegunda})`);
+
+  return "tres vidas, ×2 en la segunda nota, derrota a la tercera pérdida y récord por pieza";
+}, {
+  pasos: 32000,
+  porQue: "medido 21.780: dos aciertos, tres notas pasadas con su caída entera, una partida de práctica de 7 s y otra de rejuego con el fotograma a 16 ms; el doble de la medida deja margen sin tapar un bucle cuadrático",
 });
 
 // ------------------------------------------------------------------ informe
