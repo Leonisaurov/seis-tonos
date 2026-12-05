@@ -188,9 +188,12 @@ class Translator {
   }
 
   /** A qué envoltorio salta cada `goto` concreto. */
-  private saltos = new Map<Stat, { js: string; modo: "again" | "end" }>();
+  private saltos = new Map<Stat, { js: string; modo: Plan["modo"] }>();
   /** Objetivos de `goto` por bloque, calculados en el análisis. */
-  private objetivos = new Map<Stat[], { nombre: string; idx: number; saltos: Stat[] }[]>();
+  private objetivos = new Map<
+    Stat[],
+    { nombre: string; idx: number; saltos: { stat: Stat; despues: boolean; desde: number }[] }[]
+  >();
   /** Plan de envoltorios ya calculado para un bloque. */
   private planes = new Map<Stat[], Plan>();
   /**
@@ -250,8 +253,9 @@ class Translator {
     return id;
   }
 
-  private guard(s: { line?: number }): void {
-    if (s.line) this.emit(`H.at(${s.line}); H.tick();`);
+  private guard(s: { line?: number } | Stat): void {
+    const line = (s as { line?: number }).line;
+    if (line) this.emit(`H.at(${line}); H.tick();`);
     else this.emit("H.tick();");
   }
 

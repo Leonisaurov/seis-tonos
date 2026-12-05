@@ -25,6 +25,8 @@ export interface LuaFunction {
   body?: import("./parser.ts").Stat[];
   closure?: Scope;
   native?: NativeFn;
+  /** Cuerpo compilado a JS síncrono: `call` no monta un generador. */
+  jscall?: (args: LuaValue[]) => LuaValue[];
   /** Cuerpo traducido a generador de JS: esta función puede ceder. */
   cesora?: boolean;
   name?: string;
@@ -203,7 +205,7 @@ export class LuaTable {
       for (const [k, v] of this.hash) return [k, v];
       return null;
     }
-    const nk = normNumKey(key);
+    const nk = normNumKey(key as number | bigint);
     if (typeof nk === "bigint" && nk >= 1n && nk <= BigInt(count)) {
       for (let i = Number(nk); i < count; i++) {
         if (this.arr[i] !== null && this.arr[i] !== undefined) return [BigInt(i + 1), this.arr[i]];

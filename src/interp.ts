@@ -16,7 +16,6 @@ import { parse } from "./parser.ts";
 import type { Expr, Stat } from "./parser.ts";
 import {
   type LuaFunction,
-  type LuaTable,
   type LuaValue,
   Scope,
   LuaTable,
@@ -214,7 +213,10 @@ export class Interpreter extends LuaHost {
         return null;
       }
       case "assign": {
-        const targets: { kind: "var"; name: string } | { kind: "index"; obj: LuaValue; key: LuaValue }[] = [];
+        const targets: (
+          | { kind: "var"; name: string }
+          | { kind: "index"; obj: LuaValue; key: LuaValue }
+        )[] = [];
         for (const t of s.targets) {
           if (t.k === "var") targets.push({ kind: "var", name: t.name });
           else if (t.k === "index") {

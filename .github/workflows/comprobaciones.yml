@@ -31,6 +31,12 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      # `src/*.ts` se ejecuta con los tipos borrados (`stripTypeScriptTypes`),
+      # así que un tipo mal escrito no rompe nada hasta que alguien lo lee. Este
+      # paso es el único que mira las firmas.
+      - name: tipos de src/*.ts
+        run: node_modules/.bin/tsc -p tsconfig.json
+
       - name: intérprete (walk-AST) contra Lua oficial
         env:
           LUA_BIN: /usr/bin/lua5.4

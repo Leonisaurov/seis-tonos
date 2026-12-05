@@ -320,7 +320,10 @@ export function installIO(I: LuaHost): LuaTable {
 
 export function installUtf8(I: LuaHost): LuaTable {
   const u = I.newTable();
-  const put = (name: string, fn: (args: LuaValue[]) => LuaValue[]) => I.setNative(u, name, fn);
+  const put = (
+    name: string,
+    fn: (args: LuaValue[]) => LuaValue[] | Generator<LuaValue[], LuaValue[], LuaValue[]>,
+  ) => I.setNative(u, name, fn);
 
   u.rawset("charpattern", "[\u0000-\u007F\u00C2-\u00FD][\u0080-\u00BF]*");
 

@@ -122,10 +122,14 @@ class Lector {
     let sep = false;
     for (;;) {
       const c = this.peek();
-      if (c === "\n" || c === "\r" || c === " " || c === "\t" || c === "\f" || c === "\v" || c === "\u00a0" || c === "\ufeff") {
-        if (c === "\n" || c === "\r") nl = true;
-        // Los separadores de línea U+2028/U+2029 también cuentan para el ASI.
-        if (c === "\u2028" || c === "\u2029") nl = true;
+      // U+2028 y U+2029 son separadores de línea en JavaScript y también
+      // cuentan para el ASI; sin listarlos aquí, `a = 1\u2028b = 2` se leía
+      // como una sola sentencia.
+      if (
+        c === "\n" || c === "\r" || c === " " || c === "\t" || c === "\f" ||
+        c === "\v" || c === "\u00a0" || c === "\ufeff" || c === "\u2028" || c === "\u2029"
+      ) {
+        if (c === "\n" || c === "\r" || c === "\u2028" || c === "\u2029") nl = true;
         this.avanza();
         continue;
       }

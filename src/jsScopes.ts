@@ -145,7 +145,10 @@ export function marcarAmbitos(cuerpo: JStat[]): Map<object, Marca> {
           break;
         case "try":
           if (s.block.k === "block") hoisted(s.block.body, out);
-          if (s.handler) hoisted(s.handler.body.body, out);
+          if (s.handler) {
+            if (s.handler.body.k === "block") hoisted(s.handler.body.body, out);
+            else hoisted([s.handler.body], out);
+          }
           if (s.final && s.final.k === "block") hoisted(s.final.body, out);
           break;
         case "switch":
@@ -287,7 +290,7 @@ export function marcarAmbitos(cuerpo: JStat[]): Map<object, Marca> {
             // ya está en lex/tdz
           } else if (s.left.k === "decl") {
             for (const d of s.left.decls) if (d.init) expresion(d.init);
-          } else {
+          } else if (s.left.k === "expr") {
             expresion(s.left.e);
           }
           // El lado derecho ya se evaluó: la binding queda inicializada en cada
@@ -322,7 +325,8 @@ export function marcarAmbitos(cuerpo: JStat[]): Map<object, Marca> {
               nombresDePat(s.handler!.param, nombres);
               for (const n of nombres) actual().lex.add(n);
             }
-            sentencias(s.handler!.body.body);
+            if (s.handler!.body.k === "block") sentencias(s.handler!.body.body);
+            else sentencias([s.handler!.body]);
           });
         }
         if (s.final) rama(s.final);

@@ -635,7 +635,7 @@ export function packBytes(fmt: string, values: LuaValue[], I: LuaHost, fn: strin
       } else {
         if (c === "s" && text.length + 8 > n) argError(argi, fn, "string longer than given size");
         out += text;
-        if (c === "s") out += uintToBytes(text.length, big, 8);
+        if (c === "s") out += uintToBytes(BigInt(text.length), big, 8);
         else out += "\u0000";
       }
       continue;

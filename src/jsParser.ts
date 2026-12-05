@@ -47,6 +47,8 @@ export interface JFn {
   generator: boolean;
   /** Método de objeto o de clase: recibe `self` implícito. */
   method: boolean;
+  /** Línea del `function`/flecha, para los mensajes. */
+  line?: number;
   /** Se rellena abajo en el parser: usa `this` de forma directa. */
   usaThis: boolean;
   /** Usa `arguments` (imposible de traducir fielmente). */
@@ -197,14 +199,6 @@ class Parser {
     return false;
   }
 
-  viene(raw: string): boolean {
-    if (this.es(raw)) {
-      this.i++;
-      return true;
-    }
-    return false;
-  }
-
   vieneKw(name: string): boolean {
     if (this.kw(name)) {
       this.i++;
@@ -236,7 +230,7 @@ class Parser {
     return { body };
   }
 
-  bloque(): JStat {
+  bloque(): Extract<JStat, { k: "block" }> {
     const t = this.come("{");
     const body: JStat[] = [];
     while (!this.es("}")) {
@@ -768,7 +762,7 @@ class Parser {
       body = this.asignacion();
     }
     const fn: JFn = {
-      k: "fn", arrow: false, name: op.nombre, params, body,
+      k: "fn", arrow: false, name: op.nombre, params, body, line: t.line,
       async: op.async, generator: op.generator, method: op.method,
       usaThis: false, usaArguments: false,
       src: ini !== undefined && this.fuente !== null ? this.fuente.slice(ini, this.toks[this.i - 1].fin) : undefined,
@@ -918,7 +912,7 @@ class Parser {
       body = this.asignacion();
     }
     const fn: JFn = {
-      k: "fn", arrow: true, name: null, params, body, async: asinc, generator: false,
+      k: "fn", arrow: true, name: null, params, body, line: t.line, async: asinc, generator: false,
       method: false, usaThis: false, usaArguments: false,
       src: this.fuente !== null && t.ini !== undefined ? this.fuente.slice(t.ini, this.toks[this.i - 1].fin) : undefined,
     };
@@ -1234,7 +1228,7 @@ class Parser {
         return this.literalObjeto();
       }
     }
-    if ((t.k === "keyword" || t.k === "name") && ["of", "in", "let", "static", "yield", "get", "set", "default"].includes(t.raw)) {
+    if ((t.k as string) !== "eof" && ["of", "in", "let", "static", "yield", "get", "set", "default"].includes(t.raw)) {
       this.i++;
       return { k: "name", name: t.raw, line: t.line };
     }

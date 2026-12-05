@@ -32,6 +32,10 @@
     "minify": "node scripts/minify.mjs public/lua/page.js",
     "audit": "node scripts/audit.mjs",
     "check-qin": "node scripts/check-qin.mjs",
-    "check-audio": "python3 scripts/check-audio.py"
+    "check-audio": "python3 scripts/check-audio.py",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "typescript": "5.9.2"
   }
 }

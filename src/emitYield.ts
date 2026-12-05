@@ -155,7 +155,8 @@ function textoDe(e: Expr): string {
     const k = e.key.k === "string" ? `.${e.key.v}` : "[…]";
     return `${textoDe(e.obj)}${k}`;
   }
-  if (e.k === "call" || e.k === "method") return `${nombreDe((e as Expr & { fn?: Expr }).fn ?? e.obj) ?? "…"}()`;
+  if (e.k === "call") return `${nombreDe(e.fn) ?? "…"}()`;
+  if (e.k === "method") return `${nombreDe(e.obj) ?? "…"}()`;
   if (e.k === "vararg") return "...";
   if (e.k === "paren") return textoDe(e.e);
   return "un valor";
@@ -354,7 +355,7 @@ class Buscador {
   }
 
   private stat(s: Stat): void {
-    this.enLinea = s.line ?? this.enLinea;
+    this.enLinea = (s as { line?: number }).line ?? this.enLinea;
     switch (s.k) {
       case "local": {
         const srcs = s.exprs.map((x) => this.ficha(x));
@@ -450,13 +451,16 @@ class Buscador {
         const h = this.func(id, nombre);
         this.bautiza(h, nombre);
         if (s.target.k === "var") {
-          if (this.pila.some((p) => p.has(s.target.name))) this.ambito().set(s.target.name, h);
-          else this.g.set(s.target.name, h);
+          const nombre = s.target.name;
+          if (this.pila.some((p) => p.has(nombre))) this.ambito().set(nombre, h);
+          else this.g.set(nombre, h);
         } else if (s.target.k === "index") {
-          this.ficha(s.target.obj);
-          this.ficha(s.target.key);
-          if (s.target.key.k === "string" && METAMETODOS.has(s.target.key.v)) {
-            this.dudoso(s.target.key.v, h, s.line);
+          const obj = s.target.obj;
+          const key = s.target.key;
+          this.ficha(obj);
+          this.ficha(key);
+          if (key.k === "string" && METAMETODOS.has(key.v)) {
+            this.dudoso(key.v, h, s.line);
           }
         }
         this.cuerpo(s.func, id);

@@ -73,7 +73,7 @@ const PISTA_CADENA = new Set([
 const PISTA_ARREGLO = new Set(["map", "filter", "slice", "split", "concat", "sort", "reverse", "keys", "values", "entries", "from", "of", "flat"]);
 const PISTA_NUM = new Set(["length", "size", "indexOf", "lastIndexOf", "charCodeAt", "codePointAt", "search", "valueOf", "round", "floor", "ceil", "abs", "max", "min", "pow", "sqrt", "random"]);
 
-type Pista = "str" | "num" | "arr" | "obj" | "fn" | "bool" | "?" | "nil";
+type Pista = "str" | "num" | "arr" | "obj" | "fn" | "bool" | "?" | "nil" | "J.NULO";
 
 interface MarcoBucle {
   /** Etiqueta Lua a la que salta `break` (o null: se usa la palabra `break`). */
@@ -221,7 +221,7 @@ class Traductor {
     return `[${this.cadenaLua(nombre)}]`;
   }
 
-  private prohibidoPrimeraPasada(body: JStat[]): void {
+  prohibidoPrimeraPasada(body: JStat[]): void {
     const ver = (n: unknown, raiz: boolean): void => {
       if (!n || typeof n !== "object") return;
       const o = n as Record<string, unknown>;
@@ -245,8 +245,8 @@ class Traductor {
         if (o.usaArguments) throw new TraductorError("`arguments`: usa `...` (varargs) en Lua", linea);
       }
       if (o.k === "obj") {
-        for (const pr of o.props as Array<{ kind: string }>) {
-          if (pr.kind === "fn" && (pr as { modo: string }).modo !== "method") {
+        for (const pr of o.props as Array<{ kind: string; modo?: string }>) {
+          if (pr.kind === "fn" && pr.modo !== "method") {
             throw new TraductorError("un accesor `get`/`set` de objeto literal", linea);
           }
         }
@@ -366,11 +366,13 @@ class Traductor {
       case "switch":
         return this.conmutador(s);
       case "label":
-        return this.etiquetado(s);
+        this.etiquetado(s);
+        return;
       case "fn":
         return this.funcDeclarada(s.name, s.fn, s.line);
       case "class":
-        return this.clase(s.cls, s.name);
+        this.clase(s.cls, s.name);
+        return;
       default:
         throw new TraductorError(`no sé traducir la sentencia \`${(s as { k: string }).k}\``, (s as { line: number }).line ?? 0);
     }
@@ -635,13 +637,14 @@ class Traductor {
       this.linea(`if not (${k} < J.largo(${arr})) then break; end;`);
       const item = `${arr}[${k}]`;
       if (s.left.k === "decl") {
-        this.desarma(s.left.decls[0].id, item, "local", false);
+        this.desarma(s.left.decls[0].id, item, "local", false, null);
       } else {
         // `for (o of [1])` reescribe `o` con un elemento del arreglo, y su tipo
         // deja de ser el que tenía: si se quedaba en `obj`, un `o.p12` después
         // salía como acceso crudo sobre una cadena (en Lua, su primer byte).
-        this.olvidaPista(s.left.e);
-        this.linea(`${this.objetivo(s.left.e)} = ${item};`);
+        const destino = (s.left as Extract<JStat, { k: "expr" }>).e;
+        this.olvidaPista(destino);
+        this.linea(`${this.objetivo(destino)} = ${item};`);
       }
       this.cuerpoBucle(s.body);
       this.nivel--;
@@ -661,10 +664,11 @@ class Traductor {
     this.nivel++;
     const item = `${coleccion}[${i}]`;
     if (s.left.k === "decl") {
-      this.desarma(s.left.decls[0].id, item, "local", false);
+      this.desarma(s.left.decls[0].id, item, "local", false, null);
     } else {
-      this.olvidaPista(s.left.e);
-      this.linea(`${this.objetivo(s.left.e)} = ${item};`);
+      const destino = (s.left as Extract<JStat, { k: "expr" }>).e;
+      this.olvidaPista(destino);
+      this.linea(`${this.objetivo(destino)} = ${item};`);
     }
     this.cuerpoBucle(s.body);
     this.nivel--;

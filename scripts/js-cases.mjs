@@ -276,6 +276,10 @@ class Contorno {
 console.log(tonos.map((t) => new Contorno(t)).filter((c) => c.sube()).map((c) => c.nombre).join(","));
 ` },
   // ------------------------------------------------------------ rechazos
+  {
+    nombre: "ASI con U+2028 y U+2029: son saltos de línea, como \\n",
+    js: "let a = 1\u2028let b = 2\nlet c = 3\u2029let d = 4\nconsole.log(a + b + c + d)\nconst f = () => 1\u2028console.log(f())",
+  },
   { nombre: "rechazo: async", js: `async function f() { await g(); }`, rechazo: /async/ },
   { nombre: "rechazo: await", js: `const x = await f();`, rechazo: /await/ },
   { nombre: "rechazo: regex", js: `const r = /abc/gi;`, rechazo: /expresión regular/ },

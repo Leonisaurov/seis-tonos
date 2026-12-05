@@ -15,7 +15,6 @@
 import { LuaError, toBytes, luaCCallError } from "./lexer.ts";
 import {
   type LuaFunction,
-  type LuaTable,
   type LuaValue,
   Scope,
   LuaTable,
@@ -45,7 +44,7 @@ export { LuaTable, LuaThread, Scope } from "./luaValues.ts";
 export type { LuaValue, LuaFunction, ThreadStatus } from "./luaValues.ts";
 export { LuaExit } from "./luaExit.ts";
 
-export type Gen<T> = Generator<LuaValue[], LuaValue[], T>;
+export type Gen<T> = Generator<LuaValue[], T, LuaValue[]>;
 
 interface Frame {
   name: string;
@@ -599,7 +598,7 @@ export class LuaHost {
     let actual = err;
     let propagar: unknown = null;
     for (let i = cola.length - 1; i >= 0; i--) {
-      const r = this.cierra(cola[i], actual, false);
+      const r = this.cierra(cola[i], actual);
       if (r === null) continue;
       propagar = r.fallo;
       actual = r.valor;
@@ -786,6 +785,16 @@ export class LuaHost {
       `this page's Lua was compiled to JavaScript, which cannot run the ` +
       `interpreted function '${fn.name ?? "?"}'`,
     );
+  }
+
+  /**
+   * Compila un chunk a una función, sin ejecutarlo. Aquí no hay analizador: lo
+   * aporta `Interpreter` (servidor); en la página `load` no existe y esto
+   * nunca se llama, pero la firma vive en el host para que `stdlib.ts` hable
+   * de un solo tipo.
+   */
+  compile(_source: string, _chunkName = "=(load)"): LuaFunction {
+    throw new LuaError("load is not available on this page");
   }
 
   // ------------------------------------------------------------ API de host
