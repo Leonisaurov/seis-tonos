@@ -89,6 +89,10 @@ for (const name of programs) {
       [/\s<button type="button" class="rplay"[^>]*>Empezar<\/button>/g, ""], // el juego
       [/<p class="qin-tip">[\s\S]*?<\/p>/g, ""], // aviso de teclas
       [/<p><strong>Seis tonos del canton.s.<\/strong>[^<]*<\/p>/, "PIE"], // client.summary()
+      // Sin los programas no hay `sound.play`: los 98 puntos y las notas quedan
+      // `disabled`. Es la diferencia que se decidió aceptar (el guqin suena con
+      // el paquete, no sin él), y sólo esa.
+      [/(data-nota="audio\/qin-[^"]*") disabled/g, "$1"],
     ];
     const normalizar = (html) => {
       let s = html;
@@ -123,7 +127,7 @@ if (!failures) {
     if (bad.length) fail(`${label}: coordenada sospechosa fuera del lienzo: ${bad[0][1]}`);
 
     // --- audio -------------------------------------------------------
-    const srcs = [...html.matchAll(/(?:src|href)="(?:\/|)?audio\/([^"]+)\.wav"/g)].map(
+    const srcs = [...html.matchAll(/(?:src|href|data-nota)="(?:\/|)?audio\/([^"]+)\.wav"/g)].map(
       (m) => `${m[1]}.wav`,
     );
     const missing = [...new Set(srcs)].filter((f) => !wavs.includes(f));
@@ -135,7 +139,7 @@ if (!failures) {
     if (unused.length) fail(`${label}: WAV sin usar en el documento: ${unused.join(", ")}`);
 
     // --- el guqin ----------------------------------------------------
-    const hits = [...html.matchAll(/class="qin-hit[^"]*"[^>]*href="audio\/qin-(\d+)-(\d+)\.wav"/g)];
+    const hits = [...html.matchAll(/class="qin-hit[^"]*"[^>]*data-nota="audio\/qin-(\d+)-(\d+)\.wav"/g)];
     if (hits.length !== 98) fail(`${label}: se esperaban 98 zonas táctiles, hay ${hits.length}`);
     const pairs = new Set(hits.map((m) => `${m[1]}-${m[2]}`));
     if (pairs.size !== 49) fail(`${label}: se esperaban 49 notas distintas, hay ${pairs.size}`);
@@ -144,13 +148,12 @@ if (!failures) {
         if (!pairs.has(`${s}-${p}`)) fail(`${label}: falta la cuerda ${s} punto ${p}`);
       }
     }
-    // Un marco por cuerda, no por punto: siete contextos de navegación, no 49.
-    // Un mismo punto suena en su marco de cuerda y corta la nota anterior de esa
-    // cuerda, como en el instrumento real; dos cuerdas siguen sonando a la vez.
-    const frames = (html.match(/<iframe name="qin-\d+"/g) || []).length;
-    if (frames !== 7) fail(`${label}: se esperaban 7 marcos de audio (uno por cuerda), hay ${frames}`);
-    if (!/href="audio\/qin-1-1\.wav" target="qin-1"/.test(html)) {
-      fail(`${label}: cada punto debe apuntar al marco de su cuerda`);
+    // Sin marcos: el sonido sale de `sound.play` con el WAV de `data-nota`. Si
+    // vuelve un `<iframe>` es que alguien reintrodujo el camino sin JavaScript.
+    const frames = (html.match(/<iframe\b/g) || []).length;
+    if (frames !== 0) fail(`${label}: quedan ${frames} <iframe>; el guqin ya no suena sin JavaScript`);
+    if (!/data-nota="audio\/qin-1-1\.wav"/.test(html)) {
+      fail(`${label}: cada punto debe llevar su WAV en data-nota`);
     }
 
     console.log(`  ✓ página ${label}: ${html.length} bytes, ${rows} tonos, ${contours} contornos`);
@@ -328,16 +331,21 @@ if (!failures) {
       if (!/ lang="zh"/.test(m[0])) fail(`${archivo}: un .hanzi sin lang="zh": ${m[0]}`);
     }
 
-    // El guqin tocable: 7 marcos (uno por cuerda), 49 enlaces a WAV, los dos dibujos.
+    // El guqin tocable: 49 botones con su WAV en cada maqueta y cero marcos. El
+    // modo estático los deja `disabled`; el vivo no.
     if (chunk === "pagina-guqin.lua" || chunk === "page.lua") {
-      const marcos = (fija.match(/<iframe\b[^>]*name="qin-\d+"/g) || []).length;
-      if (marcos !== 7) fail(`${archivo}: ${marcos} marcos de audio del guqin (se esperan 7, uno por cuerda)`);
+      const marcos = (fija.match(/<iframe\b/g) || []).length;
+      if (marcos !== 0) fail(`${archivo}: ${marcos} <iframe>; el guqin ya no usa marcos para sonar`);
       const golpes = (fija.match(/class="qin-hit/g) || []).length;
-      if (golpes !== 98) fail(`${archivo}: ${golpes} zonas táctiles, se esperaban 98 (49 × 2 maquetas)`);
+      if (golpes !== 98) fail(`${archivo}: ${golpes} zonas tocables, se esperaban 98 (49 × 2 maquetas)`);
+      const conNota = (fija.match(/class="qin-hit[^"]*"[^>]*data-nota="audio\/qin-\d+-\d+\.wav"/g) || []).length;
+      if (conNota !== 98) fail(`${archivo}: ${conNota} zonas con data-nota, se esperaban 98`);
+      const apagados = (fija.match(/class="qin-hit[^"]*"[^>]*\bdisabled\b/g) || []).length;
+      if (apagados !== 0 && apagados !== 98) fail(`${archivo}: ${apagados} zonas desactivadas (0 o 98)`);
     }
 
     // Todo WAV referenciado tiene que existir.
-    for (const m of fija.matchAll(/(?:src|href)="(?:\/|)?audio\/([^"]+)\.wav"/g)) {
+    for (const m of fija.matchAll(/(?:src|href|data-nota)="(?:\/|)?audio\/([^"]+)\.wav"/g)) {
       if (!wavs.includes(m[1] + ".wav")) fail(`${archivo}: referencia audio/${m[1]}.wav y no existe`);
     }
 
@@ -481,7 +489,7 @@ if (!failures) {
 
     // ------------------------------------------- ¿la misma página en los dos modos?
     //
-    // Apagar el JavaScript no puede cambiar la página: solo los seis sitios que
+    // Apagar el JavaScript no puede cambiar la página: solo los siete sitios que
     // preguntan `client.enabled()`. Esta prueba es la que evita que alguien añada
     // un séptimo sitio dependiente de JS y la versión estática se quede atrás.
   const sinJs = normalizar(staticHtml);
@@ -494,7 +502,7 @@ if (!failures) {
         + `      estática: ${recorte(sinJs)}\n      en vivo:   ${recorte(conJs)}\n`
         + "      o bien es un cambio con sentido (añádelo a SOLO_CON_JS y cuenta aquí), o el modo estático se quedó atrás");
     } else {
-      console.log(`  ✓ la versión estática y la viva son la misma página (6 sitios con permiso de diferir)`);
+      console.log(`  ✓ la versión estática y la viva son la misma página (7 sitios con permiso de diferir)`);
     }
   }
   if (imgs.size !== PAGINAS.length) {

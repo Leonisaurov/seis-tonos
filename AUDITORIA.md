@@ -446,6 +446,7 @@ N1–N12 se cerraron en el mismo día, verificados con `npm run check`,
   sigue siendo la versión anterior. Es un `npm run publish`, no código.
 - El CSS en línea sigue como estaba (B8): medido, una hoja externa retrasa el primer
   pintado en frío, así que se queda embebido.
-- **Cerrados después**: B7 (7 marcos, uno por cuerda: −8 MiB y −218 ms por página) y
-  B4 (`tsc` en `strict`, 0 errores).
+- **Cerrados después**: B7 (primero 7 marcos, −8 MiB y −218 ms; después se retiró el
+  sonido sin JavaScript: **cero marcos**, 98 botones con `data-nota` y `sound.play`,
+  `disabled` sin el paquete) y B4 (`tsc` en `strict`, 0 errores).
 - Sigue sin probarse en un móvil real.

@@ -2,12 +2,10 @@
   El tablero del juego: siete calles, las notas cayendo, una línea de golpe.
 
   Es la misma información que `partitura.lua` (las tres piezas), colocada en el
-  tiempo en vez de en una fila. Cada nota sigue siendo un enlace al marco oculto
-  de su cuerda, así que **sin JavaScript el tablero funciona**: se ve la pieza, se
-  pulsa cualquier nota y suena. Lo que no hay es caída ni puntuación, y eso se
-  nota: la fila quieta se lee como una partitura, no como un juego roto.
-
-  Con el paquete traducido (`client/ritmo.lua`) la banda cae: el programa escribe
+  tiempo en vez de en una fila. Cada nota es un botón con su WAV en `data-nota`;
+  con el paquete los botones están activos y sin él quedan `disabled`: el tablero
+  se lee como una partitura, no se juega. Lo que mueve la banda es
+  `client/ritmo.lua`: el programa escribe
   un número por cuadro en la caja (`--reloj`) y cada nota calcula su sitio con su
   instante (`--t`) por resta. En el HTML no hay ni una coordenada: las posiciones
   viven en CSS.
@@ -64,9 +62,10 @@ function ritmo.piezas()
       -- partitura sí lo respetaba.
       local p = nota.p or 4
       celdas[#celdas + 1] = string.format(
-        '<a class="rn rn-%d" data-c="%d" data-i="%d" data-t="%d" style="--t:%d;--c:%s" href="audio/qin-%d-%d.wav" target="qin-%d" draggable="false" aria-label="Cuerda %d, nota %d de %d de %s">%d</a>',
+        '<button type="button" class="rn rn-%d" data-c="%d" data-i="%d" data-t="%d" style="--t:%d;--c:%s" data-nota="audio/qin-%d-%d.wav"%s aria-label="Cuerda %d, nota %d de %d de %s">%d</button>',
         nota.s, nota.s, k, (k - 1) * ritmo.bat, (k - 1) * ritmo.bat, COLORS[nota.s],
-        nota.s, p, nota.s, nota.s, k, #pieza.notes,
+        nota.s, p, client.enabled() and "" or " disabled",
+        nota.s, k, #pieza.notes,
         qin.strings[nota.s].name, nota.s)
     end
     out[#out + 1] = {
@@ -197,7 +196,8 @@ function ritmo.css()
     -- daba 3,36:1 y la 3 4,00:1. Oscurecer el color un 16 % sube el mínimo a
     -- 4,55:1 sin cambiar de tono. En tema oscuro los `--pN` son pastel y el
     -- problema se invierte: ahí la tinta va oscura y sobra contraste (7,5:1).
-    ".rn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 9px; background: color-mix(in srgb, var(--c) 84%, #000); color: #fff; font-size: 12.5px; font-weight: 600; text-decoration: none; }",
+    ".rn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 9px; background: color-mix(in srgb, var(--c) 84%, #000); color: #fff; font-size: 12.5px; font-weight: 600; text-decoration: none; appearance: none; border: 0; padding: 0; font-family: inherit; cursor: pointer; }",
+    ".rn:disabled { cursor: default; }",
     "@media (prefers-color-scheme: dark) { .rn { background: var(--c); color: #0d100e; } }",
     ".rmarco { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 12px; flex-wrap: wrap; }",
     ".rlectura { margin: 0; font-size: 14px; color: var(--ink-2); display: flex; gap: 16px; flex-wrap: wrap; align-items: baseline; }",

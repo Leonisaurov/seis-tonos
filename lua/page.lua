@@ -691,8 +691,8 @@ h1.hero-title em {
   fill: var(--muted);
 }
 
-/* Las zonas táctiles viven encima del dibujo, no dentro: un SVG no puede
-   contener un iframe. */
+/* Las zonas tocables viven encima del dibujo, no dentro: un SVG no puede
+   contener un <button>. */
 .qin-keys {
   position: absolute;
   inset: 10px 8px;
@@ -707,10 +707,19 @@ h1.hero-title em {
   display: grid;
   place-items: center;
   pointer-events: auto;
+  /* Es un <button>: sin quitarle el estilo del navegador sale con su fondo y su
+     borde. El foco y el :active siguen funcionando igual. */
+  appearance: none;
+  border: 0;
+  padding: 0;
+  background: none;
+  font: inherit;
   text-decoration: none;
+  cursor: pointer;
   border-radius: 50%;
   -webkit-tap-highlight-color: transparent;
 }
+.qin-hit:disabled { cursor: default; }
 .qin-dot {
   width: 14px;
   height: 14px;
@@ -757,26 +766,6 @@ h1.hero-title em {
   .qin-narrow { display: block; }
   .qin-dot { width: 18px; height: 18px; }
   .qin-hit { min-width: 32px; min-height: 32px; }
-}
-
-/* El altavoz del instrumento: marcos diminutos y transparentes, pero
-   presentes. No se ocultan con `display:none` porque el navegador deja de
-   cargarlos, y entonces no sonarían. */
-.qin-frames {
-  position: absolute;
-  left: 0;
-  bottom: 0;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  opacity: 0;
-  pointer-events: none;
-}
-.qin-frames iframe {
-  width: 1px;
-  height: 1px;
-  border: 0;
-  display: block;
 }
 
 .listen-note {
@@ -1363,8 +1352,7 @@ function page.listen()
 
     qin.svg("wide"),
     qin.svg("narrow"),
-    qin.frames(),
-    '<p class="listen-note">El guqin es la cítara clásica de siete cuerdas. Aquí no hace falta JavaScript: cada punto es un enlace que carga su nota en un reproductor oculto, y el navegador la toca solo; la partitura funciona igual. La afinación es la de siempre, sol2 la2 do3 re3 mi3 sol3 la3, y la página entera la genera Lua.</p>',
+    '<p class="listen-note">El guqin es la cítara clásica de siete cuerdas. Para que suene hace falta el paquete de la página: sin él los puntos y las notas quedan apagados y se leen, no se tocan. La afinación es la de siempre, sol2 la2 do3 re3 mi3 sol3 la3, y la página entera la genera Lua.</p>',
 
     '</section>',
   }, "\n")

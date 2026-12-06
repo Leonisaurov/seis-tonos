@@ -18,7 +18,7 @@ programas de la página se escriben también en Lua (`client/*.lua`) y se **trad
 JavaScript** en el build (`src/emit.ts`). Así el guqin suena al barrerlo con el dedo, la
 partitura se reproduce sola y las teclas `1`–`7` tocan las cuerdas (y las notas del
 juego caen por su calle). La versión **sin**
-JavaScript sigue existiendo y es idéntica byte a byte salvo los seis sitios que preguntan
+JavaScript sigue existiendo y es idéntica byte a byte salvo los siete sitios que preguntan
 si el paquete está activo: se apaga con `SEIS_TONOS_STATIC=1` en el build (o
 `node scripts/publish-pages.mjs --static`, que es justo lo que comprueba `check-lua.mjs` en
 cada una de las tres páginas).
@@ -151,15 +151,16 @@ en el dedo de alguien. Los topes están a ~5× sobre lo medido.
 `test:page` es el único que necesita un navegador: un Chromium con
 `--remote-debugging-port=9231` y el sitio servido en `8123`. Es la única forma de
 comprobar que el barrido suena, porque el navegador solo deja reproducir audio tras
-un gesto verdadero. `check-qin` (los 49 puntos sin JavaScript) pide además la
-variante estática: `node scripts/build-site.mjs` sin `--js`.
+un gesto verdadero. `check-qin` (98 zonas, cero marcos) sirve para las dos
+variantes: sin URL sirve `site/` y detecta si es la estática o la que lleva el
+paquete.
 
 `npm run check` corre todas las suites de arriba **sin navegador** (la de la
 página es `test:page`) y comprueba el HTML de las tres páginas en los dos modos.
 Falla si la versión estática lleva una etiqueta `<script>`, si la
 versión en vivo lleva más de una, si faltan los seis tonos o los doce contornos, si
 el paquete traducido pasa de su presupuesto, o si las dos variantes dejan de ser
-**la misma página** fuera de los seis sitios que preguntan a `client.enabled()`.
+**la misma página** fuera de los siete sitios que preguntan a `client.enabled()`.
 Comprueba también el presupuesto del paquete (un archivo, con gzip medido), que el
 enlazado no deje `import`/`export` sueltos, y que los nombres de paso de
 `.github/workflows` no rompan el YAML con un dos puntos sin comillas —error que sube

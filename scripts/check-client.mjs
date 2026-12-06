@@ -175,7 +175,7 @@ async function llevar(sel) {
 const marcas = () =>
   evaluate(
     cdp,
-    `[...document.querySelectorAll(".qin-hit.sonando")].map(e => e.getAttribute("href"))`,
+    `[...document.querySelectorAll(".qin-hit.sonando")].map(e => e.dataset.nota)`,
   );
 
 const pistas = () =>
@@ -805,7 +805,7 @@ if (tableroHay) {
     "el juego con el dedo (390 px)",
     trasToque.ok === "1" && trasToque.marcos === marcosAntes && trasToque.srcs === srcsAntes && trasToque.desborde === false,
     `tocar la calle ${primeraToque.c} da acierto ${trasToque.ok} y racha ${trasToque.racha}; ` +
-      `los ${trasToque.marcos} marcos siguen sin navegar (el toque no es un clic en el enlace) y no hay desborde`,
+      `${trasToque.marcos} marcos (el guqin no usa ninguno) y sin desborde horizontal`,
     presupuesto(
       "el juego en el móvil",
       gastoToque,

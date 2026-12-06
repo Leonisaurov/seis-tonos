@@ -10,7 +10,7 @@ Sitio estático de **tres páginas escritas en Lua** (`lua/indice.lua`, `lua/pag
   (`audio/x.wav`) porque GitHub Pages sirve bajo `/seis-tonos/`. No las muevas.
 - `client/*.lua` son los programas de la página. Se traducen a JavaScript con
   `src/emit.ts`; ese JS generado es lo único que corre en el navegador. La versión sin
-  JavaScript es idéntica salvo los seis sitios de `SOLO_CON_JS`.
+  JavaScript es idéntica salvo los siete sitios de `SOLO_CON_JS`.
 
 ## Generados: no editar a mano
 
@@ -84,16 +84,19 @@ una está declarada en el caso, no contada a ojo.
 - Una sola `<script>` en el modo vivo (`lua/page.js?v=hash`, `defer`), cero en el estático;
   sin JS en línea ni manejadores `on*=`.
 - Los dos modos deben ser **la misma página** (comparada con espacios colapsados) salvo los
-  seis sitios de `SOLO_CON_JS` en `scripts/check-lua.mjs` (etiqueta script, CSS de
-  `client.css()`, botón Sonar, botón Empezar, aviso de teclas, pie). **Si añades un séptimo
-  sitio dependiente de JS, actualiza esa lista o `check-lua` falla.**
+  siete sitios de `SOLO_CON_JS` en `scripts/check-lua.mjs` (etiqueta script, CSS de
+  `client.css()`, botón Sonar, botón Empezar, aviso de teclas, pie y el `disabled` de las
+  zonas y notas del guqin). **Si añades un sitio más dependiente de JS, actualiza esa lista
+  o `check-lua` falla.**
 - El paquete es **un archivo** (hoy 19 módulos enlazados); tope `TOPE_BYTES = 204_000` en
   `check-lua.mjs` sobre ~167 KiB / ~38,4 KiB gzip. Para subirlo hay que decirlo en el
   commit.
-- **7 marcos del guqin (uno por cuerda)** y **98 zonas táctiles** (49 × 2 maquetas) en
-  cantonés y guqin. Un marco por cuerda basta porque una cuerda no puede sonar en dos
-  puntos a la vez; eran 49 por página (≈9 MiB y ≈220 ms de carga en Chromium). El
-  `target` de cada punto es `qin-<cuerda>`, no `qin-<cuerda>-<punto>`.
+- **Cero `<iframe>`** y **98 zonas tocables** (49 × 2 maquetas) en cantonés y guqin. Cada
+  zona es un `<button type="button">` con su WAV en `data-nota`; el sonido sale de
+  `sound.play` (`client/barrido.lua`, `client/partitura.lua`, `client/ritmo.lua`). Sin el
+  paquete los botones se emiten `disabled`: el instrumento se lee, no suena. Eran 49
+  marcos por página (≈9 MiB, ≈220 ms) y luego 7; el sonido sin JavaScript se retiró a
+  propósito y `check-lua` falla si vuelve un `<iframe>`.
 - `public/audio`: máximo 90 WAV y 12 MiB (hoy 67 y 8,7 MiB); todos referenciados por el HTML.
 - `site/` lleva `robots.txt`, `favicon.svg`, `sitemap.xml` y `fonts/`; cada página enlaza
   icono y `canonical`, y la barra de Android sigue el tema con el segundo `theme-color`.
@@ -106,23 +109,22 @@ una está declarada en el caso, no contada a ojo.
 
 ## Guqin y partitura
 
-- 7 cuerdas × 7 puntos = **49 WAV** `qin-S-P.wav`. Sin JS, cada punto es un enlace que navega
-  un `<iframe>` oculto; el navegador crea ahí su reproductor.
-- **Un iframe no puede vivir dentro de un SVG**: las zonas táctiles son HTML con
-  `position:absolute` sobre el dibujo. Los enlaces llevan `draggable="false"` y
-  `-webkit-user-drag: none`, o arrastrar pinta el fantasma del enlace.
+- 7 cuerdas × 7 puntos = **49 WAV** `qin-S-P.wav`, cada uno en el `data-nota` de su zona.
+- **Un botón no puede vivir dentro de un SVG**: las zonas tocables son HTML con
+  `position:absolute` sobre el dibujo. Llevan `appearance:none`, sin borde ni fondo, o el
+  navegador les pinta su caja encima del instrumento.
 - Tocar barriendo (presionar en una cuerda y soltar en otra) **no existe en HTML/CSS**: el
-  clic sale en el ancestro común. Lo implementa `client/barrido.lua`; sin el paquete, cada
-  punto suena sólo al pulsarlo.
+  clic sale en el ancestro común. Lo implementa `client/barrido.lua`; el teclado
+  (`Enter`/`Espacio` sobre el botón) suena por el mismo `sound.play`.
 - CDP para arrastres: `Input.dispatchMouseEvent` con `buttons: 1` en **cada** movimiento;
   calcular coordenadas **después** de `scrollIntoView` y ~900 ms (scroll suave). Para probar
   `:focus` hace falta `Page.bringToFront`.
 - Zonas táctiles con mínimo 24 px (32 px en móvil); dos maquetas, `wide` y `narrow` (≤720 px).
 - Sin capturas (no puedo ver imágenes): `sketch-qin.mjs` (silueta ASCII), `profile-qin.mjs`
-  (anchos por tramos), `measure-qin.mjs` (proporción, cajas), `check-qin.mjs` (pulsa los 49
-  puntos y espera a que el reproductor avance). `check-qin` tiene que correr sobre la
-  variante **estática** (`build-site` sin `--js`): con el paquete el clic no navega el marco
-  y no habría reproductor nativo; el script lo detecta y se sale con un aviso.
+  (anchos por tramos), `measure-qin.mjs` (proporción, cajas), `check-qin.mjs` (98 botones,
+  cero marcos, y `disabled` sin paquete). `check-qin` vale para las dos variantes y, sin
+  URL, sirve `site/` y detecta cuál le tocó. Que una pulsación suene lo prueba
+  `check-client` (barrido con ratón, partitura y juego) sobre la página viva.
 - Partitura: el «sígueme» es CSS puro (`:focus`, `.sn:focus + .sn`, `.sn:focus ~ .sn`). La
   tira horizontal necesita `.piece-block { min-width: 0 }` o el grid la estira y no hay scroll.
 - Colores del gráfico: `--p1` … `--p5` (grave a agudo). **No existe `--p6`.**

@@ -1,15 +1,16 @@
 --[[
-  La partitura del guqin, sin una línea de JavaScript.
+  La partitura del guqin.
 
-  Tres piezas cortas para tocar con las cuerdas al aire. Cada nota es un
-  enlace como los del instrumento: apunta al mismo marco oculto, así que
-  pulsarla en la partitura suena igual que pulsar la cuerda.
+  Tres piezas cortas para tocar con las cuerdas al aire. Cada nota es un botón
+  como los del instrumento, con su WAV en `data-nota`: pulsarla en la partitura
+  suena igual que pulsar la cuerda, y sin los programas de la página queda
+  `disabled` (se lee, no suena).
 
   El "sígueme" es puro CSS:
-  · el enlace que se pulsa conserva el foco (`:focus`) y por eso brilla,
+  · el botón que se pulsa conserva el foco (`:focus`) y por eso brilla,
     tanto si se pulsa en la partitura como en el guqin;
   · la nota siguiente late: en la partitura es la hermana inmediata del
-    enlace con foco (`.sn:focus + .sn`), y cuando quien toca es el guqin
+    botón con foco (`.sn:focus + .sn`), y cuando quien toca es el guqin
     son repeticiones que genera Lua nota por nota
     (`body:has(.qs-S:focus) .o-k + .sn`);
   · la cola que aún no toca se atenúa con `.sn:focus ~ .sn`;
@@ -126,11 +127,11 @@ function partitura.render()
         marks[#marks + 1] = string.format('<i%s></i>', j == p and ' class="on"' or "")
       end
       chips[#chips + 1] = string.format(
-        '<a class="sn n%d o%d" style="--c:%s" href="audio/qin-%d-%d.wav" target="qin-%d" draggable="false" aria-label="Nota %s, cuerda %d, punto %d de %d">' ..
+        '<button type="button" class="sn n%d o%d" style="--c:%s" data-nota="audio/qin-%d-%d.wav"%s aria-label="Nota %s, cuerda %d, punto %d de %d">' ..
         '<i class="sn-bar" aria-hidden="true"></i>' ..
         '<span class="sn-name">%s</span>' ..
-        '<span class="sn-pts" aria-hidden="true">%s</span></a>',
-        s, k, COLORS[s], s, p, s,
+        '<span class="sn-pts" aria-hidden="true">%s</span></button>',
+        s, k, COLORS[s], s, p, client.enabled() and "" or " disabled",
         esc(info.name), s, p, qin.spots, esc(info.name), table.concat(marks, ""))
     end
     -- El punto final: se enciende cuando la última nota suena.
@@ -220,9 +221,9 @@ function partitura.css()
   -webkit-user-select: none;
 }
 
-/* Las zonas del guqin son enlaces: sin esto, presionar y arrastrar de una
-   cuerda a otra arrastra el enlace (su fantasma) en vez de dejar tocar, y en
-   móvil una pulsación larga abre el menú del enlace. */
+/* Las zonas del guqin y las notas son botones dentro de un dibujo: sin esto,
+   presionar y arrastrar de una cuerda a otra selecciona texto o abre el menú
+   contextual en móvil en vez de dejar tocar. */
 .qin-hit, .sn {
   -webkit-user-drag: none;
   -webkit-touch-callout: none;
@@ -272,6 +273,10 @@ function partitura.css()
   border-radius: 8px;
   background: var(--paper);
   color: var(--ink);
+  /* Es un <button>: mismo reset que las zonas del guqin. */
+  appearance: none;
+  font: inherit;
+  cursor: pointer;
   text-decoration: none;
   scroll-snap-align: start;
   -webkit-tap-highlight-color: transparent;
@@ -291,6 +296,8 @@ function partitura.css()
 .sn-pts { display: flex; gap: 2px; }
 .sn-pts i { width: 5px; height: 5px; border-radius: 1.5px; background: var(--rule-strong); }
 .sn-pts i.on { background: var(--c); }
+
+.sn:disabled, .qin-hit:disabled { cursor: default; }
 
 .sn:hover { border-color: var(--rule-strong); }
 .sn:focus-visible {

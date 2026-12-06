@@ -5,7 +5,7 @@
   lo hace el CSS que ya estaba: la nota enfocada brilla, la siguiente late, la
   cola sin tocar se atenúa y el punto final se enciende al acabar. El programa
   de Lua sólo mueve el foco y suena el WAV de cada nota, que es el mismo
-  archivo al que apunta el enlace.
+  archivo que lleva su `data-nota`.
 
   Sin JavaScript no hay botón (lo decide `lua/client.lua` al generar la página)
   y la partitura se toca a mano, nota a nota, como siempre.
@@ -67,7 +67,7 @@ local function reproducir(bloque, boton)
     i = i + 1
     nota:focus()
     nota:scroll()
-    local pista = nota:attr("href")
+    local pista = nota:attr("data-nota")
     if type(pista) == "string" then sound.play(pista) end
     activo.tiempo = timer.after(DUR, paso)
   end

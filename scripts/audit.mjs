@@ -186,7 +186,7 @@ const probe = `(() => {
       audio: document.querySelectorAll("audio").length,
       holds: document.querySelectorAll(".hold").length,
       qin: document.querySelectorAll(".qin-hit").length,
-      qinFrames: document.querySelectorAll(".qin-frames iframe").length,
+      qinFrames: document.querySelectorAll("iframe").length,
       words: document.querySelectorAll(".word").length,
       navLinks: document.querySelectorAll(".nav a").length,
     },

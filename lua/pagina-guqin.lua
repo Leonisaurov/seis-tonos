@@ -226,8 +226,7 @@ function guqin.tocarPrimero()
   return table.concat({
     qin.svg("wide"),
     qin.svg("narrow"),
-    qin.frames(),
-    '<p class="listen-note">Siete cuerdas y siete puntos: pulsa cualquiera y suena ahí mismo, cerca del puente sale más brillante y corto, hacia el centro más redondo y largo. Puedes dejar varias sonando a la vez; volver a pulsar la misma la reinicia. Con el paquete de Lua traducido, además, se puede pasar el dedo de una cuerda a otra y suenan todas.</p>',
+    '<p class="listen-note">Siete cuerdas y siete puntos: pulsa cualquiera y suena ahí mismo, cerca del puente sale más brillante y corto, hacia el centro más redondo y largo. Puedes dejar varias sonando a la vez; volver a pulsar la misma la reinicia. Además se puede pasar el dedo de una cuerda a otra y suenan todas. Necesita el paquete de la página; sin él, los puntos se ven pero no suenan.</p>',
   }, "\n")
 end
 

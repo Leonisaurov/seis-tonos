@@ -1,10 +1,11 @@
 --[[
-  El guqin, dibujado y tocable sin una línea de JavaScript.
+  El guqin, dibujado y tocable.
 
-  Cómo suena: cada punto de la cuerda es un enlace que navega su propio marco
-  oculto a un WAV. El navegador reproduce ese WAV con su reproductor nativo, y
-  por eso el sonido sale al pulsar, se pueden dejar varias cuerdas sonando y
-  volver a pulsar la misma reinicia la nota.
+  Cómo suena: cada punto es un botón con su WAV en `data-nota`; lo toca
+  `client/barrido.lua` con la pila de `sound.play`. Sin los programas de la
+  página los puntos quedan `disabled` y no hay sonido, que es la misma regla que
+  la partitura y el juego: se puede renunciar a sonar sin JavaScript a cambio de
+  no tener que inventar marcos ocultos ni reproductores nativos.
 
   Hay dos maquetas, porque un instrumento alargado no se toca igual con ratón
   que con el pulgar: `wide` lo tumba en horizontal y `narrow` lo levanta en
@@ -17,7 +18,7 @@
   2/3, 3/4, 4/5, 5/6, 7/8), no repartidas a ojo.
 
   La geometría se calcula aquí, en Lua; el SVG solo dibuja y las zonas
-  táctiles son HTML encima, porque un iframe no puede vivir dentro de un SVG.
+  tocables son HTML encima, porque un botón no puede vivir dentro de un SVG.
 ]]
 
 local qin = {}
@@ -392,11 +393,9 @@ end
 -- ---------- las zonas táctiles ----------
 
 --[[
-  Un enlace por punto, colocado en porcentaje del lienzo para que siga al
-  dibujo en cualquier tamaño. El enlace apunta al marco oculto de **su cuerda**:
-  una cuerda no puede sonar en dos puntos a la vez ni en el instrumento real, así
-  que siete marcos bastan. Los marcos se declaran una sola vez (`qin.frames`), así
-  que las dos maquetas comparten los mismos siete sin duplicar nada.
+  Un botón por punto, colocado en porcentaje del lienzo para que siga al dibujo
+  en cualquier tamaño. Lleva su WAV en `data-nota` y el programa de la página lo
+  lee; sin paquete queda `disabled`, porque un botón que no va a sonar engaña.
 ]]
 local function keys(g)
   local out = {}
@@ -413,12 +412,12 @@ local function keys(g)
         dx, dy = across, along
       end
       out[#out + 1] = string.format([[
-<a class="qin-hit qs%d qp%d" href="audio/qin-%d-%d.wav" target="qin-%d" draggable="false"
+<button type="button" class="qin-hit qs%d qp%d" data-nota="audio/qin-%d-%d.wav"%s
    style="left:%.4f%%;top:%.4f%%;width:%.4f%%;height:%.4f%%"
    aria-label="Cuerda %d, %s, punto %d de %d">
   <span class="qin-dot" aria-hidden="true"></span>
-</a>]],
-        s, p, s, p, s,
+</button>]],
+        s, p, s, p, client.enabled() and "" or " disabled",
         pt.x / g.w * 100, pt.y / g.h * 100, dx / g.w * 100, dy / g.h * 100,
         s, esc(qin.strings[s].name), p, qin.spots)
     end
@@ -492,28 +491,6 @@ function qin.svg(mode)
     out[#out + 1] = '<div class="qin-legend">' .. table.concat(chips, "") .. '</div>'
   end
 
-  out[#out + 1] = '</div>'
-  return table.concat(out, "\n")
-end
-
---[[
-  Siete marcos, uno por cuerda: reciben las notas de su cuerda. Están una sola
-  vez, fuera del dibujo y sin tamaño visible: son el altavoz del instrumento.
-
-  Eran 49 (uno por punto) y costaban ~9 MiB de memoria y ~220 ms de carga por
-  página, medidos en Chromium: 49 contextos de navegación por documento. Un
-  marco por cuerda conserva todo lo que el instrumento puede hacer sin
-  JavaScript (pulsar puntos distintos y dos cuerdas a la vez) porque una misma
-  cuerda no puede sonar en dos puntos simultáneos: al navegar el marco, la nota
-  anterior de esa cuerda se corta, que es lo que hace una cuerda de verdad.
-]]
-function qin.frames()
-  local out = { '<div class="qin-frames" aria-hidden="true">' }
-  for s = 1, #qin.strings do
-    out[#out + 1] = string.format(
-      '<iframe name="qin-%d" title="Sonido de la cuerda %d" tabindex="-1"></iframe>',
-      s, s)
-  end
   out[#out + 1] = '</div>'
   return table.concat(out, "\n")
 end

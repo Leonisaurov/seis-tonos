@@ -238,12 +238,18 @@ porque el workflow hace `build-client` antes.
 Arreglo: que `dev` y `check` hagan `build-client`/`embed` antes, o documentar el
 orden en el README con un comando único (`npm run site:js && npm run check`).
 
-### B7 — 49 `<iframe>` ocultos por página, en dos páginas
+### B7 — 49 `<iframe>` ocultos por página, en dos páginas · **cerrado**
 
-`qin.frames()` crea **49 iframes** (`lua/qin.lua:503-510`) y el instrumento se
-renderiza en `cantones.html` **y** `guqin.html` (98 `qin-hit` y 49 marcos en
-cada una). Cada iframe es un contexto de navegación completo: en un móvil son 98
-contextos entre las dos páginas, aunque midan 1×1 y estén `aria-hidden`.
+> Resuelto en dos pasos: 7 marcos (uno por cuerda) y luego **cero marcos**, al
+> retirar el sonido sin JavaScript. Hoy cada zona es un `<button>` con su WAV en
+> `data-nota` y suena por `sound.play`; sin el paquete queda `disabled`. El texto
+> de abajo es el diagnóstico original.
+
+`qin.frames()` creaba **49 iframes** (`lua/qin.lua`, ya no existe) y el
+instrumento se renderizaba en `guqin.html` y en la portada de entonces (98
+`qin-hit` y 49 marcos en cada una). Cada iframe es un contexto de navegación
+completo: en un móvil son 98 contextos entre las dos páginas, aunque midan 1×1 y
+estén `aria-hidden`.
 
 Es la técnica que permite sonar sin JS (enlaces `target` a un marco), así que no
 se puede borrar sin más. Alternativa: **un solo iframe** reutilizado, cambiando
@@ -373,7 +379,7 @@ Para no repetir trabajo ni deshacer decisiones deliberadas:
 - **Un solo `<script defer>`**, sin JS en línea ni `on*=`, y los dos modos
   comparados byte a byte. No partirlo en módulos.
 - **Presupuestos explícitos** (204 KB de bundle, 90 WAV/12 MiB, 98 zonas
-  táctiles, 7 marcos). Mantenerlos; subirlos solo diciéndolo en el commit.
+  tocables, 0 marcos). Mantenerlos; subirlos solo diciéndolo en el commit.
 - **`timer.frame` y una escritura de `--reloj` por cuadro**, no una por nota.
 - **El CSS del tablero lo aporta `ritmo.css()`** y se pasa en
   `guqin.render({ css = ... })`; quitarlo rompe el tablero (ya pasó).
@@ -468,10 +474,10 @@ Todo lo de esta lista se hizo en el mismo árbol, verificado con `npm run check`
 
 ### Abierto (a propósito)
 
-- **B7** cerrado: un marco por cuerda (7) en vez de uno por punto (49). Medido en
-  Chromium: −8 MiB de heap, −218 ms de DOMContentLoaded y −45 disposiciones por
-  página; `loading="lazy"` no evitaba los 49 contextos. `check-qin` sigue dando 49/49
-  puntos, repetir reinicia y dos cuerdas suenan a la vez.
+- **B7** cerrado del todo: primero 7 marcos (uno por cuerda) en vez de 49 por punto
+  (−8 MiB, −218 ms de DOMContentLoaded), y después se retiró el sonido sin JavaScript:
+  **cero marcos**, 98 botones con `data-nota` y `sound.play`. Sin el paquete quedan
+  `disabled`. `check-qin` verifica el contrato en cualquiera de las dos variantes.
 - **B8** medido y **no** se cambia: sacar el CSS a `estilos.css` ahorra 40 % de bytes
   por visita pero retrasa el primer pintado en frío (FCP 712 → 1120 ms a 1,6 Mbps)
   porque añade una petición bloqueante; en caliente gana (FCP 388 → 400 ms y 0 bytes

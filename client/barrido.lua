@@ -2,26 +2,23 @@
   El barrido del guqin.
 
   Presionar una cuerda y arrastrar el dedo (o el ratón) cruzando las demás hace
-  que suenen todas, una detrás de otra. Es lo que esta página no podía hacer
-  con HTML y CSS: el enlace `href` → `<iframe>` dispara al soltar, y un toque
-  que empieza en una cuerda y termina en otra no es el clic de nadie.
+  que suenen todas, una detrás de otra. Es lo que esta página no puede hacer con
+  HTML y CSS solos: un toque que empieza en una cuerda y termina en otra no es
+  el clic de nadie.
 
-  Aquí se toca con la pila de `Audio` (el mismo WAV, sin navegar marcos) y se
-  anula el clic que vendría detrás, para que la última cuerda no suene dos
-  veces. Con el teclado no se pasa por aquí: `Enter` sobre el enlace sigue
-  sonando como siempre, y sin JavaScript la página hace exactamente lo de antes.
+  Se toca con la pila de `Audio` (`sound.play`). En el puntero la nota suena en
+  `pointerdown`, para que el barrido sea continuo; el `click` que llega después
+  se ignora. En el teclado no hay `pointerdown`: el `Enter` de un botón enfocado
+  emite un `click` y se suena ahí. Un solo camino, sin marcos que navegar.
 ]]
 
 local tocando = false
 local ultima = nil
---[[
-  Un clic llega después de `pointerdown` → `pointerup`, y `ev:prevent()` en el
-  primero NO cancela la navegación del enlace: eso lo decide el `click`. Sin esta
-  marca, cada cuerda tocada sonaba dos veces —la pila de `Audio` y el `<iframe>`
-  oculto—. Se enciende al presionar una cuerda y se apaga al usar el clic; un
-  `Enter` sobre el enlace (sin `pointerdown`) no la enciende y navega como siempre.
-]]
-local clic_de_mano = false
+-- La zona cuya nota sonó ya en el `pointerdown`: su `click` no debe repetirla.
+-- Se guarda el elemento, no un booleano, porque tras un barrido el clic puede
+-- caer en otro sitio (o no llegar): con una marca suelta, el `Enter` siguiente
+-- se habría comido.
+local sono_el_dedo = nil
 
 local function cuerda_en(x, y)
   local punto = dom.point(x, y)
@@ -30,7 +27,7 @@ local function cuerda_en(x, y)
 end
 
 local function sonar(el)
-  local pista = el:attr("href")
+  local pista = el:attr("data-nota")
   if type(pista) ~= "string" then return end
   sound.play(pista)
   -- La tecla vibra mientras suena; la clase la quita el propio temporizador.
@@ -42,10 +39,10 @@ dom.on(dom.body(), "pointerdown", function(ev)
   local el = cuerda_en(ev.x, ev.y)
   if el == nil then return end
   tocando = true
-  clic_de_mano = true
+  sono_el_dedo = el
   ultima = el
   sonar(el)
-  -- Que no se seleccione texto ni se arrastre el enlace.
+  -- Que no se seleccione texto ni se arrastre nada.
   ev:prevent()
 end)
 
@@ -64,10 +61,10 @@ end
 
 dom.on(dom.body(), "pointerup", soltar)
 -- Si el gesto se cancela no habrá clic: la marca no debe quedarse encendida y
--- tragarse el `Enter` de la próxima vez.
+-- tragarse el clic de la próxima vez.
 dom.on(dom.body(), "pointercancel", function()
   soltar()
-  clic_de_mano = false
+  sono_el_dedo = nil
 end)
 -- No se escucha `pointerleave` en el body: durante un arrastre con ratón el
 -- navegador lo dispara también al pasar de una zona a otra, y cortaba el barrido
@@ -75,15 +72,17 @@ end)
 -- devuelve nil y no suena nada.
 win.on("blur", function()
   soltar()
-  clic_de_mano = false
+  sono_el_dedo = nil
 end)
 
--- El clic que llega después de un toque no debe repetir la nota en el `<iframe>`.
--- `pointerup` ya dejó `tocando` a false, así que se mira la marca que dejó el
--- `pointerdown`, no `tocando`.
+-- El `click` es el camino del teclado (`Enter`/`Espacio` sobre el botón) y el
+-- cierre del toque. `pointerup` ya dejó `tocando` a false, así que se mira la
+-- marca del `pointerdown`, no `tocando`.
 dom.on(dom.body(), "click", function(ev)
-  if not clic_de_mano then return end
-  clic_de_mano = false
   local destino = ev.target
-  if destino and destino:closest(".qin-hit") then ev:prevent() end
+  local el = destino ~= nil and destino:closest(".qin-hit") or nil
+  local ya_sono = el ~= nil and el == sono_el_dedo
+  sono_el_dedo = nil
+  if el == nil or ya_sono then return end
+  sonar(el)
 end)

@@ -6,8 +6,8 @@
   redondo. Con `q` y `w` se baja y se sube al punto vecino, y con la tecla de la
   nota se oye la altura de referencia de la página.
 
-  Es puro añadido: sin JavaScript las cuerdas se pulsan con el dedo o con el
-  ratón, y `Enter` sobre la zona enfocada ya sonaba por sí solo.
+  Es puro añadido: sin JavaScript no suena nada, y este programa tampoco existe.
+  Con él, el teclado toca las mismas cuerdas que el dedo o el ratón.
 ]]
 
 local cuerda = 1
