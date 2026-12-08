@@ -251,6 +251,9 @@ class Traductor {
           }
         }
       }
+      if (o.k === "name" && typeof o.name === "string" && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(o.name)) {
+        throw new TraductorError(`el identificador JavaScript ${JSON.stringify(o.name)} no puede representarse como nombre Lua`, linea);
+      }
       if (o.k === "name" && !raiz && (o.name === "arguments" || o.name === "eval")) {
         throw new TraductorError(`\`${o.name}\` no tiene traducción directa a Lua`, linea);
       }

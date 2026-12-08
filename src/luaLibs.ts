@@ -281,8 +281,8 @@ export function installOS(I: LuaHost): LuaTable {
 
   put("getenv", (args) => {
     const name = checkString(args, 1, "getenv", I);
-    const v = I.env[name];
-    return [v === undefined ? null : toBytes(v)];
+    const v = Object.prototype.hasOwnProperty.call(I.env, name) ? I.env[name] : null;
+    return [v == null ? null : toBytes(v)];
   });
 
   put("remove", (args) => {
@@ -633,7 +633,7 @@ export function installUtf8(I: LuaHost): LuaTable {
     for (let i = 0; i < args.length; i++) {
       const cp = Number(checkInteger(args, i + 1, "char", I));
       if (cp < 0 || cp > 0x7fffffff) argError(i + 1, "char", "value out of range");
-      out += toBytes(String.fromCodePoint(cp));
+      out += encodeUtf8(cp);
     }
     return [out];
   });
@@ -732,6 +732,19 @@ export function installUtf8(I: LuaHost): LuaTable {
   return u;
 }
 
+function encodeUtf8(cp: number): string {
+  if (cp < 0x80) return String.fromCharCode(cp);
+  const size = cp < 0x800 ? 2 : cp < 0x10000 ? 3 : cp < 0x200000 ? 4 : cp < 0x4000000 ? 5 : 6;
+  const bytes = new Array<number>(size);
+  let rest = cp;
+  for (let i = size - 1; i > 0; i--) {
+    bytes[i] = 0x80 | (rest % 0x40);
+    rest = Math.floor(rest / 0x40);
+  }
+  bytes[0] = [0, 0, 0xc0, 0xe0, 0xf0, 0xf8, 0xfc][size] | rest;
+  return String.fromCharCode(...bytes);
+}
+
 function decodeUtf8(s: string, at: number): [number, number] {
   const b = s.charCodeAt(at);
   if (b < 0x80) return [b, 1];
@@ -743,14 +756,20 @@ function decodeUtf8(s: string, at: number): [number, number] {
   if (b >= 0xe0 && b < 0xf0) {
     const b2 = s.charCodeAt(at + 1);
     const b3 = s.charCodeAt(at + 2);
-    if ((b2 & 0xc0) !== 0x80 || (b3 & 0xc0) !== 0x80) return [-1, 0];
+    if (
+      (b2 & 0xc0) !== 0x80 || (b3 & 0xc0) !== 0x80 ||
+      (b === 0xe0 && b2 < 0xa0) || (b === 0xed && b2 >= 0xa0)
+    ) return [-1, 0];
     return [((b & 0x0f) << 12) | ((b2 & 0x3f) << 6) | (b3 & 0x3f), 3];
   }
   if (b >= 0xf0 && b < 0xf5) {
     const b2 = s.charCodeAt(at + 1);
     const b3 = s.charCodeAt(at + 2);
     const b4 = s.charCodeAt(at + 3);
-    if ((b2 & 0xc0) !== 0x80 || (b3 & 0xc0) !== 0x80 || (b4 & 0xc0) !== 0x80) return [-1, 0];
+    if (
+      (b2 & 0xc0) !== 0x80 || (b3 & 0xc0) !== 0x80 || (b4 & 0xc0) !== 0x80 ||
+      (b === 0xf0 && b2 < 0x90) || (b === 0xf4 && b2 > 0x8f)
+    ) return [-1, 0];
     return [((b & 0x07) << 18) | ((b2 & 0x3f) << 12) | ((b3 & 0x3f) << 6) | (b4 & 0x3f), 4];
   }
   return [-1, 0];
@@ -899,7 +918,7 @@ export function installTask(I: LuaHost): LuaTable {
   const task = I.newTable();
   I.setNative(task, "spawn", (args) => [I.spawnTask(checkFunction(args, 1, "task.spawn", I), args.slice(1))]);
   I.setNative(task, "await", function* (args) {
-    if (args.length === 0) typeArgError(1, "task.await", "future", undefined, I);
+    if (!args.length) typeArgError(1, "task.await", "future", void 0, I);
     return yield* I.awaitFuture(args[0] ?? null);
   });
   I.setNative(task, "status", (args) => {

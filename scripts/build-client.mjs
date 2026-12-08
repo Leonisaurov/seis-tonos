@@ -1,7 +1,7 @@
 /**
  * Traduce los programas de `client/*.lua` a JavaScript y deja en `public/lua/`
  * **un solo archivo** con lo que necesita la página para ejecutarlos: el JS
- * generado, el mundo de valores (`LuaHost` y la librería estándar) y el arranque,
+ * generado, el host (`Interpreter` y la librería estándar) y el arranque,
  * enlazados por `scripts/bundle.mjs`.
  *
  * Antes el paquete era un árbol de módulos ESM (`page.js` + `rt/*.js` +
@@ -10,9 +10,9 @@
  * dependencias, servido en una petición. Los cuerpos se recortan y los bindings
  * privados se compactan sin tocar propiedades, exports ni cabeceras de módulo.
  *
- * Lo que NO va al navegador a propósito: `parser.ts` (el analizador) y
- * `interp.ts` (el walk-AST). El programa ya viene traducido; si algún día
- * aparecen esos nombres entre los módulos enlazados, el script falla.
+ * Los programas de la página siguen llegando traducidos; `parser.ts` e
+ * `interp.ts` también se incluyen para compilar e interpretar los chunks que
+ * recibe `load` en ejecución. `emit.ts` sigue siendo sólo de build/servidor.
  *
  * Uso: node scripts/build-client.mjs
  * Escribe además `lua/runtime.lua`, que es cómo la página se entera de que
@@ -27,6 +27,7 @@ import { spawnSync } from "node:child_process";
 import { gzipSync } from "node:zlib";
 import { stripTypeScriptTypes } from "node:module";
 import { transpile, EmitError } from "../src/emit.ts";
+import { tokenizeJs } from "../src/jsLexer.ts";
 import { bundle, BundleError, header } from "./bundle.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -35,7 +36,7 @@ const outDir = path.join(root, "public", "lua");
 const ENTRY = "page.js";
 
 const ENTRIES = ["boot.ts", "domLib.ts", "luaHost.ts"];
-const FORBIDDEN = ["parser", "interp", "worker", "emit"];  // "worker" ya no existe: si vuelve, tampoco viaja
+const FORBIDDEN = ["worker", "emit", "emitYield", "interpServer"];
 
 const die = (message) => {
   console.error(`✗ ${message}`);
@@ -64,7 +65,7 @@ while (queue.length) {
   if (seen.has(file)) continue;
   seen.add(file);
   const stem = file.replace(/\.ts$/, "");
-  if (FORBIDDEN.includes(stem)) die(`el navegador no debería recibir ${file} (analizador o walk-AST)`);
+  if (FORBIDDEN.includes(stem)) die(`el navegador no debería recibir ${file} (código exclusivo del servidor)`);
   const code = strip(file);
   modules.set(`rt/${stem}.js`, rewrite(code));
   for (const m of code.matchAll(/from\s+"\.\/([A-Za-z0-9_.-]+)\.ts"/g)) {
@@ -73,7 +74,7 @@ while (queue.length) {
 }
 for (const id of modules.keys()) {
   const stem = id.split("/").pop().replace(/\.js$/, "");
-  if (FORBIDDEN.includes(stem)) die(`el navegador no debería recibir ${id} (analizador o walk-AST)`);
+  if (FORBIDDEN.includes(stem)) die(`el navegador no debería recibir ${id} (código exclusivo del servidor)`);
 }
 
 // -------------------------------------------------------- los programas Lua
@@ -84,7 +85,7 @@ if (fs.existsSync(clientDir)) {
     const source = fs.readFileSync(path.join(clientDir, name), "utf8");
     let js;
     try {
-      js = transpile(source, { chunkName: name, debugFrames: false });
+      js = transpile(source, { chunkName: name, debugFrames: false, dynamicCompile: true });
     } catch (err) {
       if (err instanceof EmitError) {
         die(`${name}: ${err.message}${err.line ? ` (línea ${err.line})` : ""}`);
@@ -180,6 +181,52 @@ function comprobarQueSeNiega() {
     entry: "page.js",
   });
   if (!sano.code.includes("const mod_medio = ")) die("el enlazado no produjo el módulo esperado");
+
+  const poda = bundle({
+    modules: {
+      "base.js": "export const usado = 1;\nexport const muerto = 2;",
+      "medio.js": 'export { usado, muerto } from "./base.js";',
+      "page.js": 'import { usado } from "./medio.js"; if (usado !== 1) throw new Error("mal");',
+    },
+    entry: "page.js",
+  });
+  const objetoExportado = (id) => {
+    const start = poda.code.indexOf(`const mod_${id} = (function () {`);
+    const end = poda.code.indexOf("})();", start);
+    if (start < 0 || end < 0) die(`el smoke de poda no encontró ${id}.js`);
+    return poda.code.slice(poda.code.lastIndexOf("return {", end), end);
+  };
+  for (const id of ["base", "medio"]) {
+    const exports = objetoExportado(id);
+    if (!/\busado\b/.test(exports) || /\bmuerto\b/.test(exports)) {
+      die(`el módulo ${id}.js no limita su objeto a los exports importados`);
+    }
+  }
+
+  const argumentos = bundle({
+    modules: {
+      "izquierda.js": "export const args = arguments;",
+      "derecha.js": "export const args = arguments;",
+      "page.js": 'import { args as izquierda } from "./izquierda.js";\nimport { args as derecha } from "./derecha.js";\nglobalThis.__argsDistintos = izquierda !== derecha;',
+    },
+    entry: "page.js",
+  });
+  const contexto = {};
+  vm.runInNewContext(argumentos.code, contexto, { timeout: 1000 });
+  if (contexto.__argsDistintos !== true) die("los módulos comparten el objeto arguments del wrapper exterior");
+
+  const efectos = bundle({
+    modules: {
+      "effect.js": 'globalThis.__inicios = (globalThis.__inicios || 0) + 1;\nexport const esteIndefinido = this === undefined;\nexport const sinUsar = 7;',
+      "page.js": 'import { esteIndefinido } from "./effect.js";\nglobalThis.__thisDeModulo = esteIndefinido;',
+    },
+    entry: "page.js",
+  });
+  const contextoEfectos = {};
+  vm.runInNewContext(efectos.code, contextoEfectos, { timeout: 1000 });
+  if (contextoEfectos.__inicios !== 1 || contextoEfectos.__thisDeModulo !== true) {
+    die("el enlace cambió los efectos o el `this` de nivel módulo");
+  }
   return casos.length;
 }
 
@@ -187,25 +234,7 @@ const negaciones = comprobarQueSeNiega();
 
 /** Cabecera del archivo: de dónde sale esto y por qué es un solo archivo. */
 function banner(modulos) {
-  return [
-    "/* ===========================================================================",
-    "   Seis tonos del cantonés — el paquete JavaScript de la página, en UN archivo.",
-    "",
-    "   Generado por scripts/build-client.mjs: traduce client/*.lua a JavaScript",
-    "   (src/emit.ts) y enlaza aquí los módulos del mundo de valores y del puente de",
-    "   DOM (src/*.ts) junto con los programas traducidos. No editar a mano.",
-    "",
-    `   ${modulos} módulos enlazados, cada uno en su IIFE y en orden de dependencias:`,
-    "   un módulo destruye las exportaciones de los que tiene encima y devuelve las",
-    "   suyas, así que no queda ni un `import` y hace falta una sola petición. Por",
-    "   eso este archivo es un script clásico (<script defer>) y no un módulo; y por",
-    "   eso basta el ?v= de la etiqueta para cachear el paquete entero: no se puede",
-    "   mezclar un arranque nuevo con un luaHost viejo. Cada bloque va precedido de",
-    "   su nombre de archivo y se recorta el cuerpo, no el armazón: por eso el",
-    "   recortado sigue diciendo de dónde sale cada parte (SEIS_TONOS_MINIFY=0 lo",
-    "   devuelve con la sangría del TypeScript original, para leerlo).",
-    "   =========================================================================== */",
-  ].join("\n");
+  return `/* Seis tonos · ${modulos} módulos */`;
 }
 
 let enlazado;
@@ -213,8 +242,8 @@ let sinRecortar = 0;
 let renombrarLocales;
 try {
   // El recorte se pasa al enlazado como `recorta` para que lo aplique **cuerpo a
-  // cuerpo y después de analizar cada módulo**: las cabeceras (`/* -----
-  // rt/lexer.js ----- */`) son lo que `check-lua.mjs` cuenta para probar que hay un
+  // cuerpo y después de analizar cada módulo**: las cabeceras (`/* rt/lexer.js */`) son
+  // lo que `check-lua.mjs` cuenta para probar que hay un
   // bloque por módulo anunciado, y el minificador borra comentarios — recortando
   // el bundle ya enlazado la comprobación se quedaba a ciegas. Y recortar los
   // cuerpos *antes* de enlazar tampoco vale: `bundle.mjs` lee los `import` con su
@@ -224,7 +253,112 @@ try {
   const minificador = await import("./minify.mjs");
   const { minificar } = minificador;
   renombrarLocales = minificador.renombrarLocales;
-  const recorta = process.env.SEIS_TONOS_MINIFY === "0" ? null : minificar;
+  if (!minificar("const value = enabled ? .85 : 0;").includes("? .85")) {
+    die("el minificador fusionó el condicional con un decimal que empieza por punto");
+  }
+  const comparaVM = (codigo, propiedad, esperado, fallo) => {
+    const original = {};
+    const recortado = {};
+    vm.runInNewContext(codigo, original, { timeout: 1000 });
+    vm.runInNewContext(minificar(codigo), recortado, { timeout: 1000 });
+    if (
+      JSON.stringify(original[propiedad]) !== JSON.stringify(esperado) ||
+      JSON.stringify(recortado[propiedad]) !== JSON.stringify(esperado)
+    ) die(fallo);
+  };
+  for (const [indice, terminador] of ["\u2028", "\u2029"].entries()) {
+    const propiedad = `__continuacionUnicode${indice}`;
+    const codigo = [
+      'const valor="a',
+      "\\",
+      terminador,
+      `b"; globalThis.${propiedad}=valor;`,
+    ].join("");
+    comparaVM(codigo, propiedad, "ab", `el minificador conservó ${JSON.stringify(terminador)} dentro de una continuación escapada`);
+  }
+  for (const terminador of ["\n", "\r", "\u2028", "\u2029"]) {
+    let rechazoDeSeparadorCrudo = false;
+    try {
+      minificar(`const valor="a${terminador}b";`);
+    } catch (error) {
+      rechazoDeSeparadorCrudo = /cadena sin cerrar/.test(error?.message ?? String(error));
+    }
+    if (!rechazoDeSeparadorCrudo) die(`el lexer aceptó ${JSON.stringify(terminador)} sin escape dentro de una cadena`);
+  }
+  const separadorUnicode = String.fromCharCode(0x2028);
+  const nombresSeparados = tokenizeJs(`foo${separadorUnicode}bar`).filter((token) => token.k !== "eof");
+  if (nombresSeparados.map((token) => token.raw).join("|") !== "foo|bar") {
+    die("el lexer absorbió U+2028 dentro de un identificador");
+  }
+  for (const terminador of ["\n", "\r", "\u2028", "\u2029"]) {
+    for (const escapado of [false, true]) {
+      const regex = `/a${escapado ? "\\" : ""}${terminador}b/`;
+      let rechazo = false;
+      try {
+        tokenizeJs(regex);
+      } catch (error) {
+        rechazo = error?.name === "JsSyntaxError";
+      }
+      if (!rechazo) die(`el lexer aceptó terminador ${JSON.stringify(terminador)} en regex${escapado ? " escapada" : ""}`);
+    }
+  }
+  comparaVM(
+    "globalThis.async=10; async\nfunction f(){return 1;} globalThis.__asi=[f.constructor.name,f() instanceof Promise];",
+    "__asi",
+    ["Function", false],
+    "el minificador alteró ASI entre async y function",
+  );
+  comparaVM(
+    "globalThis.async=10; const f=async\nx=>x; globalThis.__asyncFlecha=typeof f;",
+    "__asyncFlecha",
+    "number",
+    "el minificador alteró ASI entre async y una flecha",
+  );
+  comparaVM(
+    "function* g(){yield\n1;} globalThis.__yield=Array.from(g(),String).join(',');",
+    "__yield",
+    "undefined",
+    "el minificador alteró el valor cedido tras yield con salto de línea",
+  );
+  comparaVM(
+    "globalThis.a=1\nglobalThis.b=2; globalThis.__sentencias=[a,b];",
+    "__sentencias",
+    [1, 2],
+    "el minificador fusionó sentencias de expresión separadas por salto",
+  );
+  comparaVM(
+    "globalThis.a=1/*\n*/globalThis.b=2; globalThis.__sentenciasComentario=[a,b];",
+    "__sentenciasComentario",
+    [1, 2],
+    "el minificador fusionó sentencias separadas por comentario multilínea",
+  );
+  comparaVM(
+    "globalThis.async=10; async/*\n*/function f(){return 1;} globalThis.__comentario=f.constructor.name;",
+    "__comentario",
+    "Function",
+    "el lexer perdió el ASI dentro de un comentario multilínea",
+  );
+  comparaVM(
+    "function* g(){yield/*\n*/1;} globalThis.__yieldComentario=Array.from(g(),String).join(',');",
+    "__yieldComentario",
+    "undefined",
+    "el lexer perdió el ASI de yield dentro de un comentario multilínea",
+  );
+  comparaVM(
+    "globalThis.a=1// comentario\u2028globalThis.b=2; globalThis.__separador=[a,b];",
+    "__separador",
+    [1, 2],
+    "el lexer no terminó comentario de línea en U+2028",
+  );
+  const recorta = process.env.SEIS_TONOS_MINIFY === "0"
+    ? null
+    : (cuerpo, id) => {
+      try {
+        return minificar(cuerpo);
+      } catch (error) {
+        throw new Error(`${id}: ${error?.message ?? String(error)}`);
+      }
+    };
   enlazado = bundle({ modules, entry: ENTRY, banner: banner(modules.size), recorta });
   // Para decir cuánto ahorró el recorte se enlaza una segunda vez sin él. Cuesta un
   // segundo y evita el número inventado: lo que se informa es lo que pesaría el
@@ -262,13 +396,14 @@ if (/^[ \t]*(?:import|export)\s/m.test(code)) {
   die("el bundle todavía tiene sentencias import/export en alguna línea");
 }
 
-// Prueba de humo: ejecutarlo en un mundo sin DOM. Lo que se comprueba es el
-// engranado del enlazado (orden, nombres, que `boot` reciba los `main`), no el
-// comportamiento: eso lo hacen scripts/test-dom.mjs y scripts/check-client.mjs.
+// Prueba de humo: ejecutarlo en un mundo sin DOM y verificar que el host híbrido
+// compila chunks dinámicos sin eval ni Function. El resto del comportamiento lo
+// cubren scripts/test-dom.mjs y scripts/check-client.mjs.
 {
   const sandbox = {
     console: { log() {}, info() {}, warn() {}, error() {} },
     performance: { now: () => 0 },
+    queueMicrotask,
   };
   sandbox.globalThis = sandbox;
   let escaparate = null;
@@ -283,6 +418,57 @@ if (/^[ \t]*(?:import|export)\s/m.test(code)) {
   if (!info) die("el bundle no llega a ejecutar boot(): window.__lua no aparece");
   if (info.programs.join(",") !== programs.join(",")) {
     die(`boot recibió otros programas: ${info.programs.join(", ")} (se esperaban ${programs.join(", ")})`);
+  }
+  try {
+    const result = info.host.loadChunk(`
+      local env = { base = 40 }
+      local f = assert(load("return base + 2", "=browser-load", "t", env))
+      assert(f() == 42 and env.base == 40)
+      local file = assert(io.open("dynamic.lua", "w"))
+      file:write("return 42")
+      file:close()
+      local g = assert(loadfile("dynamic.lua"))
+      assert(g() == 42 and dofile("dynamic.lua") == 42)
+      local module = assert(io.open("module.lua", "w"))
+      module:write("return {value=42}")
+      module:close()
+      assert(require("module").value == 42)
+      return "ok"
+    `, "=(browser-smoke)");
+    if (result[0] !== "ok") die("el host del navegador no ejecutó la carga dinámica");
+
+    const [syncCallback] = info.host.loadChunk(
+      `return function() return "task.await" end`,
+      "=(browser-sync-callback)",
+    );
+    if (syncCallback.taskable || info.host.dispatchCallback(syncCallback, []) !== null) {
+      die("un callback síncrono del navegador se clasificó como tarea");
+    }
+    let resolveFuture;
+    info.host.globals.rawset("browserFuture", info.host.createFuture(new Promise((resolve) => {
+      resolveFuture = resolve;
+    })));
+    const [awaitCallback] = info.host.loadChunk(
+      `return function() return task.await(browserFuture) end`,
+      "=(browser-await-callback)",
+    );
+    const handle = info.host.dispatchCallback(awaitCallback, []);
+    if (!handle || !info.host.isTaskHandle(handle)) die("task.await no programó el callback dinámico");
+    resolveFuture([42n]);
+    await new Promise((resolve) => setImmediate(resolve));
+    if (info.host.taskStatus(handle)[0] !== "completed" || info.host.taskResult(handle)[0] !== 42n) {
+      die("el callback task.await no se reanudó correctamente");
+    }
+
+    const compiled = transpile(
+      'local f = assert(load("return 42", "=compiled-client")); assert(f() == 42)',
+      { chunkName: "compiled-client.lua", dynamicCompile: true },
+    ).replace("export function main(", "function main(");
+    const main = vm.compileFunction(`${compiled}\nreturn main;`, [], { filename: "compiled-client.lua" })();
+    info.host.beginRun();
+    main(info.host, []);
+  } catch (err) {
+    die(`la carga dinámica del navegador falló: ${err.message}`);
   }
   const pintaDeEnlace = /is not defined|before initialization|Cannot access|SyntaxError|ReferenceError|is not a function/;
   const malo = info.errors.find((e) => pintaDeEnlace.test(e.message));

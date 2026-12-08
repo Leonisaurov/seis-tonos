@@ -1,15 +1,18 @@
 /**
  * Arranque de la página en el navegador.
  *
- * Crea el mundo de valores (`LuaHost`), instala el puente de DOM y ejecuta los
- * programas de `client/*.lua` ya traducidos a JavaScript por
- * `scripts/build-client.mjs`. Un programa que falla no arrastra a los demás:
+ * Crea el mundo de valores (`Interpreter`), instala el puente de DOM y ejecuta
+ * los programas de `client/*.lua` ya traducidos a JavaScript por
+ * `scripts/build-client.mjs`. El intérprete también compila en ejecución los
+ * chunks que reciben `load`, `loadfile` y `dofile`. Un programa que falla no
+ * arrastra a los demás:
  * el error se anota en `window.__lua` y se escribe en la consola, y la página
  * sigue valiendo lo que valía sin JavaScript.
  */
 
 import { LuaHost } from "./luaHost.ts";
 import type { LuaConsole, LuaHostOptions } from "./luaHost.ts";
+import { Interpreter } from "./interp.ts";
 import { installDom } from "./domLib.ts";
 import { fromBytes, toBytes } from "./lexer.ts";
 import type { LuaValue } from "./luaValues.ts";
@@ -34,7 +37,7 @@ export interface BootInfo {
 export function boot(programs: Program[], options: BootOptions = {}): BootInfo {
   const t0 = performance.now();
   const hostConsole = { ...browserConsole(), ...options.host?.console };
-  const H = new LuaHost({ ...options.host, console: hostConsole });
+  const H = new Interpreter({ ...options.host, console: hostConsole }, true);
   H.currentSource = "página";
   try {
     installDom(H);

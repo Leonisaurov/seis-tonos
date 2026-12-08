@@ -47,6 +47,20 @@ console.log(s.toUpperCase(), s.toLowerCase(), s.split(" ").length, s.split("")[3
 console.log("àb".repeat(2), "x".padStart(4, "-"), "y".padEnd(4, "-"), "abc".at(-1));
 console.log("a,b,,c".split(",").length, "uno dos".split(" ")[1], "".split("").length);
 ` },
+  { nombre: "propiedad Unicode con nombre Lua válido", js: `
+const objeto = { ñ: 42 };
+console.log(objeto.ñ);
+` },
+  {
+    nombre: "rechazo de emoji como identificador JavaScript",
+    js: `const 😀 = 42; console.log(😀);`,
+    rechazo: /carácter inesperado/,
+  },
+  {
+    nombre: "rechazo de identificador astral no representable en Lua",
+    js: `const 𐐀 = 42; console.log(𐐀);`,
+    rechazo: /identificador.*Lua/,
+  },
   { nombre: "arreglos: métodos básicos", js: `
 const a = [3, 1, 2];
 console.log(a.length, a[0], a[a.length - 1], a.at(-2));

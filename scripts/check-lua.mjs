@@ -2,9 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { gzipSync } from "node:zlib";
-import { Interpreter } from "../src/interp.ts";
+import { Interpreter } from "../src/interpServer.ts";
 import { transpile, EmitError } from "../src/emit.ts";
 import { fromBytes } from "../src/lexer.ts";
+import { header } from "./bundle.mjs";
 
 /**
  * Parse every Lua file, translate every client program, render the page in the
@@ -74,7 +75,7 @@ const programs = fs.existsSync(clientDir)
   : [];
 for (const name of programs) {
   try {
-    transpile(fs.readFileSync(path.join(clientDir, name), "utf8"), { chunkName: name });
+    transpile(fs.readFileSync(path.join(clientDir, name), "utf8"), { chunkName: name, dynamicCompile: true });
     console.log(`  ✓ ${name} traduce a JavaScript`);
   } catch (err) {
     const where = err instanceof EmitError && err.line ? ` (línea ${err.line})` : "";
@@ -410,7 +411,7 @@ if (!failures) {
       const modulos = [...bloque.matchAll(/"([^"]+)"/g)].map((x) => x[1]);
       if (modulos.length < 2) fail("lua/runtime.lua no lista los módulos enlazados en el bundle");
       for (const mod of modulos) {
-        const veces = texto.split(`/* ---------- ${mod} ---------- */`).length - 1;
+        const veces = texto.split(header(mod)).length - 1;
         if (veces !== 1) fail(`${entry}: la cabecera de ${mod} aparece ${veces} veces, y debería aparecer una`);
       }
       if (/(^|\n)[ \t]*(?:import|export)[ \t{]/.test(texto)) {
@@ -459,9 +460,8 @@ if (!failures) {
       }
     })(pkgDir, "");
     const bytes = paquetes.reduce((t, f) => t + fs.statSync(path.join(pkgDir, f)).size, 0);
-    // Tope del bundle: 212 KB crudos (~209,3 KB actuales, 47,2 KiB gzip), con el
-    // minificador por defecto. Se amplió para userdata, consolas configurables y
-    // lectura HTTP bajo demanda. `SEIS_TONOS_MINIFY=0` (~249 KB) es sólo para leer.
+    // Tope del bundle: 212 KB crudos (actualmente 211761 bytes y 55173 con node:zlib nivel 9),
+    // con el minificador por defecto. `SEIS_TONOS_MINIFY=0` (~249 KB) es sólo para leer.
     const TOPE_BYTES = 212_000;
     // Tope de archivos: el paquete se sirve entero en UN archivo, que es lo que se
     // ganó al enlazar: antes eran 18 peticiones. Si alguien vuelve a partirlo en

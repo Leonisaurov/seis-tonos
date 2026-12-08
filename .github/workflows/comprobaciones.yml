@@ -1,8 +1,8 @@
 name: comprobaciones
 
 # Las suites que no necesitan navegador: el intérprete contra el Lua oficial,
-# el traductor Lua → JS contra el Lua oficial, el prelude JavaScript (J) contra
-# Node, el traductor JS → Lua sobre ese prelude, el puente de DOM, y la página
+# el traductor Lua → JS contra el Lua oficial, las fuentes virtuales, el prelude
+# JavaScript (J) contra Node, el traductor JS → Lua, el puente de DOM, y la página
 # generada en los dos modos. Es lo que se puede romper sin mirar la página.
 
 on:
@@ -31,6 +31,12 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      - name: fuentes virtuales, HTTP, consola y userdata
+        run: node scripts/test-vfs.mjs
+
+      - name: ejecutar Lua traducido en Node
+        run: node scripts/test-lua-runner.mjs
+
       # `src/*.ts` se ejecuta con los tipos borrados (`stripTypeScriptTypes`),
       # así que un tipo mal escrito no rompe nada hasta que alguien lo lee. Este
       # paso es el único que mira las firmas.
@@ -46,6 +52,11 @@ jobs:
         env:
           LUA_BIN: /usr/bin/lua5.4
         run: node scripts/test-js.mjs
+
+      - name: fuzz diferencial de Lua
+        env:
+          LUA_BIN: /usr/bin/lua5.4
+        run: node scripts/fuzz-lua.mjs
 
       - name: puente de DOM (sin navegador)
         run: node scripts/test-dom.mjs
@@ -70,10 +81,9 @@ jobs:
 
       # lua/runtime.lua y public/lua/ están ignorados: sin traducir, la página
       # en vivo no existe y check-lua no tiene segundo modo que comprobar.
-      # Los WAV se generan con un sintetizador y no se revisan a oído: un clic o
-      # un corte de bucle se oye en la página pero no en el HTML. Este paso mira
-      # la onda y falla si aparece uno (o si dejan de ser 67 archivos).
-      - name: la onda de los 67 WAV
+      # Los WAV se generan con un sintetizador. Se miden artefactos de onda y el
+      # fundamental de los seis contornos; esto no evalúa naturalidad perceptual.
+      - name: onda y afinación de los 67 WAV
         run: python3 scripts/check-audio.py
 
       - name: traducir los programas de la página

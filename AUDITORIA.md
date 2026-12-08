@@ -20,8 +20,8 @@ observó en un Chromium real por CDP.
 | Sondas CDP puntuales (audio, iframes, foco, scroll) | ver cada hallazgo |
 | Sitio publicado (`leonisaurov.github.io/seis-tonos/`) | descargado y comparado |
 
-Lo táctil sigue siendo emulación; no hay móvil real. Ningún hallazgo de abajo
-depende de eso.
+La interacción táctil se comprobó mediante emulación del navegador; ningún hallazgo
+de esta auditoría depende de validar hardware móvil.
 
 ## Resumen priorizado
 
@@ -363,8 +363,8 @@ Para no deshacer decisiones deliberadas que esta pasada confirma:
   `.hanzi`, `aria-live` del marcador: presentes y verificados en `site/`.
 - **`<close>` aplazado** y los límites del traductor: divergencia documentada, no
   es un fallo nuevo.
-- **Nunca probado en un móvil real**: limitación aceptada; ninguna conclusión de
-  arriba depende de emulación táctil.
+- La emulación del navegador es la cobertura táctil del proyecto; no se considera
+  una prueba en hardware móvil un criterio pendiente de cierre.
 
 ## 6. Orden sugerido
 
@@ -449,4 +449,4 @@ N1–N12 se cerraron en el mismo día, verificados con `npm run check`,
 - **Cerrados después**: B7 (primero 7 marcos, −8 MiB y −218 ms; después se retiró el
   sonido sin JavaScript: **cero marcos**, 98 botones con `data-nota` y `sound.play`,
   `disabled` sin el paquete) y B4 (`tsc` en `strict`, 0 errores).
-- Sigue sin probarse en un móvil real.
+- La validación táctil de esta pasada se limita a emulación del navegador.

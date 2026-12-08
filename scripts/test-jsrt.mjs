@@ -75,7 +75,7 @@ function runNode(codigo) {
 let interp = null;
 async function runInterp(cuerpo) {
   const { Interpreter } = await import(
-    pathToFileURL(path.join(root, "src", "interp.ts")).href
+    pathToFileURL(path.join(root, "src", "interpServer.ts")).href
   );
   const { fromBytes } = await import(
     pathToFileURL(path.join(root, "src", "lexer.ts")).href

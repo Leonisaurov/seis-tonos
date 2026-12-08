@@ -4,8 +4,8 @@
  * Parte del mismo AST que produce `parser.ts`, pero en vez de recorrerlo con
  * generadores como hace `interp.ts`, escribe JavaScript: los `local` son
  * `let`, los bucles son bucles, las closures son closures de JS y la pila es la
- * nativa del motor. El navegador carga ese JS y el mundo de valores
- * (`luaHost.ts`); no carga ni el analizador ni el walk-AST.
+ * nativa del motor. El navegador carga ese JS y el mundo de valores (`luaHost.ts`);
+ * parser e intérprete se usan allí sólo para chunks dinámicos.
  *
  * Qué se traduce y qué no:
  *
@@ -32,20 +32,19 @@
  *   `pcall`/`xpcall` y cierres `<close>`: la ruta cedente sale como generadores
  *   con llamadas delegadas mediante `yield*`. Los contextos no sostenibles se
  *   rechazan con nombre y línea.
- * - `load`, `loadfile` y `dofile` necesitan compilar fuente en tiempo de
- *   ejecución, algo que el paquete del navegador no incluye. `require` y
- *   `package.preload` sí funcionan para módulos registrados por el programa;
- *   los buscadores de archivos y módulos C no están disponibles en la página.
+ * - `load`, `loadfile` y `dofile` se ejecutan en el host que los habilita. En la
+ *   página, `interp.ts` interpreta los chunks dinámicos; este emisor sólo permite
+ *   generar esas llamadas cuando se activa `dynamicCompile` para el host.
  *
- * El archivo generado define `export function main(H, args)`.
+ * El archivo generado define `export function main(H, args, environment)`.
  */
 
 import { freeVariables, parse, type Expr, type Stat, type ExprFunc } from "./parser.ts";
 import { LuaError } from "./lexer.ts";
 import { analizarCesiones, CesionRechazo, type Cesiones } from "./emitYield.ts";
 
-/** Nombres que sólo funcionan en el servidor. */
-const NEEDS_SERVER = new Set([
+/** Globales que requieren un host con compilación dinámica. */
+const NEEDS_DYNAMIC = new Set([
   "load", "loadfile", "dofile",
 ]);
 
@@ -109,6 +108,7 @@ interface FnCtx {
 export interface EmitOptions {
   chunkName?: string;
   debugFrames?: boolean;
+  dynamicCompile?: boolean;
 }
 
 /** Bloque de sentencias durante el análisis de `goto`. */
@@ -218,14 +218,22 @@ class Translator {
   private cierres: string[] = [];
   private chunkName: string;
   private debugFrames: boolean;
+  private dynamicCompile: boolean;
   private localScopeStart = 0;
   /** Slot de `_ENV` que resuelve los globales en el cuerpo actual. */
   private envSlotExpr = "H.globalEnvSlot";
 
-  constructor(ces: Cesiones, chunkName: string, debugFrames: boolean, envSlotExpr = "H.globalEnvSlot") {
+  constructor(
+    ces: Cesiones,
+    chunkName: string,
+    debugFrames: boolean,
+    dynamicCompile: boolean,
+    envSlotExpr = "H.globalEnvSlot",
+  ) {
     this.ces = ces;
     this.chunkName = chunkName;
     this.debugFrames = debugFrames;
+    this.dynamicCompile = dynamicCompile;
     this.envSlotExpr = envSlotExpr;
   }
 
@@ -1096,9 +1104,9 @@ class Translator {
       case "string":
         return jsString(e.v);
       case "var": {
-        if (NEEDS_SERVER.has(e.name)) {
+        if (NEEDS_DYNAMIC.has(e.name) && !this.dynamicCompile) {
           throw new EmitError(
-            `'${e.name}' no existe en una página traducida a JavaScript (sólo en el servidor)`,
+            `'${e.name}' requiere compilación dinámica habilitada en el host`,
             0,
           );
         }
@@ -1340,10 +1348,11 @@ class Translator {
   }
 }
 
-/** Traduce un chunk de Lua a un módulo ES con `export function main(H, args)`. */
+/** Traduce un chunk de Lua a un módulo ES con `export function main(H, args, environment)`. */
 export function transpile(source: string, options: EmitOptions = {}): string {
   const chunkName = options.chunkName ?? "=cliente";
   const debugFrames = options.debugFrames ?? /\bdebug\b/.test(source);
+  const dynamicCompile = options.dynamicCompile ?? false;
   let ast: Stat[];
   try {
     ast = parse(source);
@@ -1361,12 +1370,18 @@ export function transpile(source: string, options: EmitOptions = {}): string {
     if (err instanceof CesionRechazo) throw new EmitError(err.message, err.linea);
     throw err;
   }
-  const t = new Translator(ces, chunkName, debugFrames, debugFrames ? "_$env" : "H.globalEnvSlot");
+  const t = new Translator(
+    ces,
+    chunkName,
+    debugFrames,
+    dynamicCompile,
+    debugFrames ? "_$env" : "H.globalEnvSlot",
+  );
   const body = t.program(ast);
   const cuerpo = debugFrames ? body.split("\n").map((line) => `  ${line}`).join("\n") : body;
   const marco = debugFrames
     ? [
-        `  const _$frame = H.enterChunk(${jsString(chunkName)}, _$a);`,
+        `  const _$frame = H.enterChunk(${jsString(chunkName)}, _$a, _$environment);`,
         "  const _$env = H.chunkEnvSlot(_$frame);",
         "  try {",
         cuerpo,
@@ -1379,7 +1394,7 @@ export function transpile(source: string, options: EmitOptions = {}): string {
   return [
     "/* Traducido de Lua por scripts/build-client.mjs — no editar a mano. */",
     `/* Chunk: ${chunkName.replace(/["\\]/g, "")} */`,
-    "export function main(H, _$a) {",
+    "export function main(H, _$a, _$environment) {",
     ...marco,
     "}",
     "",

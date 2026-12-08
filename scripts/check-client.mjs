@@ -7,12 +7,13 @@
  * así que los eventos sintéticos de `dispatchEvent` valen para ver la lógica
  * pero no para oír nada.
  *
- * Comprueba cinco cosas:
+ * Comprueba seis cosas:
  *   1. que los tres programas arrancan sin error;
  *   2. que el barrido hace sonar cada cuerda que se cruza (lo imposible sin JS);
  *   3. que el mando "Sonar" recorre la pieza enfocando nota por nota y sonando;
  *   4. que las teclas 1-7 tocan las cuerdas al aire;
  *   5. que el barrido funciona en la maqueta vertical, con eventos táctiles.
+ *   6. que `load`/`loadfile`/`dofile`/`require` y `task.await` funcionan en navegador.
  *
  * Y mide además **cuánto cuesta cada cosa en pasos de Lua** (`H.steps`, la misma
  * cuenta que dispara el `maxSteps` del host). Un programa cuadrático no rompe
@@ -62,6 +63,7 @@ const prueba = (nombre, ok, detalle, gasto) => {
 // Si una mejora legítima se pasa, se sube aquí y se dice en el commit.
 const TOPES = {
   arranque: 550, // medido 103: cargar los tres programas y sus dom.ready
+  cargaDinamica: 250, // medido 46: carga VFS y reanudación de un callback con task.await
   barrido: 900, // medido 175: pulsar, cruzar siete cuerdas, soltar y quitar las marcas
   reproducir: 800, // medido 159: doce muestras de una pieza de cinco notas
   teclas: 500, // medido 97: dos teclas con su escritura en el letrero y en localStorage
@@ -142,6 +144,58 @@ prueba(
     pasosArranque,
     TOPES.arranque,
     "cargar los programas de client/ y sus dom.ready es trabajo fijo, no depende de lo que haya en la página",
+  ),
+);
+
+const antesCargaDinamica = await pasosLua();
+const cargaDinamica = await evaluate(
+  cdp,
+  `(() => {
+    const H = window.__lua.host;
+    const [loaded] = H.loadChunk('local env={base=40}; assert(assert(load("return base + 2", "=browser", "t", env))() == 42); local file=assert(io.open("dynamic.lua", "w")); file:write("return 42"); file:close(); assert(assert(loadfile("dynamic.lua"))() == 42); local envfile=assert(io.open("env.lua", "w")); envfile:write("return base+2"); envfile:close(); assert(assert(loadfile("env.lua", "t", env))() == 42); assert(dofile("dynamic.lua") == 42); local module=assert(io.open("module.lua", "w")); module:write("return {value=42}"); module:close(); assert(require("module").value == 42); return "ok"', "=browser-load");
+    if (loaded !== "ok") return Promise.resolve("load/loadfile/dofile/require falló");
+    const [syncCallback] = H.loadChunk('return function() return "task.await" end', "=browser-sync");
+    if (syncCallback.taskable || H.dispatchCallback(syncCallback, []) !== null) return Promise.resolve("callback síncrono se clasificó como tarea");
+    const [shadowCallback] = H.loadChunk("return function() local task={await=function() return 42 end}; return task.await() end", "=browser-shadow");
+    if (shadowCallback.taskable || H.dispatchCallback(shadowCallback, []) !== null) return Promise.resolve("task local se clasificó como tarea");
+    let fulfill;
+    const future = H.createFuture(new Promise(resolve => { fulfill = resolve; }));
+    H.globals.rawset("future", future);
+    const [callback] = H.loadChunk("return function() return task.await(future) end", "=browser-await");
+    const task = H.dispatchCallback(callback, []);
+    const [aliasCallback] = H.loadChunk("local esperar = task.await; return function() return esperar(future) end", "=browser-await-alias");
+    const aliasTask = H.dispatchCallback(aliasCallback, []);
+    const [helperCallback] = H.loadChunk("local function esperar() return task.await(future) end; return function() return esperar() end", "=browser-await-helper");
+    const helperTask = H.dispatchCallback(helperCallback, []);
+    const [localAliasCallback] = H.loadChunk("return function() local esperar = task.await; return esperar(future) end", "=browser-local-await-alias");
+    const localAliasTask = H.dispatchCallback(localAliasCallback, []);
+    const tasks = [task, aliasTask, helperTask, localAliasTask];
+    if (tasks.some(handle => !handle)) return Promise.resolve("callback o alias no taskable");
+    return new Promise(resolve => {
+      const start = performance.now();
+      const check = () => {
+        const states = tasks.map(handle => H.taskStatus(handle)[0]);
+        if (states.every(status => status === "completed")) {
+          resolve(tasks.every(handle => H.taskResult(handle)[0] === 42n) ? "ok" : "resultado incorrecto");
+        } else if (states.includes("failed")) resolve("falló una tarea dinámica");
+        else if (performance.now() - start > 1500) resolve("timeout: " + states.join(","));
+        else setTimeout(check, 0);
+      };
+      fulfill([42n]);
+      check();
+    });
+  })()`,
+);
+const gastoCargaDinamica = (await pasosLua()) - antesCargaDinamica;
+prueba(
+  "carga dinámica, aliases y helpers awaitables en el navegador",
+  cargaDinamica === "ok",
+  `callback dinámico: ${cargaDinamica}`,
+  presupuesto(
+    "carga dinámica",
+    gastoCargaDinamica,
+    TOPES.cargaDinamica,
+    "parsear un callback pequeño, suspenderlo y reanudarlo al resolver su future",
   ),
 );
 
@@ -827,11 +881,27 @@ if (tableroHay) {
   // prueba leía el marcador del modo equivocado (y por eso «no sumaba puntos»).
   await llevar("#ritmo");
   const cModo = await centro("#modo-concierto");
+  await evaluate(cdp, `(() => {
+    window.__modoCambio = false;
+    document.querySelector("#modo-concierto")?.addEventListener("change", () => { window.__modoCambio = true; }, { once: true });
+    return true;
+  })()`);
   if (cModo) {
-    await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: cModo.x, y: cModo.y, button: "left", clickCount: 1 });
-    await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: cModo.x, y: cModo.y, button: "left", clickCount: 1 });
+    await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: cModo.x, y: cModo.y, button: "left", buttons: 1, clickCount: 1 });
+    await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: cModo.x, y: cModo.y, button: "left", buttons: 0, clickCount: 1 });
   }
   await wait(350);
+  const estadoClicModo = JSON.parse(await evaluate(cdp, `JSON.stringify((() => {
+    const r = document.querySelector("#modo-concierto").getBoundingClientRect();
+    const p = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    return {
+      checked: document.querySelector("#modo-concierto").checked,
+      change: window.__modoCambio,
+      active: document.activeElement?.id ?? "",
+      target: p ? [p.tagName, p.id, String(p.className)] : null,
+      rect: [r.x, r.y, r.width, r.height],
+    };
+  })())`));
   await llevar(".rplay");
   await wait(250);
   const marcadorConcierto = JSON.parse(await evaluate(cdp, `JSON.stringify({
@@ -869,14 +939,18 @@ if (tableroHay) {
   const gastoConcierto = (await pasosLua()) - antesConcierto;
   prueba(
     "el modo concierto (guqin.html)",
-    marcadorConcierto.practica === "none" &&
+    estadoClicModo.checked &&
+      estadoClicModo.change &&
+      marcadorConcierto.practica === "none" &&
       marcadorConcierto.concierto !== "none" &&
       marcadorConcierto.vidas === "♥♥♥" &&
       trasConcierto.puntos > 0 &&
       trasConcierto.combo === "×2" &&
       trasConcierto.vidas === "♥♥♥",
     `elegir concierto cambia el marcador (práctica ${marcadorConcierto.practica}, concierto ${marcadorConcierto.concierto}); ` +
-      `tres vidas, y la tecla ${teclaConcierto} suma ${trasConcierto.puntos} puntos, deja el combo en ${trasConcierto.combo} y no toca las vidas`,
+      `${estadoClicModo.checked && estadoClicModo.change ? "" : `radio=${JSON.stringify(estadoClicModo)}; `}` +
+      `tres vidas y la tecla ${teclaConcierto} suma ` +
+      `${trasConcierto.puntos} puntos, deja el combo en ${trasConcierto.combo} y no toca las vidas`,
     presupuesto(
       "elegir concierto y acertar",
       gastoConcierto,

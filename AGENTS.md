@@ -35,6 +35,8 @@ npm run typecheck  # tsc -p tsconfig.json (0 errores; sólo tipos)
 npm run site:js    # build-client → build-site --js
 npm run site       # variante estática sin <script>
 npm run test:vfs   # fuentes sync/async, HTTP bajo demanda, consola y userdata
+npm run test:lua-runner  # ejecutor Node, carga dinámica y VFS por rutas (18/18)
+npm run test:fuzz-lua    # fuzz Lua 5.4 → walk-AST/emisor (100 casos, semilla fija)
 npm run check      # suites sin navegador (NO incluye check-client)
 npm run test:page  # Chromium/CDP; sitio servido en :8123 y CDP_PORT=9231
 npm run test:async-page  # Chromium/CDP; API local separada para CORS y cancelación
@@ -61,14 +63,16 @@ una está declarada en el caso, no contada a ojo.
 
 | Comando | Qué hace | Estado esperado |
 | --- | --- | --- |
-| `npm run test:lua` | intérprete (walk-AST) contra Lua 5.4 oficial | 265 casos: 244 ✓, **21 skip** (`skip: true`, sólo los corre el traductor) |
-| `npm run test:js` | los mismos casos traducidos a JS | **260/260**, y **5 rechazos declarados** con `refuse` |
+| `npm run test:lua` | intérprete (walk-AST) contra Lua 5.4 oficial | 276 casos: 255 ✓, **21 skip** (`skip: true`, sólo los corre el traductor) |
+| `npm run test:js` | los mismos casos traducidos a JS | **273/273**, y **3 rechazos declarados** con `refuse` |
+| `npm run test:lua-runner` | ejecutor Node: archivos, args, carga dinámica, `require` y VFS por rutas | **18/18** |
+| `npm run test:fuzz-lua` | corpus Lua 5.4 contra walk-AST y emisor | **100/100**, 12–13 por 8 familias; seed `0x5E1570A5` |
 | `npm run test:vfs` | fuentes sync/async, HTTP bajo demanda, consola y userdata en ambos motores | verde |
 | `npm run test:jsrt` | prelude `lua/jsrt.lua` (`J`) en Node vs Lua | 153 casos: **150 ✓ + 3 límites documentados** |
-| `npm run test:j2l` | JS → Lua contra **Node** y el **binario** de Lua | **36/36** (12 rechazos comprobados) |
+| `npm run test:j2l` | JS → Lua contra **Node** y el **binario** de Lua | **39/39** (14 rechazos comprobados) |
 | `npm run test:dom` | DOM de juguete, Futures, eventos y timers awaitables | **26/26** |
 | `npm run check:rapida` | HTML en los dos modos, presupuestos, CI | verde |
-| `npm run test:page` | Chromium real por CDP + sitio servido | **12 pruebas** |
+| `npm run test:page` | Chromium real por CDP + sitio servido | **13 pruebas** |
 | `npm run test:async-page` | Chromium/CDP + API local en otro origen: `fetch`, CORS, eventos y abort | **16 pruebas** |
 | `node scripts/audit.mjs` | 3 páginas × 4 anchos (1280/820/390/320) × 2 temas | 0 desbordes/contrastes |
 | `npm run fuzz:j2l` | fuzzador diferencial JS → Lua | a mano; informe en `test-results/` |
@@ -93,10 +97,10 @@ una está declarada en el caso, no contada a ojo.
   `client.css()`, botón Sonar, botón Empezar, aviso de teclas, pie y el `disabled` de las
   zonas y notas del guqin). **Si añades un sitio más dependiente de JS, actualiza esa lista
   o `check-lua` falla.**
-- El paquete es **un archivo** (hoy 19 módulos enlazados); tope `TOPE_BYTES = 212_000` en
-  `check-lua.mjs` (actualmente ~192,1 KB / ~49,4 KiB gzip). El minificador renombra sólo
-  bindings locales usando símbolos del parser y el build valida equivalencia; no elevar el tope
-  como sustituto de optimizar.
+- El paquete es **un archivo** (hoy 21 módulos enlazados); tope `TOPE_BYTES = 212_000` en
+  `check-lua.mjs` (actualmente 211 761 bytes / 53,9 KiB gzip con `node:zlib`). El minificador renombra sólo
+  bindings locales usando símbolos del parser y cada cuerpo compara su huella de tokens; su CLI
+  también compara ejecución en `vm`. No elevar el tope como sustituto de optimizar.
 - **Cero `<iframe>`** y **98 zonas tocables** (49 × 2 maquetas) en cantonés y guqin. Cada
   zona es un `<button type="button">` con su WAV en `data-nota`; el sonido sale de
   `sound.play` (`client/barrido.lua`, `client/partitura.lua`, `client/ritmo.lua`). Sin el
@@ -177,13 +181,15 @@ una está declarada en el caso, no contada a ojo.
 
 ## Traductor Lua → JavaScript (`src/emit.ts`)
 
-- Partes: `luaHost.ts` (mundo de valores y stdlib), `interp.ts` (walk-AST, sólo servidor),
-  `emit.ts` (AST → JS), `emitYield.ts` (procedencia de `yield`). **`parser.ts`, `interp.ts`,
-  `emit.ts` no viajan al navegador**: `build-client.mjs` los tiene en `FORBIDDEN` y aborta
-  si un `import` los arrastra.
-- Traduce las formas del lenguaje cubiertas por el parser, incluidos `goto`, `<close>` y
-  corrutinas; rechaza `load`, `loadfile` y `dofile` en el paquete del navegador. `require` y
-  `package.preload` sí funcionan; no se pueden buscar módulos de disco ni bibliotecas C.
+- Partes: `luaHost.ts` (mundo de valores y stdlib), `interp.ts` (walk-AST, servidor y chunks
+  dinámicos web), `emit.ts` (AST → JS, build) y `emitYield.ts` (análisis de cesiones, servidor).
+  El navegador incluye `parser.ts` e `interp.ts` para carga dinámica; `emit.ts`, `emitYield.ts`,
+  `interpServer.ts` y workers están en `FORBIDDEN`.
+- El build traduce `client/*.lua` con `dynamicCompile`: `load`, `loadfile`, `dofile` y `require`
+  pueden compilar texto en el host del navegador. `require` busca módulos Lua en `files`, `vfs`
+  y `loader`, además de `package.preload`; no hay acceso a disco, `fetch` síncrono ni módulos C.
+  `load` rechaza bytecode; la carga dinámica comparte el host y no es una sandbox para código
+  no confiable.
 - `goto`: etiqueta al final → bloque etiquetado; salto hacia atrás → región en bucle
   etiquetado; varios destinos o direcciones mezcladas → máquina de estados con celdas
   para preservar locales reentrados y closures. Los `<close>` se ejecutan al dejar su
@@ -220,7 +226,16 @@ una está declarada en el caso, no contada a ojo.
   `web = { fetcher, allow, allowRedirects }` permite inyectar política, sin saltarse CORS.
   Callbacks `dom.on`, `dom.ready` y timers se despachan como tareas sólo si `emitYield` detectó
   `task.await`; callbacks síncronos conservan su ruta. `fetchLuaFiles(baseUrl, paths, fetcher)` sigue
-  disponible para precargar.
+  disponible para precargar. En chunks interpretados dinámicamente por el navegador, el AST busca
+  `task.await` y las closures propagan el marcador a aliases/helpers taskables que capturan; es
+  conservador y una referencia AST o un helper capturado puede promover sin que se invoque la espera.
+  No se propaga por globals, tablas ni código desconocido. `scripts/lua.mjs` acepta `--env=CLAVE`
+  repetible antes del programa: solo esas variables llegan a `LuaHost.env` (`os.getenv`), vacío y
+  sin prototipo por defecto; no expone `process` y el permiso lo comparte todo el código Lua. La VFS
+  del runner restringe rutas con descriptores y `O_NOFOLLOW`, no sigue symlinks y fija la raíz antes
+  de cualquier `await`; los hardlinks sí comparten inode y no son un límite de aislamiento. El CWD
+  debe ser confiable; no es una sandbox. Requiere Linux/POSIX con `/proc/self/fd` o `/dev/fd`, y no
+  se habilita en Windows.
   `os.execute` y módulos C no están disponibles;
   `collectgarbage` solo conserva estado/modo lógico.
 - `debug` implementa metadatos de función y frame, locales activos, upvalues compartidos/unibles,
@@ -236,6 +251,9 @@ una está declarada en el caso, no contada a ojo.
 - `J` es la semántica de JavaScript en Lua 5.4 puro. Modelo: arreglos = tablas **desde 0**
   con campo `n`; `null` y `undefined` se juntan en `nil` (`J.NULO` si hace falta distinguir);
   todo lo aritmético pasa por `J.add`/`J.div`/`J.mod`/`J.str`/`J.neg`.
+- El lexer reconoce identificadores ECMAScript Unicode por code point, pero `jsToLua` solo emite
+  bindings representables en Lua ASCII y rechaza los demás con línea. Las propiedades Unicode se
+  conservan como claves de tabla (`o.ñ` se emite como acceso entre corchetes).
 - Se niega con línea y salida sugerida: `import`/`export`, `async`/`await`, `function*`,
   `yield`, regex, `this` fuera de método, `arguments`, `get`/`set`, plantillas etiquetadas,
   `with`, `eval`, `debugger`, y `break`/`continue` dentro de un `try`.
@@ -278,9 +296,9 @@ una está declarada en el caso, no contada a ojo.
 
 ## Problemas conocidos (no volver a proponerlos)
 
-- **Nunca se ha probado en un móvil de verdad.** Todo lo táctil es emulación
-  (`Emulation.setDeviceMetricsOverride` + `Input.dispatchTouchEvent`): no cubre Safari iOS,
-  ni `touch-action` de Chrome Android bajo el dedo, ni la inercia del scroll horizontal.
+- Las pruebas táctiles usan emulación (`Emulation.setDeviceMetricsOverride` +
+  `Input.dispatchTouchEvent`); esa es la cobertura definida para este proyecto. No
+  presentes una prueba en hardware móvil como requisito abierto.
 
 ## Entorno y trampas de proceso
 

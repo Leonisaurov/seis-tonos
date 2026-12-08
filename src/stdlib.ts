@@ -307,29 +307,39 @@ function installBase(I: LuaHost) {
 
   // ------------------------------------------------------------ load/dofile
 
-  const loadString = (source: string, chunkName: string): { fn: LuaFunction | null; error: string | null } => {
+  const loadString = (
+    source: string,
+    chunkName: string,
+    env: LuaValue,
+  ): { fn: LuaFunction | null; error: string | null } => {
     try {
-      return { fn: I.compile(source, chunkName), error: null };
+      return { fn: I.compile(source, chunkName, env), error: null };
     } catch (err) {
       return { fn: null, error: err instanceof Error ? err.message : String(err) };
     }
+  };
+
+  const loadModeError = (mode: string): string | null => {
+    if (mode !== "t" && mode !== "bt" && mode !== "b") argError(3, "load", "invalid mode");
+    return mode === "b" ? "binary chunks are not supported" : null;
+  };
+
+  const readStdin = (): string | null => {
+    const readAll = I.console?.readAll;
+    return readAll ? readAll.call(I.console) ?? "" : null;
   };
 
   put("load", function* (args) {
     const chunk = args[0] ?? null;
     const nameArg = args.length >= 2 && args[1] !== null ? checkString(args, 2, "load", I) : null;
     const mode = args.length >= 3 && args[2] !== null ? checkString(args, 3, "load", I) : "bt";
-    if (mode !== "t" && mode !== "bt" && mode !== "b") {
-      argError(3, "load", "invalid mode");
-    }
-    if (mode.startsWith("b") && mode === "b") {
-      return [null, "binary chunks are not supported"];
-    }
+    const modeError = loadModeError(mode);
+    if (modeError !== null) return [null, modeError];
     let source: string | null = null;
     let chunkName = nameArg ?? "=(load)";
     if (typeof chunk === "string") {
       source = chunk;
-    } else if (typeof chunk === "function") {
+    } else if (isFunction(chunk)) {
       const parts: string[] = [];
       for (;;) {
         const piece = yield* I.apply(chunk, []);
@@ -343,29 +353,47 @@ function installBase(I: LuaHost) {
     } else {
       typeArgError(1, "load", "function or string", chunk, I);
     }
-    const { fn, error } = loadString(source, chunkName);
+    const env = args.length >= 4 && args[3] !== null ? args[3] : I.globals;
+    const { fn, error } = loadString(source, chunkName, env);
     if (fn === null) return [null, error ?? "syntax error"];
     return [fn];
   });
 
   put("loadfile", (args) => {
     const file = args.length >= 1 && args[0] !== null ? checkString(args, 1, "loadfile", I) : null;
-    if (file === null) return [null, "cannot read stdin"];
-    const source = I.readFile(file);
-    if (source === null) return [null, `cannot open ${file}`];
-    const { fn, error } = loadString(source, "@" + file);
+    const mode = args.length >= 2 && args[1] !== null ? checkString(args, 2, "loadfile", I) : "bt";
+    if (mode !== "t" && mode !== "bt" && mode !== "b") argError(2, "loadfile", "invalid mode");
+    if (mode === "b") return [null, "binary chunks are not supported"];
+    const env = args.length >= 3 && args[2] !== null ? args[2] : I.globals;
+    let source: string | null;
+    try {
+      source = file === null ? readStdin() : I.readFile(file);
+    } catch (err) {
+      return [null, err instanceof Error ? err.message : String(err)];
+    }
+    if (source === null) {
+      return file === null
+        ? [null, "cannot read stdin"]
+        : [null, `cannot open ${file}: No such file or directory`];
+    }
+    const { fn, error } = loadString(source, file === null ? "=stdin" : "@" + file, env);
     if (fn === null) return [null, error ?? "syntax error"];
     return [fn];
   });
 
   put("dofile", function* (args) {
     const file = args.length >= 1 && args[0] !== null ? checkString(args, 1, "dofile", I) : null;
-    if (file === null) return [null, "cannot read stdin"];
-    const source = I.readFile(file);
-    if (source === null) {
-      throw new LuaError(`cannot open ${file}`);
+    let source: string | null;
+    try {
+      source = file === null ? readStdin() : I.readFile(file);
+    } catch (err) {
+      throw new LuaError(err instanceof Error ? err.message : String(err));
     }
-    const fn = I.compile(source, "@" + file);
+    if (source === null) {
+      if (file === null) throw new LuaError("cannot read stdin");
+      throw new LuaError(`cannot open ${file}: No such file or directory`);
+    }
+    const fn = I.compile(source, file === null ? "=stdin" : "@" + file);
     return yield* I.apply(fn, []);
   });
 

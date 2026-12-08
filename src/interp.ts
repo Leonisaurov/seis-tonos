@@ -6,15 +6,14 @@
  * Así corrutinas, `pcall` y metamétodos se comportan como en el intérprete
  * oficial.
  *
- * En el servidor se ejecuta la página con este walk-AST. En la página el
- * mismo AST se traduce a JavaScript (`emit.ts`), que sólo necesita
- * `LuaHost`: sin analizador ni generadores, y con la pila nativa de JS.
+ * En el servidor se ejecutan los chunks con este walk-AST. En la página los
+ * programas de `client/` se traducen a JavaScript (`emit.ts`), pero este
+ * intérprete también compila los chunks que llegan a `load`/`loadfile`/`dofile`.
  */
 
-import { LuaError, fromBytes, toBytes } from "./lexer.ts";
+import { LuaError } from "./lexer.ts";
 import { freeVariables, parse } from "./parser.ts";
 import type { Expr, ExprFunc, Stat } from "./parser.ts";
-import { analizarCesiones } from "./emitYield.ts";
 import {
   type LuaFunction,
   type LuaValue,
@@ -35,76 +34,8 @@ import {
   toBigInt,
   rawCompare,
   type Gen,
-  type LuaConsole,
+  type LuaHostOptions,
 } from "./luaHost.ts";
-
-export { LuaError, LuaExit, LuaHost } from "./luaHost.ts";
-export { LuaTable, LuaThread, Scope } from "./luaValues.ts";
-export type { LuaValue, LuaFunction, ThreadStatus } from "./luaValues.ts";
-export type { Gen };
-export type { LuaConsole } from "./luaHost.ts";
-
-/** Consola síncrona para procesos Node: `print`/`io.write` van a stdout/stderr. */
-export function createNodeConsole(): LuaConsole {
-  type NodeProcess = {
-    stdout: { write(text: string): void };
-    stderr: { write(text: string): void };
-    getBuiltinModule(name: string): unknown;
-  };
-  type NodeFs = {
-    readSync(fd: number, buffer: Uint8Array, offset: number, length: number, position: number | null): number;
-  };
-  const proc = (globalThis as typeof globalThis & { process?: NodeProcess }).process;
-  if (!proc) throw new LuaError("createNodeConsole requiere Node.js");
-  const readSync = (proc.getBuiltinModule("fs") as NodeFs).readSync;
-  const buffer = new Uint8Array(1024);
-  const decoder = new TextDecoder();
-  let pending = "";
-  let eof = false;
-  return {
-    write(text, stream) {
-      (stream === "stderr" ? proc.stderr : proc.stdout).write(fromBytes(text));
-    },
-    readLine(prompt) {
-      if (prompt) proc.stderr.write(fromBytes(prompt));
-      while (true) {
-        const end = pending.indexOf("\n");
-        if (end >= 0) {
-          const line = pending.slice(0, end).replace(/\r$/, "");
-          pending = pending.slice(end + 1);
-          return toBytes(line);
-        }
-        if (eof) {
-          if (!pending) return null;
-          const line = pending.replace(/\r$/, "");
-          pending = "";
-          return toBytes(line);
-        }
-        const length = readSync(0, buffer, 0, buffer.length, null);
-        if (length === 0) {
-          pending += decoder.decode();
-          eof = true;
-        } else {
-          pending += decoder.decode(buffer.subarray(0, length), { stream: true });
-        }
-      }
-    },
-    readAll() {
-      while (!eof) {
-        const length = readSync(0, buffer, 0, buffer.length, null);
-        if (length === 0) {
-          pending += decoder.decode();
-          eof = true;
-        } else {
-          pending += decoder.decode(buffer.subarray(0, length), { stream: true });
-        }
-      }
-      const contents = pending;
-      pending = "";
-      return toBytes(contents);
-    },
-  };
-}
 
 type Signal =
   | null
@@ -115,7 +46,14 @@ type Signal =
 const BREAK: Signal = { k: "break" };
 
 export class Interpreter extends LuaHost {
-  private taskableFunctions = new WeakSet<ExprFunc>();
+  protected taskableFunctions = new WeakSet<ExprFunc>();
+  protected readonly conservativeTaskables: boolean;
+
+  constructor(options: LuaHostOptions = {}, conservativeTaskables = false) {
+    super(options);
+    this.conservativeTaskables = conservativeTaskables;
+  }
+
   override get supportsDynamicCompile(): boolean {
     return true;
   }
@@ -572,6 +510,7 @@ export class Interpreter extends LuaHost {
     if (libres.some((name) => !sc.isLocal(name)) && !closure.upvalueBindings.has("_ENV")) {
       capture("_ENV");
     }
+    const capturesTaskable = libres.some((name) => (sc.get(name) as LuaFunction | null)?.taskable);
     return {
       kind: "lua",
       params: f.params,
@@ -584,10 +523,17 @@ export class Interpreter extends LuaHost {
       nparams: f.params.length,
       nups: upvalues.length,
       upvalues,
-      taskable: this.taskableFunctions.has(f),
+      taskable: this.taskableFunctions.has(f) || this.conservativeTaskables &&
+        (capturesTaskable || libres.includes("task") && this.mayAwait(f.body)),
       id: ++this.tableSeq,
       name: "?",
     };
+  }
+
+  private mayAwait(body: Stat[]): boolean {
+    const visit = (node: any): boolean => node instanceof Object && node.k != "func" &&
+      (node.obj?.name == "task" && node.key?.v == "await" || Object.values(node).some(visit));
+    return visit(body);
   }
 
   // ------------------------------------------------------------ API de host
@@ -633,14 +579,8 @@ export class Interpreter extends LuaHost {
     return true;
   }
 
-  *runChunk(source: string, chunkName = "=(chunk)"): Gen<LuaValue[]> {
-    const fn = this.compile(source, chunkName);
-    this.beginRun();
-    return yield* this.apply(fn, []);
-  }
-
   /** Compila sin ejecutar; lanza `LuaError` con el nombre del chunk. */
-  compile(source: string, chunkName = "=(load)"): LuaFunction {
+  compile(source: string, chunkName = "=(load)", environment: LuaValue = this.globals): LuaFunction {
     let ast: Stat[];
     try {
       ast = parse(source);
@@ -651,37 +591,26 @@ export class Interpreter extends LuaHost {
       }
       throw err;
     }
-    if (source.includes("task")) {
-      for (const fn of analizarCesiones(ast).taskables) this.taskableFunctions.add(fn);
-    }
+    const closure = new Scope(this.rootScope);
+    closure.declare("_ENV", environment);
     return {
       kind: "lua",
       params: [],
       vararg: true,
       body: ast,
-      closure: this.rootScope,
+      closure,
       name: chunkName,
       source: chunkName,
+      taskable: this.conservativeTaskables && this.mayAwait(ast),
       id: ++this.tableSeq,
     };
-  }
-
-  callGlobal(name: string, args: LuaValue[] = []): string {
-    const fn = this.globals.rawget(name);
-    if (fn === null) throw new LuaError(`the Lua program never defined ${name}`);
-    const result = this.callValue(fn, args);
-    return result.length ? this.toStr(result[0]) : "";
-  }
-
-  hasGlobal(name: string): boolean {
-    return this.globals.rawget(name) !== null;
   }
 
 }
 
 // ------------------------------------------------------------------ ayudas
 
-export function isMulti(e: Expr): boolean {
+function isMulti(e: Expr): boolean {
   return e.k === "call" || e.k === "method" || e.k === "vararg";
 }
 

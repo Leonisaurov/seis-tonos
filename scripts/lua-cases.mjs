@@ -334,8 +334,32 @@ print(f(),x)`),
   t("utf8.len", `print(utf8.len("hola"), utf8.len("ñandú"))`),
   t("utf8.char/codepoint", `print(utf8.char(241), utf8.codepoint("ñ"))`),
   t("utf8.codes", `for p,c in utf8.codes("añb") do print(p,c) end`),
-  t("load", `local f=load("return 6*7") print(f())`, { refuse: /'load' no existe en una página traducida/ }),
-  t("load error de sintaxis", `local f,e=load("return +") print(f, type(e))`, { refuse: /'load' no existe en una página traducida/ }),
+  t("utf8 astral", `local s=utf8.char(0x1f600)
+print(#s,utf8.len(s),utf8.codepoint(s),utf8.codepoint("😀"),string.byte(s,1,#s))`),
+  t("utf8.char codificación extendida", `for _,cp in ipairs({0x110000,0x200000,0x4000000,0x7fffffff}) do
+  local ok,s=pcall(utf8.char,cp)
+  if ok then print(ok,#s,string.byte(s,1,#s)) else print(ok,s) end
+end`),
+  t("utf8.len rechaza secuencias inválidas", `for _,s in ipairs({
+  string.char(0xF4,0x90,0x80,0x80),
+  string.char(0xED,0xA0,0x80),
+  string.char(0xE0,0x80,0x80),
+  string.char(0xF8,0x88,0x80,0x80,0x80),
+  string.char(0xFC,0x84,0x80,0x80,0x80,0x80)
+}) do print(utf8.len(s)) end`),
+  t("utf8 rechaza secuencias sobredimensionadas", `local s=string.char(0xF0,0x80,0x80,0x80)
+print(utf8.len(s))
+local ok=pcall(function() for p,c in utf8.codes(s) do end end)
+print(ok)`),
+  t("load", `local f=assert(load("return 6*7")) print(f())`),
+  t("load error de sintaxis", `local f,e=load("return +") print(f, type(e))`),
+  t("load conserva el entorno global", `x=40 local f=assert(load("x=x+2; return x")) print(f(),x)`),
+  t("load con entorno propio", `local env={x=40} local f=assert(load("x=x+2; return x", "=entorno", "t", env)) print(f(),env.x,x)`),
+  t("load recibe piezas de una función lectora", `local partes={"return ","6*7"} local i=0 local f=assert(load(function() i=i+1 return partes[i] end)) print(f(),i)`),
+  t("load en modo binario rechaza texto", `local f,e=load("return 1", nil, "b") print(f,type(e))`),
+  t("loadfile respeta el entorno y argumentos", `local env={base=40} local f=assert(loadfile("scripts/fixtures/loadfile.lua", "t", env)) print(f(2),env.base)`),
+  t("dofile ejecuta y devuelve los resultados", `print(dofile("scripts/fixtures/dofile.lua"))`),
+  t("loadfile informa el error de lectura", `local f,e,c=loadfile("scripts/fixtures/no-existe.lua") print(f,type(e),c)`),
   t("setmetatable/getmetatable", `local m={} local t=setmetatable({},m) print(getmetatable(t)==m)`),
   t("metatabla protegida", `local t=setmetatable({}, {__metatable="protegida"}) print(getmetatable(t)) print(pcall(setmetatable, t, {}))`),
   t("constante <const>", `local x <const> = 5 print(x)`),

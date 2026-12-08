@@ -84,8 +84,9 @@ const KEYWORDS = new Set([
 /** Palabras que pueden acabar una expresión y por tanto van seguidas de regex. */
 const WORDS_END_EXPR = new Set(["this", "super", "true", "false", "null", "undefined"]);
 
-const isIdStart = (c: string) => /[A-Za-z_$\u0080-\uFFFF]/.test(c);
-const isIdPart = (c: string) => /[A-Za-z0-9_$\u0080-\uFFFF]/.test(c);
+const esTerminadorLinea = (c: string) => c === "\n" || c === "\r" || c === "\u2028" || c === "\u2029";
+const isIdStart = (c: string) => /^[$_\p{ID_Start}]$/u.test(c);
+const isIdPart = (c: string) => /^[$_\u200c\u200d\p{ID_Continue}]$/u.test(c);
 const isDigit = (c: string) => c >= "0" && c <= "9";
 
 class Lector {
@@ -102,12 +103,18 @@ class Lector {
     return this.src[this.i + off] ?? "";
   }
 
+  punto(): string {
+    const codigo = this.src.codePointAt(this.i);
+    return codigo === undefined ? "" : String.fromCodePoint(codigo);
+  }
+
   avanza(n = 1): string {
     let sal = "";
     for (let k = 0; k < n && this.i < this.src.length; k++) {
-      sal += this.src[this.i++];
-      if (sal === "\n") {
-        this.line++;
+      const c = this.src[this.i++];
+      sal += c;
+      if (esTerminadorLinea(c)) {
+        if (c !== "\n" || this.src[this.i - 2] !== "\r") this.line++;
         this.col = 1;
       } else {
         this.col++;
@@ -126,16 +133,18 @@ class Lector {
       // cuentan para el ASI; sin listarlos aquí, `a = 1\u2028b = 2` se leía
       // como una sola sentencia.
       if (
-        c === "\n" || c === "\r" || c === " " || c === "\t" || c === "\f" ||
-        c === "\v" || c === "\u00a0" || c === "\ufeff" || c === "\u2028" || c === "\u2029"
+        esTerminadorLinea(c) || c === " " || c === "\t" || c === "\f" ||
+        c === "\v" || c === "\u00a0" || c === "\ufeff"
       ) {
-        if (c === "\n" || c === "\r" || c === "\u2028" || c === "\u2029") nl = true;
+        if (esTerminadorLinea(c)) nl = true;
         this.avanza();
         continue;
       }
       if (c === "/" && this.peek(1) === "/") {
         sep = true;
-        while (this.i < this.src.length && this.peek() !== "\n" && this.peek() !== "\r") this.avanza();
+        while (
+          this.i < this.src.length && !esTerminadorLinea(this.peek())
+        ) this.avanza();
         continue;
       }
       if (c === "/" && this.peek(1) === "*") {
@@ -147,6 +156,7 @@ class Lector {
             break;
           }
           if (this.i >= this.src.length) throw new JsSyntaxError("comentario sin cerrar", this.line, this.col);
+          if (esTerminadorLinea(this.peek())) nl = true;
           this.avanza();
         }
         continue;
@@ -223,6 +233,8 @@ class Lector {
       case "b": return "\b";
       case "f": return "\f";
       case "v": return "\v";
+      case "\u2028":
+      case "\u2029": return "";
       case "0":
         if (isDigit(this.peek())) return "\0";
         return "\0";
@@ -261,7 +273,9 @@ class Lector {
     let s = "";
     for (;;) {
       const c = this.peek();
-      if (c === "" || c === "\n") throw new JsSyntaxError("cadena sin cerrar", line, col);
+      if (c === "" || esTerminadorLinea(c)) {
+        throw new JsSyntaxError("cadena sin cerrar", line, col);
+      }
       if (c === "\\") {
         s += this.escapeSeq();
         continue;
@@ -344,8 +358,9 @@ class Lector {
     let dentroClase = false;
     for (;;) {
       const c = this.peek();
-      if (c === "" || c === "\n") throw new JsSyntaxError("expresión regular sin cerrar", line, col);
+      if (c === "" || esTerminadorLinea(c)) throw new JsSyntaxError("expresión regular sin cerrar", line, col);
       if (c === "\\") {
+        if (esTerminadorLinea(this.peek(1))) throw new JsSyntaxError("expresión regular sin cerrar", line, col);
         this.avanza(2);
         continue;
       }
@@ -370,11 +385,15 @@ class Lector {
     if (c === '"' || c === "'") return this.cadena(nl, sep);
     if (c === "`") return this.plantilla(nl, sep, regexPermitida);
     if (isDigit(c) || (c === "." && isDigit(this.peek(1)))) return this.numero(nl, sep);
-    if (isIdStart(c)) {
+    if (isIdStart(this.punto())) {
       const line = this.line;
       const col = this.col;
       const ini = this.i;
-      while (isIdPart(this.peek())) this.avanza();
+      let punto = this.punto();
+      while (isIdPart(punto)) {
+        this.avanza(punto.length);
+        punto = this.punto();
+      }
       const raw = this.src.slice(ini, this.i);
       const kw = KEYWORDS.has(raw);
       return { k: kw ? "keyword" : "name", raw, line, col, nl, sep, prevExpr: true };

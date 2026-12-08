@@ -85,10 +85,13 @@ como hace Lua. La cesión se propaga también por metamétodos invocados por la 
 separa esa cesión estándar de `coroutine.yield` de la capacidad `task.await`, que
 se propaga por funciones llamadoras y marca callbacks para el scheduler web;
 `__tostring` se rechaza si puede ceder, porque Lua lo llama en una frontera C no cedente.
-En el paquete del navegador rechaza `load`, `loadfile` y `dofile`, porque no incluye un
-compilador para código fuente recibido en tiempo de ejecución. `require` y
-`package.preload` sí funcionan para módulos registrados por el programa; no se buscan
-archivos ni módulos nativos. El inverso rechaza `async`, `function*`,
+En el navegador, `load`, `loadfile` y `dofile` parsean e interpretan chunks de texto en el
+mismo host Lua; no generan ni evalúan JavaScript. `loadfile`, `dofile` y `require` sólo leen
+las fuentes síncronas configuradas (`files`, `vfs`, `loader`) o archivos creados en la VFS;
+no acceden al disco del navegador ni hacen `fetch`. `require("a.b")` busca `a/b.lua` y
+conserva `package.preload`/`package.loaded`; no carga módulos nativos. La carga dinámica no
+es un sandbox: comparte globales y capacidades del host, y el código se ejecuta en el hilo
+principal. No ejecutes fuentes no confiables. El inverso rechaza `async`, `function*`,
 `import`, regex o `this` fuera de método, siempre con la línea y una salida sugerida.
 El host acepta capas combinables y aisladas del disco real: `files` para memoria inicial; `vfs`
 para lectura/escritura síncrona; `loader(path)` para una fuente síncrona de solo lectura;
@@ -145,26 +148,30 @@ adicional, no un bypass de CORS. Las funciones que usan `task.await` pueden ser 
 `dom.on`, `dom.ready` y `timer.after`/`every`/`frame`; los callbacks ordinarios conservan la ruta
 síncrona. `coroutine.resume` y `coroutine.yield` mantienen su semántica estándar: un `yield` manual
 no se convierte en una espera web, y `task.await` sólo funciona dentro de una tarea gestionada.
+En chunks interpretados dinámicamente en el navegador, el AST reconoce `task.await` y las closures
+propagan el marcador a aliases o helpers taskables que capturan. La clasificación es conservadora:
+una referencia AST o un helper capturado puede promover el callback aunque esa ruta no invoque
+`task.await`; no se propaga a través de globals, tablas ni código desconocido.
 
 `debug` soporta `getinfo`, `getlocal`/`setlocal`, operaciones de upvalue, metatablas, registry,
 `traceback`, hooks por hilo (`call`, `return`, `line`, `count`) y userdata con uservalues. El hook
 `count` cuenta pasos del host, no instrucciones de bytecode Lua. `debug.debug()` funciona en el
 intérprete con `createNodeConsole()` y, en navegador, con `readLine` y `evaluate` configurados;
-el paquete traducido no incluye compilador Lua dinámico. `debug.setcstacklimit` ajusta el límite
-de profundidad del host. La instrumentación de frames activos se emite cuando el chunk usa
+el evaluador web puede usar el intérprete incluido para compilar entradas Lua.
+`debug.setcstacklimit` ajusta el límite de profundidad del host. La instrumentación de frames activos se emite cuando el chunk usa
 `debug`; el paquete fijo del sitio la desactiva.
 
 `print` y `io.write` escriben al buffer `host.out` y al adaptador opcional `LuaConsole.write`;
 `boot()` conecta por defecto `stdout` a `console.log` y `stderr` a `console.error`. En Node,
 `new Interpreter({ console: createNodeConsole() })` conecta también la entrada síncrona de
 `debug.debug()` a stdin. En navegador se puede pasar `boot(programs, { host: { remote, console } })`;
-la salida tiene valores por defecto, pero ejecutar líneas Lua requiere que `console.evaluate`
-proporcione explícitamente un evaluador, porque el paquete web no incluye el compilador.
+la salida tiene valores por defecto y `console.evaluate` debe proporcionar explícitamente un
+evaluador si se quiere habilitar la consola interactiva.
 La prueba del inverso (`npm run test:j2l`) ejecuta cada caso con Node y el Lua
 traducido con el **binario oficial** de Lua 5.4, y compara byte a byte: eso comprueba
 a la vez la semántica y que el generado sea Lua estándar.
 
-El paquete del navegador es **un archivo**: `scripts/bundle.mjs` enlaza los 19
+El paquete del navegador es **un archivo**: `scripts/bundle.mjs` enlaza los 21
 módulos (el motor copiado y el Lua traducido) en `public/lua/page.js`, un script
 clásico con una IIFE por módulo en orden de dependencias. Eran 19 peticiones al
 cargar la página; ahora es una, con un solo hash de caché. El enlazador se niega
@@ -186,6 +193,29 @@ npm run dev        # genera site/ y lo sirve en http://127.0.0.1:8123/
 `lua/runtime.lua`), así que funcionan en un clon recién hecho. Los dos archivos
 están ignorados por git: se reconstruyen, no se copian.
 
+También se puede ejecutar un archivo con el mismo traductor Lua → JavaScript que
+usa el navegador:
+
+```bash
+node scripts/lua.mjs programa.lua [argumentos...]
+node scripts/lua.mjs --eval 'print("hola", 6 * 7)' [argumentos...]
+node scripts/lua.mjs --env=LANG programa.lua
+```
+
+El host de Node conecta `print`/`io` con la terminal. El archivo inicial se lee por la ruta
+explícita del invocador; para las operaciones Lua, la VFS restringe la resolución de rutas al CWD
+mediante descriptores y `O_NOFOLLOW`, sin seguir symlinks. No aísla identidad de inodes: un
+hardlink dentro del CWD puede compartir contenido con una ruta externa. El CWD debe ser confiable;
+esto no es una sandbox. Requiere Linux/POSIX con
+`/proc/self/fd` o `/dev/fd` (no se habilita en Windows). También compila `load`, `loadfile`
+y `dofile` en tiempo de ejecución con el mismo traductor; `require` busca módulos Lua
+en esa VFS y en `package.preload`. `--env=CLAVE` (repetible y antes del programa) permite que
+`os.getenv` lea solo las variables nombradas; por defecto no se expone el entorno y no hay un
+objeto global `process`. El permiso se comparte con todo el código Lua ejecutado. No es un Lua nativo
+completo: no hay módulos C ni `os.execute`. En la página, `load`
+interpreta fuentes de texto y `loadfile`/`dofile`/`require` leen sólo de las fuentes VFS síncronas;
+no hay acceso al disco ni a `fetch`.
+
 Otros comandos:
 
 ```bash
@@ -193,6 +223,7 @@ npm run check        # analiza los Lua y comprueba el HTML en los dos modos
 npm run typecheck    # tipos de src/*.ts (tsc --noEmit)
 npm run audio        # reescribe public/audio/*.wav (unos 5 min)
 npm run client       # traduce client/*.lua y enlaza public/lua/page.js
+npm run lua -- programa.lua  # ejecuta Lua traducido a JavaScript en Node
 npm run build        # audio si falta, paquete, comprobación y site/ listo
 npm run serve        # sirve site/ sin regenerarlo
 ```
@@ -207,23 +238,29 @@ npm run site:js    # con el Lua traducido
 ## Probar
 
 ```bash
-npm run test:lua   # 265 casos contra Lua 5.4: 244 correctos y 21 omitidos declarados
-npm run test:js    # 260 traducciones con salida idéntica (5 rechazos declarados)
+npm run test:lua   # 276 casos contra Lua 5.4: 255 correctos y 21 omitidos declarados
+npm run test:lua-runner # ejecutor Node: entorno opt-in, argumentos, E/S, carga dinámica y VFS por rutas (18/18)
+npm run test:fuzz-lua   # 100 programas Lua, salida idéntica en Lua 5.4, walk-AST y emisor
+npm run test:js    # 273 traducciones idénticas y 3 rechazos declarados
 npm run test:vfs   # fuentes sync/async, HTTP bajo demanda, consola y userdata
 npm run test:dom   # DOM de juguete, callbacks/timers awaitables y los client/*.lua
 npm run test:jsrt  # el prelude `J`: los mismos programas, en Node y en Lua
-npm run test:j2l   # 36 casos JS → Lua (rechazos comprobados + salida idéntica)
+npm run test:j2l   # 39 casos JS → Lua (14 rechazos comprobados + salida idéntica)
 npm run fuzz:j2l   # fuzzador diferencial JS → Lua (semilla, delta-debugging)
 npm run test:page  # Chromium real, con gestos que el navegador acepta
 npm run test:async-page # CDP real: red local, CORS, callbacks awaitables y cancelación
 npm run audit      # maquetación y contraste: 3 páginas × 4 anchos × 2 temas
-npm run check-audio  # la onda de los 67 WAV: clics, cortes de bucle, silencios
-npm run check      # todas las suites sin navegador (~20 s)
+npm run check-audio  # 67 WAV: artefactos de onda y afinación de los seis tonos
+npm run check      # todas las suites sin navegador, incluido el fuzz Lua acotado
 npm run check:rapida  # sólo la página, en los dos modos
 ```
 
-`test:lua` y `test:js` comparan la salida con el binario de Lua 5.4 oficial; hacen
-falta compilado (`cd ~/.cache/lua/lua-5.4.7 && make linux`) o con `LUA_BIN=/usr/bin/lua5.4`.
+`test:lua`, `test:js` y `test:fuzz-lua` comparan la salida con el binario de Lua 5.4 oficial;
+hace falta compilado (`cd ~/.cache/lua/lua-5.4.7 && make linux`) o con `LUA_BIN=/usr/bin/lua5.4`.
+En JS → Lua, las variables deben tener nombres representables en Lua; las propiedades Unicode
+se conservan como claves de tabla.
+El fuzz usa por defecto la semilla `0x5E1570A5` y 100 programas en ocho familias; reproduce o
+amplía la búsqueda con `npm run test:fuzz-lua -- --seed=1234 --count=100`.
 `test:dom` no necesita nada más: monta un DOM pequeño y le pasa los programas de
 `client/` traducidos. Cada caso y cada interacción de `test:page` llevan además un
 **presupuesto de pasos** de Lua: si alguien escribe un bucle cuadrático en
@@ -237,7 +274,7 @@ reanudación, CORS, eventos y cancelación de `fetch` real. `check-qin` (98 zona
 variantes: sin URL sirve `site/` y detecta si es la estática o la que lleva el
 paquete.
 
-`npm run check` corre las suites sin navegador (incluye `test:dom`, no incluye
+`npm run check` corre las suites sin navegador (incluye `test:dom` y el fuzz Lua, no incluye
 `test:page` ni `test:async-page`) y comprueba el HTML de las tres páginas en los dos modos.
 Falla si la versión estática lleva una etiqueta `<script>`, si la
 versión en vivo lleva más de una, si faltan los seis tonos o los doce contornos, si

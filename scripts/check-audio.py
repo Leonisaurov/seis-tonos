@@ -1,5 +1,6 @@
 """
-Analiza los WAV y detecta clics, cortes de bucle y silencios mal puestos.
+Analiza los WAV: detecta clics, cortes de bucle, silencios mal puestos y
+verifica el fundamental de las seis curvas de tono.
 Uso: python3 scripts/check-audio.py
 
 Hay dos clases de archivo:
@@ -12,6 +13,8 @@ import wave, struct, math, sys, os, glob
 DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "public", "audio")
 LOOPING = {"pieza.wav", "hold-1.wav", "hold-2.wav", "hold-3.wav", "hold-4.wav", "hold-5.wav"}
 EXPECTED = 67
+LEVELS_HZ = {1: 110, 2: 131, 3: 165, 4: 196, 5: 220}
+VOICE_CONTOURS = [(5, 5), (3, 5), (3, 3), (2, 1), (2, 3), (2, 2)]
 problems = []
 
 
@@ -20,6 +23,30 @@ def read(path):
     n = w.getnframes()
     raw = w.readframes(n)
     return [v / 32768.0 for v in struct.unpack("<%dh" % (len(raw) // 2), raw)], w.getframerate()
+
+
+def estimate_pitch(samples, rate, at):
+    """Estima el fundamental por autocorrelación en una ventana corta."""
+    size = 4096
+    start = round(at * rate)
+    frame = samples[start:start + size]
+    if len(frame) < size:
+        return 0
+    mean = sum(frame) / size
+    frame = [sample - mean for sample in frame]
+    lag = max(
+        range(round(rate / 245), round(rate / 100) + 1),
+        key=lambda delay: sum(
+            frame[i] * frame[i + delay] for i in range(0, size - delay, 2)
+        ),
+    )
+    return rate / lag
+
+
+def expected_pitch(start, finish, at):
+    u = at / 2.2
+    smooth = u * u * (3 - 2 * u)
+    return start * (finish / start) ** smooth
 
 
 def analyse(name):
@@ -72,10 +99,23 @@ for f in files:
     tag = "bucle" if f in LOOPING else "un tiro"
     print(f"{info['name']:16} {info['dur']:5.2f}s {info['peak']:6.2f}  {tag}")
 
+for number, (start_level, finish_level) in enumerate(VOICE_CONTOURS, 1):
+    samples, rate = read(os.path.join(DIR, f"tone-{number}.wav"))
+    start_hz = LEVELS_HZ[start_level]
+    finish_hz = LEVELS_HZ[finish_level]
+    for at in (0.3, 1.1):
+        measured = estimate_pitch(samples, rate, at)
+        expected = expected_pitch(start_hz, finish_hz, at)
+        if abs(measured - expected) > expected * 0.06:
+            problems.append(
+                f"tone-{number}.wav: fundamental {measured:.1f} Hz en {at:.1f}s, "
+                f"se esperaban {expected:.1f} Hz"
+            )
+
 print()
 if problems:
     print(f"{len(problems)} problemas:")
     for p in problems:
         print("  ✗", p)
     sys.exit(1)
-print("sin clics, sin recortes, sin cortes")
+print("sin clics, recortes ni cortes; afinación de los seis tonos dentro del margen")

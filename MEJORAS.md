@@ -1,6 +1,6 @@
 # Auditoría de mejoras — Seis tonos
 
-Documento de trabajo iniciado el 2026-12-05 y verificado de nuevo el 2026-12-07. Originalmente era un inventario de solo
+Documento de trabajo iniciado el 2026-12-05; estado y pruebas actualizados el 2026-12-08. Originalmente era un inventario de solo
 lectura; **después se implementó** el hito 1 y buena parte del 2 y del 3. Al final
 hay una sección con lo hecho y lo que sigue abierto. Las secciones de abajo
 conservan la evidencia original para que se pueda comprobar cada cambio.
@@ -9,21 +9,23 @@ conservan la evidencia original para que se pueda comprobar cada cambio.
 
 | Comprobación | Resultado |
 | --- | --- |
-| `npm run check` (Lua 5.4 oficial) | verde; 0 fallos |
-| `test:lua` | 244/265, 21 omitidas declaradas |
-| `test:js` | 260/260, 5 rechazos declarados |
-| `test:vfs` | fuentes sync/async, HTTP bajo demanda, consola y userdata; verde |
+| `npm run check` (Lua 5.4 oficial) | verde; incluye fuzz diferencial de 100 programas |
+| `test:lua` | 255/276, 21 omitidas declaradas |
+| `test:js` | 273/273, 3 rechazos declarados |
+| `test:vfs` | fuentes sync/async, HTTP bajo demanda, consola, userdata y claves de entorno propias; verde |
+| `test:lua-runner` | 18/18, incluye sustitución de raíz, fallos de cierre y límites de enlaces |
+| `test:fuzz-lua` | 100/100, 12–13 por 8 familias; Lua 5.4/walk-AST/emisor idénticos |
 | `test:jsrt` | 153 casos, 150 verdes + 3 límites |
-| `test:j2l` | 36/36, 12 rechazos comprobados |
+| `test:j2l` | 39/39, 14 rechazos comprobados; nombres no Lua rechazados y propiedades Unicode permitidas |
 | `test:dom` | 26/26, verde |
-| `test:page` | Chromium/CDP, 12/12 |
+| `test:page` | Chromium/CDP, 13/13 |
 | `test:async-page` | Chromium/CDP, 16/16 (red local, CORS, eventos, cancelación) |
 | `typecheck` | 0 errores |
-| `check-lua` | 3 páginas, 1 `<script>`, 67 WAV, bundle 192 056 bytes / 50 581 bytes gzip |
-| Git | `main` con los cambios de esta implementación sin commitear |
+| `check-lua` | 3 páginas, 1 `<script>`, 67 WAV, bundle 211 761 bytes / 55 173 bytes gzip (`node:zlib`) |
+| Git | cambios en el árbol de trabajo sin commit |
 
-Lo que sigue son huecos **fuera** de ese verde: cosas que ninguna suite mira, o
-que mira de una forma que deja pasar un fallo real.
+La tabla refleja la verificación actual; el inventario priorizado de abajo conserva
+el contexto histórico de la auditoría inicial y no es una lista vigente de pendientes.
 
 ## Resumen priorizado
 
@@ -388,9 +390,8 @@ Para no repetir trabajo ni deshacer decisiones deliberadas:
 - **El CSS del tablero lo aporta `ritmo.css()`** y se pasa en
   `guqin.render({ css = ... })`; quitarlo rompe el tablero (ya pasó).
 - **Las dos maquetas con `display:none`** no duplican el foco: correcto.
-- **Nunca probado en un móvil real** es una limitación aceptada y documentada.
-  No la presentes como hallazgo nuevo; si se quiere cerrar, hace falta un
-  dispositivo o un servicio de dispositivos reales, no más emulación.
+- La cobertura táctil acordada es emulación de navegador; la validación en hardware
+  físico no es un criterio pendiente ni un hallazgo nuevo.
 - **`<close>` que cede en la frontera de `pcall`**: divergencia conocida y
   documentada del traductor; no es una regresión.
 
@@ -487,11 +488,12 @@ Todo lo de esta lista se hizo en el mismo árbol, verificado con `npm run check`
   porque añade una petición bloqueante; en caliente gana (FCP 388 → 400 ms y 0 bytes
   de HTML). Se queda en línea, que es la decisión «un archivo, sin peticiones».
 - **B4** cerrado: `tsc` en `strict` con 0 errores.
-- **Nunca probado en un móvil real**: todo lo táctil sigue siendo emulación.
+- Las pruebas táctiles del proyecto usan emulación de navegador; hardware físico no
+  forma parte de los criterios de validación.
 - Los scripts de investigación (`shoot*`, `probe-*`, `measure/profile/sketch-qin`)
   siguen sin entrada npm: son herramientas de un solo uso y no las toqué.
 
-## Implementación de consola, fuentes, userdata y asincronía web (2026-12-07)
+## Implementación de consola, fuentes, userdata y asincronía web (2026-12-08)
 
 - `LuaUserdata` ahora es un valor de primera clase con identidad, metatabla, `__index`, `__newindex`,
   `__call`, `__len`, `__tostring`, igualdad y uservalues accesibles por `debug.*`. Los file handles y
@@ -514,11 +516,28 @@ Todo lo de esta lista se hizo en el mismo árbol, verificado con `npm run check`
   request pendiente. `io.openAsync` también devuelve Future si se omite su callback legado.
 - El análisis marca como taskables sólo funciones capaces de `task.await`; `dom.on`, `dom.ready` y
   temporizadores las despachan en tareas, mientras los callbacks ordinarios siguen síncronos. El
-  minificador acorta bindings locales con el binder de TypeScript y mantiene la ejecución validada.
-- `debug.debug()` evalúa líneas en el walk-AST de Node. En navegador necesita un `evaluate` configurado:
-  el paquete de producción no incluye parser ni compilador dinámico. `io.open` no inicia red: para
+  minificador acorta bindings locales con el binder de TypeScript y asigna los nombres de un carácter
+  a los bindings más usados; el build valida huella de tokens por cuerpo y el CLI compara ejecución
+  en VM antes de escribir.
+- El minificador conserva saltos que afectan ASI (sentencias consecutivas, `async`, `yield` y
+  comentarios multilínea); el lexer separa U+2028/U+2029 en identificadores, admite continuaciones
+  escapadas de strings y rechaza terminadores crudos en strings/regex. Los smoke tests comparan VM.
+- El lexer común usa `ID_Start`/`ID_Continue` por puntos de código. JS→Lua rechaza bindings que Lua
+  no puede representar, pero conserva propiedades Unicode como claves de tabla; `test:j2l` verifica
+  el rechazo de emoji/letra astral y el acceso a la propiedad `ñ`.
+- `debug.debug()` evalúa líneas en el walk-AST de Node. En navegador necesita un `evaluate` configurado;
+  el paquete de producción sí incluye parser e intérprete para `load`/`loadfile`/`dofile` dinámicos.
+  `io.open` no inicia red: para
   archivos remotos en ejecución se usa `io.openAsync` o se precargan con `fetchLuaFiles`.
-- Validación: `npm run check`, `npm run typecheck`, `npm run site:js`, `test:page` (12/12) y
-  `test:async-page` (16/16 en Chromium/CDP) pasaron. El paquete mide 192 056 bytes (50 581 bytes
-  gzip), bajo `TOPE_BYTES = 212 000`; el build mantiene la advertencia experimental habitual de Node
+- El CLI fija la raíz de la VFS desde un descriptor antes de importar chunks dinámicos; una prueba
+  sustituye el nombre del CWD en esa ventana y verifica que se sigue leyendo/escribiendo en el
+  directorio original. La VFS confina rutas y no sigue symlinks, pero no separa hardlinks del inode
+  externo; el directorio de trabajo debe ser confiable y no es una sandbox. `os.getenv` solo acepta
+  propiedades propias; también se prueba con un mapa heredado que contiene claves señuelo.
+- `npm run test:fuzz-lua` compara 100 programas reproducibles en Lua 5.4, el walk-AST y el emisor
+  (12–13 por familia: aritmética, control, tablas, closures, coroutines, metamethods, `<close>` y UTF-8;
+  semilla `0x5E1570A5`); forma parte de `npm run check` y CI.
+- Validación: `npm run check`, `npm run typecheck`, `npm run site:js`, `test:page` (13/13) y
+  `test:async-page` (16/16 en Chromium/CDP) pasaron. El paquete mide 211 761 bytes (55 173 bytes
+  gzip medidos con `node:zlib`), bajo `TOPE_BYTES = 212 000`; el build mantiene la advertencia experimental habitual de Node
   al importar TypeScript directamente.

@@ -2,7 +2,8 @@ name: página en un navegador
 
 # Los programas de la página sólo se pueden probar de verdad en un navegador
 # con entradas de confianza: el audio no suena si el gesto no es real. Este
-# trabajo monta Chromium, sirve el sitio generado y lanza check-client.mjs.
+# trabajo monta Chromium y prueba tanto los programas de página como la API web
+# asíncrona con CORS, eventos y cancelación.
 
 on:
   push:
@@ -63,6 +64,11 @@ jobs:
         env:
           CDP_PORT: "9231"
         run: node scripts/check-client.mjs http://127.0.0.1:8123/cantones.html
+
+      - name: probar asincronía Lua, CORS y cancelación en Chromium
+        env:
+          CDP_PORT: "9231"
+        run: node scripts/test-async-page.mjs
 
       # La maquetación y el contraste, en los dos temas y en cuatro anchos. No es
       # una captura: mide cajas reales y busca desbordes, recortes y solapamientos.

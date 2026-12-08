@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { Interpreter } from "../src/interp.ts";
+import { Interpreter } from "../src/interpServer.ts";
 
 /**
  * Genera de una vez todo el audio de la página y lo deja en public/audio.

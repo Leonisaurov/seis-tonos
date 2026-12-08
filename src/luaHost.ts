@@ -4,9 +4,9 @@
  * JavaScript: las sentencias y los bucles los escribe el traductor
  * (`emit.ts`) como JS de verdad, y aquí vive sólo la semántica de los valores.
  *
- * `Interpreter` (interp.ts) extiende esta clase con el walk-AST, que es lo que
- * se usa en el servidor para ejecutar la página sin traducirla. El navegador
- * carga esta clase y no el walk-AST ni el analizador.
+ * `Interpreter` (interp.ts) extiende esta clase con el walk-AST. El servidor
+ * renderiza con él; el navegador lo usa para chunks de carga dinámica, mientras
+ * los programas estables de la página siguen llegando traducidos a JavaScript.
  *
  * Los enteros son `bigint`, los flotantes `number`, las cadenas son cadenas de
  * bytes (ver lexer.ts) y `nil` es `null`.
@@ -216,7 +216,7 @@ export class LuaHost {
   console: LuaConsole | null;
   pendingFiles: Promise<void> = Promise.resolve();
   warnings: string[] = [];
-  env: Record<string, string | undefined> = {};
+  env: Record<string, string | undefined> = { __proto__: null } as unknown as Record<string, string | undefined>;
   /** Presupuesto de pasos (sentencias, llamadas y bucles). */
   maxSteps = 400_000_000;
   /**
@@ -1476,6 +1476,7 @@ export class LuaHost {
       native,
       name,
       id: ++this.tableSeq,
+      taskable: name == "await",
     } as LuaFunction);
   }
 
@@ -1547,9 +1548,9 @@ export class LuaHost {
   }
 
   /**
-   * Ejecuta el cuerpo de una función Lua. Aquí no hay AST que recorrer: lo
-   * hace `Interpreter` (servidor) o el código generado (página). Una página
-   * traducida a JS nunca llega a esto, porque sus funciones ya son JS.
+   * Ejecuta el cuerpo de una función Lua. En la página las funciones del
+   * programa están traducidas a JS; el `Interpreter` también atiende chunks
+   * dinámicos de `load`, `loadfile` y `dofile`.
    */
   *runLua(fn: LuaFunction, args: LuaValue[]): Gen<LuaValue[]> {
     throw new LuaError(
@@ -1559,13 +1560,12 @@ export class LuaHost {
   }
 
   /**
-   * Compila un chunk a una función, sin ejecutarlo. Aquí no hay analizador: lo
-   * aporta `Interpreter` (servidor); en la página `load` no existe y esto
-   * nunca se llama, pero la firma vive en el host para que `stdlib.ts` hable
-   * de un solo tipo.
+   * Compila un chunk a una función, sin ejecutarlo. El host base no incluye
+   * compilador; `Interpreter` parsea e interpreta el AST también en navegador,
+   * y el host de Node se configura desde `scripts/lua-compiler.mjs`.
    */
-  compile(_source: string, _chunkName = "=(load)"): LuaFunction {
-    throw new LuaError("load is not available on this page");
+  compile(_source: string, _chunkName = "=(load)", _environment: LuaValue = this.globals): LuaFunction {
+    throw new LuaError("dynamic compilation is not available in this host");
   }
 
   /** Fuente disponible para `loadfile`, `dofile` y el buscador Lua de `require`. */
@@ -1642,7 +1642,7 @@ export class LuaHost {
     return true;
   }
 
-  /** El host base no incluye parser/emisor para compilar chunks en ejecución. */
+  /** El host base no incluye un compilador dinámico. */
   get supportsDynamicCompile(): boolean {
     return false;
   }
@@ -1860,7 +1860,8 @@ export class LuaHost {
     }
   }
 
-  enterChunk(name: string, args: LuaValue[]): object {
+  enterChunk(name: string, args: LuaValue[], environment: LuaValue = this.globals): object {
+    const envSlot = this.upvalueSlot({ identity: {}, value: environment });
     const fn: LuaFunction = {
       kind: "lua",
       name: "main",
@@ -1870,7 +1871,7 @@ export class LuaHost {
       vararg: true,
       nparams: 0,
       nups: 1,
-      upvalues: [{ name: "_ENV", slot: this.upvalueSlot(this.globalEnvSlot) }],
+      upvalues: [{ name: "_ENV", slot: envSlot }],
     };
     const frame: Frame = {
       name: "main",

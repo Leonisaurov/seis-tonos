@@ -1,8 +1,116 @@
 import assert from "node:assert/strict";
-import { Interpreter } from "../src/interp.ts";
+import { Interpreter } from "../src/interpServer.ts";
+import { Interpreter as BrowserInterpreter } from "../src/interp.ts";
 import { LuaHost, fetchLuaFiles } from "../src/luaHost.ts";
 import { fromBytes, toBytes } from "../src/lexer.ts";
 import { transpile } from "../src/emit.ts";
+
+const browserTaskHost = new BrowserInterpreter({}, true);
+const [syncBrowserCallback] = browserTaskHost.loadChunk(
+  `local marker = "task.await"; return function() return marker end`,
+  "browser-sync-callback-test",
+);
+assert.equal(syncBrowserCallback.taskable, false);
+assert.equal(browserTaskHost.dispatchCallback(syncBrowserCallback, []), null);
+const [shadowBrowserCallback] = browserTaskHost.loadChunk(
+  `return function() local task = {await = function() return 42 end}; return task.await() end`,
+  "browser-shadow-callback-test",
+);
+assert.equal(shadowBrowserCallback.taskable, false);
+assert.equal(browserTaskHost.dispatchCallback(shadowBrowserCallback, []), null);
+
+const browserAwaitHost = new BrowserInterpreter({}, true);
+let resolveBrowserFuture;
+browserAwaitHost.globals.rawset("future", browserAwaitHost.createFuture(new Promise((resolve) => {
+  resolveBrowserFuture = resolve;
+})));
+const [awaitBrowserCallback] = browserAwaitHost.loadChunk(
+  `return function() return task.await(future) end`,
+  "browser-await-callback-test",
+);
+const browserTask = browserAwaitHost.dispatchCallback(awaitBrowserCallback, []);
+assert.ok(browserTask && browserAwaitHost.isTaskHandle(browserTask));
+resolveBrowserFuture([42n]);
+await new Promise((resolve) => setImmediate(resolve));
+assert.equal(browserAwaitHost.taskStatus(browserTask)[0], "completed");
+assert.deepEqual(browserAwaitHost.taskResult(browserTask), [42n]);
+
+const aliasAwaitHost = new BrowserInterpreter({}, true);
+let resolveAliasFuture;
+aliasAwaitHost.globals.rawset("future", aliasAwaitHost.createFuture(new Promise((resolve) => {
+  resolveAliasFuture = resolve;
+})));
+const [aliasAwaitCallback] = aliasAwaitHost.loadChunk(
+  `local esperar = task.await; return function() return esperar(future) end`,
+  "browser-await-alias-test",
+);
+assert.equal(aliasAwaitCallback.taskable, true);
+const aliasTask = aliasAwaitHost.dispatchCallback(aliasAwaitCallback, []);
+assert.ok(aliasTask && aliasAwaitHost.isTaskHandle(aliasTask));
+resolveAliasFuture([43n]);
+await new Promise((resolve) => setImmediate(resolve));
+assert.equal(aliasAwaitHost.taskStatus(aliasTask)[0], "completed");
+assert.deepEqual(aliasAwaitHost.taskResult(aliasTask), [43n]);
+
+const helperAwaitHost = new BrowserInterpreter({}, true);
+let resolveHelperFuture;
+helperAwaitHost.globals.rawset("future", helperAwaitHost.createFuture(new Promise((resolve) => {
+  resolveHelperFuture = resolve;
+})));
+const [helperAwaitCallback] = helperAwaitHost.loadChunk(
+  `local function esperar() return task.await(future) end; return function() return esperar() end`,
+  "browser-await-helper-test",
+);
+assert.equal(helperAwaitCallback.taskable, true);
+const helperTask = helperAwaitHost.dispatchCallback(helperAwaitCallback, []);
+assert.ok(helperTask && helperAwaitHost.isTaskHandle(helperTask));
+resolveHelperFuture([44n]);
+await new Promise((resolve) => setImmediate(resolve));
+assert.equal(helperAwaitHost.taskStatus(helperTask)[0], "completed");
+assert.deepEqual(helperAwaitHost.taskResult(helperTask), [44n]);
+
+const branchHost = new BrowserInterpreter({}, true);
+branchHost.globals.rawset("branchRan", false);
+const [branchCallback] = branchHost.loadChunk(
+  `local function maybeWait() if false then task.await(nil) end; branchRan = true end; return function() maybeWait() end`,
+  "browser-sync-await-branch-test",
+);
+assert.equal(branchCallback.taskable, true);
+const branchTask = branchHost.dispatchCallback(branchCallback, []);
+assert.ok(branchTask && branchHost.isTaskHandle(branchTask));
+assert.equal(branchHost.taskStatus(branchTask)[0], "completed");
+assert.equal(branchHost.globals.rawget("branchRan"), true);
+
+const localAliasHost = new BrowserInterpreter({}, true);
+let resolveLocalAliasFuture;
+localAliasHost.globals.rawset("future", localAliasHost.createFuture(new Promise((resolve) => {
+  resolveLocalAliasFuture = resolve;
+})));
+const [localAliasCallback] = localAliasHost.loadChunk(
+  `return function() local esperar = task.await; return esperar(future) end`,
+  "browser-local-await-alias-test",
+);
+assert.equal(localAliasCallback.taskable, true);
+const localAliasTask = localAliasHost.dispatchCallback(localAliasCallback, []);
+assert.ok(localAliasTask && localAliasHost.isTaskHandle(localAliasTask));
+resolveLocalAliasFuture([45n]);
+await new Promise((resolve) => setImmediate(resolve));
+assert.equal(localAliasHost.taskStatus(localAliasTask)[0], "completed");
+assert.deepEqual(localAliasHost.taskResult(localAliasTask), [45n]);
+
+const [yieldBrowserCallback] = browserTaskHost.loadChunk(
+  `return function() coroutine.yield() end`,
+  "browser-yield-callback-test",
+);
+assert.equal(yieldBrowserCallback.taskable, false);
+
+const inheritedEnvHost = new BrowserInterpreter({}, true);
+inheritedEnvHost.env = Object.assign(Object.create({ inherited: "oculto" }), { propia: "visible" });
+const [envPropertiesAreOwn] = inheritedEnvHost.loadChunk(
+  `return os.getenv("inherited") == nil and os.getenv("constructor") == nil and os.getenv("toString") == nil and os.getenv("__proto__") == nil and os.getenv("propia") == "visible"`,
+  "browser-getenv-own-properties-test",
+);
+assert.equal(envPropertiesAreOwn, true);
 
 const backing = new Map([["docs/hello.txt", "hola desde VFS"]]);
 const vfs = {

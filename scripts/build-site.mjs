@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { Interpreter } from "../src/interp.ts";
+import { Interpreter } from "../src/interpServer.ts";
 import { fromBytes } from "../src/lexer.ts";
 
 /**

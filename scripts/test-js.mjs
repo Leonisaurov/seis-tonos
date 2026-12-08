@@ -15,15 +15,21 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { LuaHost } from "../src/luaHost.ts";
 import { fromBytes } from "../src/lexer.ts";
 import { transpile, EmitError } from "../src/emit.ts";
 import { cases } from "./lua-cases.mjs";
+import { NodeDynamicLuaHost } from "./lua-compiler.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const LUAC = process.env.LUA_BIN || `${process.env.HOME}/.cache/lua/lua-5.4.7/src/lua`;
 const haveLua = fs.existsSync(LUAC);
 const tmp = path.join(root, "test-results", "js");
+const fixtures = Object.fromEntries(
+  ["loadfile.lua", "dofile.lua"].map((name) => [
+    `scripts/fixtures/${name}`,
+    fs.readFileSync(path.join(root, "scripts", "fixtures", name), "utf8"),
+  ]),
+);
 fs.rmSync(tmp, { recursive: true, force: true });
 fs.mkdirSync(tmp, { recursive: true });
 
@@ -48,14 +54,14 @@ let counter = 0;
 async function runCompiled(source) {
   let js;
   try {
-    js = transpile(source, { chunkName: "stdin" });
+    js = transpile(source, { chunkName: "stdin", dynamicCompile: true });
   } catch (err) {
     if (err instanceof EmitError) return { refused: true, error: err.message };
     throw err;
   }
   const file = path.join(tmp, `case-${counter++}.mjs`);
   fs.writeFileSync(file, js);
-  const host = new LuaHost();
+  const host = new NodeDynamicLuaHost({ files: fixtures });
   host.maxSteps = 8_000_000;
   host.currentSource = "stdin";
   host.maxMillis = 5_000;

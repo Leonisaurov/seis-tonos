@@ -30,8 +30,8 @@ import path from "node:path";
 
 export class BundleError extends Error {}
 
-/** Cabecera de cada módulo dentro del bundle. `scripts/check-lua.mjs` la busca literal. */
-export const header = (id) => `/* ---------- ${id} ---------- */`;
+/** Cabecera compacta de cada módulo; `scripts/check-lua.mjs` comprueba su presencia. */
+export const header = (id) => `/* ${id} */`;
 
 /** `rt/luaHost.js` → `mod_rt_luaHost`: el nombre de su objeto dentro del bundle. */
 export const holder = (id) => "mod_" + id.replace(/\.js$/, "").replace(/[^A-Za-z0-9]+/g, "_");
@@ -334,6 +334,32 @@ export function bundle({ modules, entry, banner = "", recorta = null }) {
         throw new BundleError(`${mod.id}: exporta «${e.local}» y no lo encuentra: no lo declara ni le llega de ningún import`);
       }
     }
+  }
+
+  const usados = new Map([...parsed.keys()].map((id) => [id, new Set()]));
+  for (const mod of parsed.values()) {
+    for (const imp of mod.imports) {
+      const target = parsed.get(resolveId(mod.id, imp.from));
+      for (const spec of imp.specs) usados.get(target.id).add(spec.name);
+    }
+  }
+  let propagados;
+  do {
+    propagados = false;
+    for (const mod of parsed.values()) {
+      for (const exp of mod.exports) {
+        if (!exp.from || !usados.get(mod.id).has(exp.name)) continue;
+        const target = parsed.get(resolveId(mod.id, exp.from));
+        const nombres = usados.get(target.id);
+        if (!nombres.has(exp.local)) {
+          nombres.add(exp.local);
+          propagados = true;
+        }
+      }
+    }
+  } while (propagados);
+  for (const [id, mod] of parsed) {
+    mod.exports = mod.exports.filter((exp) => usados.get(id).has(exp.name));
   }
 
   // Orden de dependencias, con los círculos a la vista.

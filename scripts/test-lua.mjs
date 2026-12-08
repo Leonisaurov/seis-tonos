@@ -9,13 +9,19 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { Interpreter, LuaError } from "../src/interp.ts";
+import { Interpreter, LuaError } from "../src/interpServer.ts";
 import { fromBytes } from "../src/lexer.ts";
 import { cases } from "./lua-cases.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const LUAC = process.env.LUA_BIN || `${process.env.HOME}/.cache/lua/lua-5.4.7/src/lua`;
 const haveLua = fs.existsSync(LUAC);
+const fixtures = Object.fromEntries(
+  ["loadfile.lua", "dofile.lua"].map((name) => [
+    `scripts/fixtures/${name}`,
+    fs.readFileSync(path.join(root, "scripts", "fixtures", name), "utf8"),
+  ]),
+);
 
 function runReference(source) {
   try {
@@ -33,7 +39,7 @@ function runReference(source) {
 }
 
 function runOurs(source) {
-  const I = new Interpreter();
+  const I = new Interpreter({ files: fixtures });
   I.maxSteps = 8_000_000;
   try {
     I.loadChunk(source, "stdin");

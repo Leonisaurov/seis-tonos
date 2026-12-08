@@ -11,9 +11,8 @@
  *  - Se guarda el espacio cuando los dos tokens no pueden ir pegados:
  *    `let x`, `a + +b`, `a - -b`, `a / /re/` (pegado sale un comentario),
  *    `1 .toString()`, `typeof/re/.test(s)`.
- *  - Se guarda el salto de línea sólo donde cambia el programa: delante de
- *    `(`/`[`/plantilla/`++`/`--` tras algo que puede cerrar sentencia (el
- *    clásico `return\n(x)`), y tras `return`/`throw`/`break`/`continue`.
+ *  - Se conserva la frontera de línea cuando puede iniciar otra sentencia,
+ *    y tras palabras con restricción de salto (`return`, `yield`, `async`, etc.).
  *  - Los números pasan a la forma más corta que vuelve a dar el mismo valor
  *    (`0.05` → `.05`, `1.0` → `1`); si no round-trea, se deja el original.
  *  - Las cadenas eligen la comilla que cuesta menos escapes.
@@ -39,7 +38,7 @@ import { tokenizeJs } from "../src/jsLexer.ts";
 
 const raiz = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-const PALABRAS_SALTO = new Set(["return", "throw", "break", "continue"]);
+const PALABRAS_SALTO = new Set(["return", "throw", "break", "continue", "yield", "async"]);
 const CIERRA = new Set([")", "]", "}", "++", "--"]);
 
 function puedeTerminar(t) {
@@ -48,6 +47,11 @@ function puedeTerminar(t) {
   if (t.k === "name" || t.k === "keyword") return true;
   if (t.k === "punct") return CIERRA.has(t.raw);
   return false;
+}
+
+function puedeEmpezarSentencia(t) {
+  if (["name", "keyword", "num", "bigint", "str", "tmpl", "regex"].includes(t.k)) return true;
+  return t.k === "punct" && ["{", "!", "~"].includes(t.raw);
 }
 
 function empiezaConTexto(texto) {
@@ -62,6 +66,7 @@ function necesitaEspacio(anterior, actual) {
   if ((a === "+" || a === "-") && (b === a || b === "++" || b === "--")) return true;
   if (a === "/" && (b.startsWith("/") || b.startsWith("*"))) return true;
   if (a === "<" && b.startsWith("!--")) return true;
+  if (a === "?" && actual.k === "num" && textoDe(actual).startsWith(".")) return true;
   if (anterior.k === "num" && b === ".") return true;
   if (actual.k === "regex" && (anterior.k === "keyword" || empiezaConTexto(a))) return true;
   return false;
@@ -76,6 +81,7 @@ function hayQueGuardarSalto(anterior, actual) {
   if (actual.k === "tmpl") return true;
   if (PALABRAS_SALTO.has(anterior.raw)) return true;
   if (anterior.k === "punct" && (anterior.raw === "++" || anterior.raw === "--")) return true;
+  if (puedeEmpezarSentencia(actual)) return true;
   return false;
 }
 
@@ -169,6 +175,19 @@ export function renombrarLocales(codigo) {
   collect(source);
   if (dynamicScope) return codigo;
 
+  const frequencies = new Map();
+  const countReferences = (node) => {
+    if (ts.isIdentifier(node)) {
+      const parent = node.parent;
+      const symbol = ts.isShorthandPropertyAssignment(parent)
+        ? checker.getShorthandAssignmentValueSymbol(parent)
+        : checker.getSymbolAtLocation(node);
+      if (symbols.has(symbol)) frequencies.set(symbol, (frequencies.get(symbol) ?? 0) + 1);
+    }
+    ts.forEachChild(node, countReferences);
+  };
+  countReferences(source);
+
   const renamed = new Map();
   const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$";
   const candidateAt = (index) => {
@@ -190,7 +209,8 @@ export function renombrarLocales(codigo) {
       for (const [symbol, short] of renamed) if (symbols.get(symbol)?.scope === p) taken.add(short);
     }
     const entries = [...(groups.get(scope)?.entries() ?? [])]
-      .sort((a, b) => b[1].name.length - a[1].name.length || a[1].pos - b[1].pos);
+      .sort((a, b) => (frequencies.get(b[0]) ?? 0) - (frequencies.get(a[0]) ?? 0) ||
+        b[1].name.length - a[1].name.length || a[1].pos - b[1].pos);
     let index = 0;
     for (const [symbol, info] of entries) {
       let short = null;
@@ -258,20 +278,37 @@ function minificarTokens(codigo) {
 }
 
 export function minificar(codigo) {
-  return minificarTokens(renombrarLocales(codigo));
+  const mangleado = renombrarLocales(codigo);
+  const minificado = minificarTokens(mangleado);
+  const original = huellasTokens(mangleado);
+  const resultado = huellasTokens(minificado);
+  if (original.length !== resultado.length || original.some((token, i) => token !== resultado[i])) {
+    let indice = 0;
+    while (indice < original.length && original[indice] === resultado[indice]) indice++;
+    throw new Error(
+      `la huella de tokens cambió en ${indice}: ${JSON.stringify(original.slice(Math.max(0, indice - 2), indice + 3))} → ` +
+        JSON.stringify(resultado.slice(Math.max(0, indice - 2), indice + 3)),
+    );
+  }
+  return minificado;
 }
 
 /** Huella de tokens: dos fuentes con la misma huella son el mismo programa. */
+function huellasTokens(codigo) {
+  const tokens = tokenizeJs(codigo).filter((t) => t.k !== "eof");
+  return tokens.map((t, i) => {
+    const saltoAsi = i > 0 && hayQueGuardarSalto(tokens[i - 1], t) ? "asi:" : "";
+    if (t.k === "num") return `${saltoAsi}num:${t.n}`;
+    if (t.k === "str") return `${saltoAsi}str:${t.s}`;
+    if (t.k === "tmpl") {
+      return `${saltoAsi}tmpl:${JSON.stringify(t.parts?.map((p) => (p.t === "str" ? p.s : p.toks.map((x) => x.raw).join(" "))))}`;
+    }
+    return `${saltoAsi}${t.k}:${t.raw}`;
+  });
+}
+
 function huella(codigo) {
-  return tokenizeJs(codigo)
-    .filter((t) => t.k !== "eof")
-    .map((t) => {
-      if (t.k === "num") return `num:${t.n}`;
-      if (t.k === "str") return `str:${t.s}`;
-      if (t.k === "tmpl") return `tmpl:${JSON.stringify(t.parts?.map((p) => (p.t === "str" ? p.s : p.toks.map((x) => x.raw).join(" "))))}`;
-      return `${t.k}:${t.raw}`;
-    })
-    .join(" ");
+  return huellasTokens(codigo).join(" ");
 }
 
 function ejecutaEnVm(codigo) {
