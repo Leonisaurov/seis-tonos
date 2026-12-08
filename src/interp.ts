@@ -11,9 +11,10 @@
  * `LuaHost`: sin analizador ni generadores, y con la pila nativa de JS.
  */
 
-import { LuaError, toBytes } from "./lexer.ts";
-import { parse } from "./parser.ts";
-import type { Expr, Stat } from "./parser.ts";
+import { LuaError, fromBytes, toBytes } from "./lexer.ts";
+import { freeVariables, parse } from "./parser.ts";
+import type { Expr, ExprFunc, Stat } from "./parser.ts";
+import { analizarCesiones } from "./emitYield.ts";
 import {
   type LuaFunction,
   type LuaValue,
@@ -22,6 +23,7 @@ import {
   intVal,
   isInteger,
   isTable,
+  type LuaUpvalue,
   MAX_INT,
   MIN_INT,
 } from "./luaValues.ts";
@@ -33,12 +35,76 @@ import {
   toBigInt,
   rawCompare,
   type Gen,
+  type LuaConsole,
 } from "./luaHost.ts";
 
 export { LuaError, LuaExit, LuaHost } from "./luaHost.ts";
 export { LuaTable, LuaThread, Scope } from "./luaValues.ts";
 export type { LuaValue, LuaFunction, ThreadStatus } from "./luaValues.ts";
 export type { Gen };
+export type { LuaConsole } from "./luaHost.ts";
+
+/** Consola síncrona para procesos Node: `print`/`io.write` van a stdout/stderr. */
+export function createNodeConsole(): LuaConsole {
+  type NodeProcess = {
+    stdout: { write(text: string): void };
+    stderr: { write(text: string): void };
+    getBuiltinModule(name: string): unknown;
+  };
+  type NodeFs = {
+    readSync(fd: number, buffer: Uint8Array, offset: number, length: number, position: number | null): number;
+  };
+  const proc = (globalThis as typeof globalThis & { process?: NodeProcess }).process;
+  if (!proc) throw new LuaError("createNodeConsole requiere Node.js");
+  const readSync = (proc.getBuiltinModule("fs") as NodeFs).readSync;
+  const buffer = new Uint8Array(1024);
+  const decoder = new TextDecoder();
+  let pending = "";
+  let eof = false;
+  return {
+    write(text, stream) {
+      (stream === "stderr" ? proc.stderr : proc.stdout).write(fromBytes(text));
+    },
+    readLine(prompt) {
+      if (prompt) proc.stderr.write(fromBytes(prompt));
+      while (true) {
+        const end = pending.indexOf("\n");
+        if (end >= 0) {
+          const line = pending.slice(0, end).replace(/\r$/, "");
+          pending = pending.slice(end + 1);
+          return toBytes(line);
+        }
+        if (eof) {
+          if (!pending) return null;
+          const line = pending.replace(/\r$/, "");
+          pending = "";
+          return toBytes(line);
+        }
+        const length = readSync(0, buffer, 0, buffer.length, null);
+        if (length === 0) {
+          pending += decoder.decode();
+          eof = true;
+        } else {
+          pending += decoder.decode(buffer.subarray(0, length), { stream: true });
+        }
+      }
+    },
+    readAll() {
+      while (!eof) {
+        const length = readSync(0, buffer, 0, buffer.length, null);
+        if (length === 0) {
+          pending += decoder.decode();
+          eof = true;
+        } else {
+          pending += decoder.decode(buffer.subarray(0, length), { stream: true });
+        }
+      }
+      const contents = pending;
+      pending = "";
+      return toBytes(contents);
+    },
+  };
+}
 
 type Signal =
   | null
@@ -49,6 +115,11 @@ type Signal =
 const BREAK: Signal = { k: "break" };
 
 export class Interpreter extends LuaHost {
+  private taskableFunctions = new WeakSet<ExprFunc>();
+  override get supportsDynamicCompile(): boolean {
+    return true;
+  }
+
   /** Índice de la sentencia en curso dentro de su bloque: lo usan las
    *  `<close>` para saber qué cierra un `goto` hacia atrás. */
   private pcActual = 0;
@@ -104,6 +175,7 @@ export class Interpreter extends LuaHost {
   *runStats(stats: Stat[], sc: Scope): Gen<Signal> {
     let pc = 0;
     while (pc < stats.length) {
+      this.setActiveScope(sc);
       this.pcActual = pc;
       const sig = yield* this.exec(stats[pc], sc);
       if (sig) {
@@ -167,6 +239,7 @@ export class Interpreter extends LuaHost {
   *runStatsIn(stats: Stat[], sc: Scope): Gen<Signal> {
     let pc = 0;
     while (pc < stats.length) {
+      this.setActiveScope(sc);
       this.pcActual = pc;
       const sig = yield* this.exec(stats[pc], sc);
       if (sig) {
@@ -188,7 +261,7 @@ export class Interpreter extends LuaHost {
 
   *exec(s: Stat, sc: Scope): Gen<Signal> {
     this.tick();
-    if ("line" in s && s.line) this.currentLine = s.line;
+    if ("line" in s && s.line) this.setCurrentLine(s.line);
     switch (s.k) {
       case "local": {
         const values = s.exprs.length ? yield* this.evalList(s.exprs, sc) : [];
@@ -485,12 +558,33 @@ export class Interpreter extends LuaHost {
   }
 
   makeClosure(f: Expr & { k: "func" }, sc: Scope): LuaFunction {
+    const closure = new Scope(sc);
+    const upvalues: LuaUpvalue[] = [];
+    const libres = freeVariables(f);
+    const capture = (name: string) => {
+      const cell = sc.upvalueCell(name);
+      if (!cell) return;
+      const slot = { cell };
+      closure.upvalueBindings.set(name, slot);
+      upvalues.push({ name, slot });
+    };
+    for (const name of libres) if (sc.isLocal(name)) capture(name);
+    if (libres.some((name) => !sc.isLocal(name)) && !closure.upvalueBindings.has("_ENV")) {
+      capture("_ENV");
+    }
     return {
       kind: "lua",
       params: f.params,
       vararg: f.vararg,
       body: f.body,
-      closure: sc,
+      closure,
+      source: this.currentSource,
+      line: f.line,
+      lastLineDefined: f.lastLine,
+      nparams: f.params.length,
+      nups: upvalues.length,
+      upvalues,
+      taskable: this.taskableFunctions.has(f),
       id: ++this.tableSeq,
       name: "?",
     };
@@ -502,6 +596,12 @@ export class Interpreter extends LuaHost {
   /** El walk-AST: ejecuta el cuerpo de una función Lua interpretada. */
   *runLua(fn: LuaFunction, args: LuaValue[]): Gen<LuaValue[]> {
     const scope = new Scope(fn.closure ?? this.rootScope);
+    const frame = this.frames[this.frames.length - 1];
+    if (frame) {
+      frame.localsScope = scope;
+      frame.activeScope = scope;
+      frame.varargs = fn.vararg ? args.slice(fn.params?.length ?? 0) : [];
+    }
     const params = fn.params ?? [];
     for (let i = 0; i < params.length; i++) scope.declare(params[i], args[i] ?? null);
     if (fn.vararg) scope.varargs = args.slice(params.length);
@@ -525,6 +625,14 @@ export class Interpreter extends LuaHost {
     }
   }
 
+  override evaluateDebug(source: string): void {
+    this.loadChunk(source, "=debug");
+  }
+
+  override hasDebugEvaluator(): boolean {
+    return true;
+  }
+
   *runChunk(source: string, chunkName = "=(chunk)"): Gen<LuaValue[]> {
     const fn = this.compile(source, chunkName);
     this.beginRun();
@@ -542,6 +650,9 @@ export class Interpreter extends LuaHost {
         throw new LuaError(`${chunkName}:${line}: ${err.message}`, line);
       }
       throw err;
+    }
+    if (source.includes("task")) {
+      for (const fn of analizarCesiones(ast).taskables) this.taskableFunctions.add(fn);
     }
     return {
       kind: "lua",

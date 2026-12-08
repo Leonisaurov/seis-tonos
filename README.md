@@ -52,7 +52,7 @@ src/parser.ts      analizador sintáctico
 src/luaHost.ts     el mundo de valores: tablas, metatablas, operadores, stdlib
 src/interp.ts      intérprete de árbol sobre el host, con dofile y corrutinas
 src/emit.ts        traductor de Lua a JavaScript
-src/emitYield.ts   análisis de alcanzabilidad de `coroutine.yield` para ese traductor
+src/emitYield.ts   análisis de cesión de coroutines y esperas gestionadas
 src/domLib.ts      puente de DOM, temporizadores, audio y localStorage
 src/boot.ts        arranca los programas traducidos en el navegador
 
@@ -77,9 +77,89 @@ Y hay **dos traductores**, no uno. `src/emit.ts` va de Lua a JavaScript (es el
 que produce el paquete de la página); `src/jsToLua.ts` va de JavaScript a Lua, sobre
 el prelude `lua/jsrt.lua`, para que un proyecto escrito en JavaScript pueda pasarse a
 Lua y trabajarse desde ahí. Los dos se niegan ante lo que no saben traducir exacto:
-`emit.ts` traduce el lenguaje entero —incluidos `goto`, `<close>` y `coroutine`— y
-sólo rechaza `load`/`require`; el inverso rechaza `async`, `function*`,
+`emit.ts` incluye `goto` con destinos múltiples, `<close>` y corrutinas (también
+`coroutine.yield` obtenido desde `_G` o un alias); conserva locales y cierres al
+reentrar en etiquetas y rechaza saltos que entrarían en el ámbito de un local,
+como hace Lua. La cesión se propaga también por metamétodos invocados por la VM
+(`__index`, `__newindex`, `__call`, `__pairs`, operadores y `<close>`). El análisis
+separa esa cesión estándar de `coroutine.yield` de la capacidad `task.await`, que
+se propaga por funciones llamadoras y marca callbacks para el scheduler web;
+`__tostring` se rechaza si puede ceder, porque Lua lo llama en una frontera C no cedente.
+En el paquete del navegador rechaza `load`, `loadfile` y `dofile`, porque no incluye un
+compilador para código fuente recibido en tiempo de ejecución. `require` y
+`package.preload` sí funcionan para módulos registrados por el programa; no se buscan
+archivos ni módulos nativos. El inverso rechaza `async`, `function*`,
 `import`, regex o `this` fuera de método, siempre con la línea y una salida sugerida.
+El host acepta capas combinables y aisladas del disco real: `files` para memoria inicial; `vfs`
+para lectura/escritura síncrona; `loader(path)` para una fuente síncrona de solo lectura;
+`asyncLoader(path)` para una fuente asíncrona; y `remote: { baseUrl, fetcher? }` para HTTP(S) bajo
+demanda. Se consultan en orden: fuentes síncronas (`files` → `vfs` → `loader`), luego
+`asyncLoader` y `remote`; las lecturas asíncronas se guardan en la capa de memoria. Una URL remota
+no se descarga hasta pedirla y una misma ruta pendiente comparte la petición. `io.open` conserva
+la semántica síncrona: ve archivos ya disponibles, pero nunca hace `fetch` implícito. Para leer
+remoto, usa la extensión `io.openAsync(path, "r", function(file, err) ... end)`; tras el callback,
+el archivo ofrece los métodos Lua normales (`read`, `lines`, `close`). También se puede omitir el
+callback y esperar el Future opaco: `local file, err = task.await(io.openAsync(path, "r"))`. El modo
+`"a"` carga el contenido remoto existente antes de añadir; una ruta ausente devuelve
+`nil, mensaje, 2`, y un fallo de lectura rechaza el Future. La forma callback sigue siendo
+compatible; obtiene un presupuesto nuevo y, si el callback falla, se informa en
+`host.warnings`/`stderr` sin llamarlo otra vez. También se puede precargar explícitamente con
+`fetchLuaFiles("https://host/ruta/", ["mod.lua"], fetcher)` y pasar el mapa como `files`. Las
+fuentes personalizadas (`files`, `vfs`, `loader`, `asyncLoader`) usan cadenas de bytes Lua;
+convierte texto JavaScript con `toBytes` de `src/lexer.ts`. Las respuestas HTTP y la precarga
+convierten UTF-8 automáticamente. La fuente `remote` respeta CORS, omite credenciales, rechaza
+redirects y confina la petición al origen y prefijo configurados; `web.fetch` es la capacidad web
+general y no hereda ese confinamiento salvo que `allow` lo imponga. `os.remove` y
+`os.rename` operan sobre el espacio virtual; `os.execute`, el acceso al entorno real y los módulos
+C no están disponibles. `math.random`/`randomseed` reproducen el generador de Lua 5.4
+para semillas explícitas; `collectgarbage` conserva el estado y modo lógico, pero no controla el
+recolector del motor JavaScript.
+
+### Asincronía web
+
+Las promesas JavaScript no se exponen a Lua. `task.spawn(fn, ...)` inicia una tarea gestionada y
+devuelve un handle `userdata`; `task.await(future)` suspende esa tarea y entrega los valores Lua
+del Future. El código puede conservar el estilo secuencial:
+
+```lua
+local handle = task.spawn(function()
+  local response = task.await(web.fetch("/api/datos"))
+  local body = task.await(response:text())
+  print(body)
+end)
+```
+
+`task.status(handle)` informa `running`, `waiting`, `completed`, `failed` o `cancelled` (y el error
+si falló); `task.result(handle)` devuelve los valores de retorno o `nil, error`, y
+`task.cancel(handle)` cancela una tarea pendiente. Los rechazos se inyectan como errores Lua, por
+lo que `pcall` puede capturarlos y los cierres `<close>` se ejecutan al fallar o cancelar. Los
+presupuestos de tiempo/pasos se renuevan al reanudar; `host.steps` permanece acumulado.
+
+`web.fetch(url, options)` devuelve un Future de respuesta opaca. La respuesta expone `status`,
+`ok`, `url`, `:text()` y `:bytes()`. Un HTTP 404/503 es una respuesta normal; errores de red y CORS
+rechazan la espera. El navegador sigue aplicando CORS, las credenciales se omiten, los redirects
+se rechazan por defecto y `task.cancel` aborta la petición cuando `AbortController` está disponible.
+El host puede desactivar la capacidad con `web = false` o configurarla con
+`web = { fetcher, allow, allowRedirects }` en `LuaHost`/`boot`; `allow(url, init)` es una política
+adicional, no un bypass de CORS. Las funciones que usan `task.await` pueden ser callbacks de
+`dom.on`, `dom.ready` y `timer.after`/`every`/`frame`; los callbacks ordinarios conservan la ruta
+síncrona. `coroutine.resume` y `coroutine.yield` mantienen su semántica estándar: un `yield` manual
+no se convierte en una espera web, y `task.await` sólo funciona dentro de una tarea gestionada.
+
+`debug` soporta `getinfo`, `getlocal`/`setlocal`, operaciones de upvalue, metatablas, registry,
+`traceback`, hooks por hilo (`call`, `return`, `line`, `count`) y userdata con uservalues. El hook
+`count` cuenta pasos del host, no instrucciones de bytecode Lua. `debug.debug()` funciona en el
+intérprete con `createNodeConsole()` y, en navegador, con `readLine` y `evaluate` configurados;
+el paquete traducido no incluye compilador Lua dinámico. `debug.setcstacklimit` ajusta el límite
+de profundidad del host. La instrumentación de frames activos se emite cuando el chunk usa
+`debug`; el paquete fijo del sitio la desactiva.
+
+`print` y `io.write` escriben al buffer `host.out` y al adaptador opcional `LuaConsole.write`;
+`boot()` conecta por defecto `stdout` a `console.log` y `stderr` a `console.error`. En Node,
+`new Interpreter({ console: createNodeConsole() })` conecta también la entrada síncrona de
+`debug.debug()` a stdin. En navegador se puede pasar `boot(programs, { host: { remote, console } })`;
+la salida tiene valores por defecto, pero ejecutar líneas Lua requiere que `console.evaluate`
+proporcione explícitamente un evaluador, porque el paquete web no incluye el compilador.
 La prueba del inverso (`npm run test:j2l`) ejecuta cada caso con Node y el Lua
 traducido con el **binario oficial** de Lua 5.4, y compara byte a byte: eso comprueba
 a la vez la semántica y que el generado sea Lua estándar.
@@ -127,13 +207,15 @@ npm run site:js    # con el Lua traducido
 ## Probar
 
 ```bash
-npm run test:lua   # 228 casos diferenciales contra el Lua 5.4 oficial (13 omitidas)
-npm run test:js    # los mismos casos, traducidos a JavaScript (223/223)
-npm run test:dom   # el puente de DOM contra un DOM de juguete, sin navegador
+npm run test:lua   # 265 casos contra Lua 5.4: 244 correctos y 21 omitidos declarados
+npm run test:js    # 260 traducciones con salida idéntica (5 rechazos declarados)
+npm run test:vfs   # fuentes sync/async, HTTP bajo demanda, consola y userdata
+npm run test:dom   # DOM de juguete, callbacks/timers awaitables y los client/*.lua
 npm run test:jsrt  # el prelude `J`: los mismos programas, en Node y en Lua
 npm run test:j2l   # 36 casos JS → Lua (rechazos comprobados + salida idéntica)
 npm run fuzz:j2l   # fuzzador diferencial JS → Lua (semilla, delta-debugging)
 npm run test:page  # Chromium real, con gestos que el navegador acepta
+npm run test:async-page # CDP real: red local, CORS, callbacks awaitables y cancelación
 npm run audit      # maquetación y contraste: 3 páginas × 4 anchos × 2 temas
 npm run check-audio  # la onda de los 67 WAV: clics, cortes de bucle, silencios
 npm run check      # todas las suites sin navegador (~20 s)
@@ -148,15 +230,15 @@ falta compilado (`cd ~/.cache/lua/lua-5.4.7 && make linux`) o con `LUA_BIN=/usr/
 `client/`, la prueba lo dice con el número medido y el tope, no dentro de un mes
 en el dedo de alguien. Los topes están a ~5× sobre lo medido.
 
-`test:page` es el único que necesita un navegador: un Chromium con
-`--remote-debugging-port=9231` y el sitio servido en `8123`. Es la única forma de
-comprobar que el barrido suena, porque el navegador solo deja reproducir audio tras
-un gesto verdadero. `check-qin` (98 zonas, cero marcos) sirve para las dos
+`test:page` y `test:async-page` necesitan Chromium con `--remote-debugging-port=9231`.
+`test:page` usa el sitio servido en `8123` y comprueba gestos de audio; `test:async-page`
+levanta el sitio y una API local en orígenes distintos para comprobar suspensión,
+reanudación, CORS, eventos y cancelación de `fetch` real. `check-qin` (98 zonas, cero marcos) sirve para las dos
 variantes: sin URL sirve `site/` y detecta si es la estática o la que lleva el
 paquete.
 
-`npm run check` corre todas las suites de arriba **sin navegador** (la de la
-página es `test:page`) y comprueba el HTML de las tres páginas en los dos modos.
+`npm run check` corre las suites sin navegador (incluye `test:dom`, no incluye
+`test:page` ni `test:async-page`) y comprueba el HTML de las tres páginas en los dos modos.
 Falla si la versión estática lleva una etiqueta `<script>`, si la
 versión en vivo lleva más de una, si faltan los seis tonos o los doce contornos, si
 el paquete traducido pasa de su presupuesto, o si las dos variantes dejan de ser

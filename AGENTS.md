@@ -5,7 +5,7 @@ Sitio estático de **tres páginas escritas en Lua** (`lua/indice.lua`, `lua/pag
 `site/`: HTML, 67 WAV y, opcionalmente, el paquete JavaScript traducido. No hay servidor.
 
 - `page.lua` presta el armazón (`page.head`, `page.styles`, `page.nav`, `page.doc`) a las
-  otras dos; los módulos se cargan con `dofile` (en el navegador no hay `require`).
+  otras dos; el build carga esos módulos con `dofile`, no con el `require` de ejecución.
 - Las páginas son **planas, sin subcarpetas**: todas las rutas de audio son relativas
   (`audio/x.wav`) porque GitHub Pages sirve bajo `/seis-tonos/`. No las muevas.
 - `client/*.lua` son los programas de la página. Se traducen a JavaScript con
@@ -34,7 +34,10 @@ npm run build      # audio si falta, paquete, check-lua y site/ listo
 npm run typecheck  # tsc -p tsconfig.json (0 errores; sólo tipos)
 npm run site:js    # build-client → build-site --js
 npm run site       # variante estática sin <script>
+npm run test:vfs   # fuentes sync/async, HTTP bajo demanda, consola y userdata
 npm run check      # suites sin navegador (NO incluye check-client)
+npm run test:page  # Chromium/CDP; sitio servido en :8123 y CDP_PORT=9231
+npm run test:async-page  # Chromium/CDP; API local separada para CORS y cancelación
 npm run check:rapida  # sólo check-lua
 npm run audio      # regenera los 67 WAV (~5 min)
 npm run audio -- --si-faltan  # sólo si falta alguno (lo que hace `build`)
@@ -58,13 +61,15 @@ una está declarada en el caso, no contada a ojo.
 
 | Comando | Qué hace | Estado esperado |
 | --- | --- | --- |
-| `npm run test:lua` | intérprete (walk-AST) contra Lua 5.4 oficial | 228 casos: 215 ✓, **13 skip** (`skip: true`, sólo los corre el traductor) |
-| `npm run test:js` | los mismos casos traducidos a JS | **223/223**, y **5 rechazos declarados** con `refuse` |
+| `npm run test:lua` | intérprete (walk-AST) contra Lua 5.4 oficial | 265 casos: 244 ✓, **21 skip** (`skip: true`, sólo los corre el traductor) |
+| `npm run test:js` | los mismos casos traducidos a JS | **260/260**, y **5 rechazos declarados** con `refuse` |
+| `npm run test:vfs` | fuentes sync/async, HTTP bajo demanda, consola y userdata en ambos motores | verde |
 | `npm run test:jsrt` | prelude `lua/jsrt.lua` (`J`) en Node vs Lua | 153 casos: **150 ✓ + 3 límites documentados** |
 | `npm run test:j2l` | JS → Lua contra **Node** y el **binario** de Lua | **36/36** (12 rechazos comprobados) |
-| `npm run test:dom` | puente de DOM con DOM de juguete; corre los `client/*.lua` reales | **18/18** |
+| `npm run test:dom` | DOM de juguete, Futures, eventos y timers awaitables | **26/26** |
 | `npm run check:rapida` | HTML en los dos modos, presupuestos, CI | verde |
 | `npm run test:page` | Chromium real por CDP + sitio servido | **12 pruebas** |
+| `npm run test:async-page` | Chromium/CDP + API local en otro origen: `fetch`, CORS, eventos y abort | **16 pruebas** |
 | `node scripts/audit.mjs` | 3 páginas × 4 anchos (1280/820/390/320) × 2 temas | 0 desbordes/contrastes |
 | `npm run fuzz:j2l` | fuzzador diferencial JS → Lua | a mano; informe en `test-results/` |
 
@@ -88,9 +93,10 @@ una está declarada en el caso, no contada a ojo.
   `client.css()`, botón Sonar, botón Empezar, aviso de teclas, pie y el `disabled` de las
   zonas y notas del guqin). **Si añades un sitio más dependiente de JS, actualiza esa lista
   o `check-lua` falla.**
-- El paquete es **un archivo** (hoy 19 módulos enlazados); tope `TOPE_BYTES = 204_000` en
-  `check-lua.mjs` sobre ~167 KiB / ~38,4 KiB gzip. Para subirlo hay que decirlo en el
-  commit.
+- El paquete es **un archivo** (hoy 19 módulos enlazados); tope `TOPE_BYTES = 212_000` en
+  `check-lua.mjs` (actualmente ~192,1 KB / ~49,4 KiB gzip). El minificador renombra sólo
+  bindings locales usando símbolos del parser y el build valida equivalencia; no elevar el tope
+  como sustituto de optimizar.
 - **Cero `<iframe>`** y **98 zonas tocables** (49 × 2 maquetas) en cantonés y guqin. Cada
   zona es un `<button type="button">` con su WAV en `data-nota`; el sonido sale de
   `sound.play` (`client/barrido.lua`, `client/partitura.lua`, `client/ritmo.lua`). Sin el
@@ -175,22 +181,55 @@ una está declarada en el caso, no contada a ojo.
   `emit.ts` (AST → JS), `emitYield.ts` (procedencia de `yield`). **`parser.ts`, `interp.ts`,
   `emit.ts` no viajan al navegador**: `build-client.mjs` los tiene en `FORBIDDEN` y aborta
   si un `import` los arrastra.
-- Traduce el lenguaje entero, incluidos `goto`, `<close>` y corrutinas. Sólo rechaza
-  `load`, `loadfile`, `dofile`, `require` y `package`.
-- `goto` sólo tiene tres traducciones exactas: etiqueta al final → `LBL: { … break LBL }`;
-  salto hacia atrás → región `LBL: for(;;) { … continue LBL }`; salto hacia delante a una
-  etiqueta del medio → etiquetar la región atravesada, y rechazar si declara locales.
-- `emitYield` se apaga si el chunk no menciona `coroutine`; los `client/*.lua` no generan
-  ningún `function*`.
+- Traduce las formas del lenguaje cubiertas por el parser, incluidos `goto`, `<close>` y
+  corrutinas; rechaza `load`, `loadfile` y `dofile` en el paquete del navegador. `require` y
+  `package.preload` sí funcionan; no se pueden buscar módulos de disco ni bibliotecas C.
+- `goto`: etiqueta al final → bloque etiquetado; salto hacia atrás → región en bucle
+  etiquetado; varios destinos o direcciones mezcladas → máquina de estados con celdas
+  para preservar locales reentrados y closures. Los `<close>` se ejecutan al dejar su
+  ámbito, también si ceden. Se rechazan los saltos que entrarían en el ámbito de un local,
+  como Lua; las etiquetas sin uso no hacen nada.
+- `emitYield` rastrea `coroutine.yield` directo, vía `_G` y sus alias, y separadamente
+  `task.await` directo y sus aliases; propaga cada capacidad
+  por llamadas, `pcall`/`xpcall`, accesos y asignaciones indexadas, operadores, `__call`
+  y el cierre implícito de locales `<close>`. El emisor marca taskables aparte de `cesora`;
+  `coroutine.yield` no se convierte en `task.await`. `__tostring` que podría ceder se rechaza con nombre y línea:
+  Lua lo invoca desde una frontera C no cedente; `pairs` propaga `yield` desde `__pairs`.
 - `<close>` aplazado (medido contra el binario): un error que **huye del cuerpo** de una
   corrutina no corre ningún `__close`; quedan en `thread.closing` y los corre
   `coroutine.close` (aridad 2 la primera vez, 1 la segunda). Con `pcall` vivo en el hilo
   (`pcalls > 0`) se cierran al instante. `coroutine.wrap` sí drena en el acto.
-- Divergencia conocida y documentada: un `__close` que **cede** en la frontera de un `pcall`
-  funciona en el walk-AST pero el traducido da `attempt to yield across a C-call boundary`.
-  No se arregló; no la presentes como nueva.
-- Límites: `maxSteps = 400M`, `maxMillis = 25s` **por ejecución** (`beginRun`; cada evento y
-  temporizador llama `beginRun(4000)`), `maxDepth = 300` en el walk-AST.
+- Un `__close` que **cede** mientras un `pcall` desenrolla su bloque debe suspender la
+  corrutina; el caso diferencial vive en `scripts/lua-cases.mjs`.
+- Límites: `maxSteps = 400M`, `maxMillis = 25s` por tarea/segmento (`beginRun`; callbacks
+  de DOM y timer usan 4s al empezar y al reanudar), `maxDepth = 300` en el walk-AST.
+  `H.steps` sigue siendo acumulado y nunca se reinicia al suspender una tarea.
+- `math.random` usa el generador de Lua 5.4 y `randomseed` reproduce la secuencia para semillas
+  explícitas. `LuaHost({ files, vfs, loader, asyncLoader, remote, web })` combina capas síncronas
+  (`files` → `vfs` → `loader`) y asíncronas (`asyncLoader` → HTTP(S) `remote`); los resultados
+  asíncronos se guardan en memoria. `io.open` sigue siendo síncrono; `io.openAsync` hace la lectura
+  bajo demanda y entrega un file userdata por callback o Future si no hay callback; `"a"` carga
+  el contenido existente antes de añadir. Las fuentes personalizadas entregan cadenas de bytes Lua;
+  HTTP y la precarga convierten UTF-8. Los callbacks obtienen presupuesto nuevo; un error suyo se
+  informa en `warnings`/`stderr` sin una segunda llamada. `task.spawn` devuelve un handle userdata;
+  `task.await` sólo suspende tareas gestionadas, inyecta rechazos para `pcall` y renueva el presupuesto
+  al reanudar. `task.status`, `task.result` y `task.cancel` exponen estado, retorno/error y cancelación.
+  `web.fetch` produce una respuesta userdata con `:text()`/`:bytes()`; HTTP no exitoso sigue siendo
+  respuesta, CORS/red rechazan, credenciales se omiten, redirects se rechazan por defecto y cancelar
+  aborta el request si el host ofrece `AbortController`. `web = false` deshabilita la capacidad;
+  `web = { fetcher, allow, allowRedirects }` permite inyectar política, sin saltarse CORS.
+  Callbacks `dom.on`, `dom.ready` y timers se despachan como tareas sólo si `emitYield` detectó
+  `task.await`; callbacks síncronos conservan su ruta. `fetchLuaFiles(baseUrl, paths, fetcher)` sigue
+  disponible para precargar.
+  `os.execute` y módulos C no están disponibles;
+  `collectgarbage` solo conserva estado/modo lógico.
+- `debug` implementa metadatos de función y frame, locales activos, upvalues compartidos/unibles,
+  metatablas, traceback y hooks por hilo. Los frames compilados se instrumentan sólo si el chunk
+  usa `debug`; el build fijo los desactiva. `LuaUserdata` tiene metatabla, identidad y uservalues;
+  el puente DOM envuelve nodos reales como userdata opacos. `debug.debug` usa `LuaConsole`:
+  `createNodeConsole()` conecta stdin/stdout/stderr en Node; en navegador `boot()` conecta salida
+  a DevTools y el input/evaluador se puede configurar. El hook `count` cuenta pasos del host,
+  no bytecode; `setcstacklimit` configura el límite de profundidad del host.
 
 ## Traductor JavaScript → Lua (`src/jsToLua.ts`, prelude `lua/jsrt.lua`)
 
@@ -230,9 +269,10 @@ una está declarada en el caso, no contada a ojo.
 
 ## Minificador (`scripts/minify.mjs`)
 
-- Trabaja sobre el lexer, no con regex; no renombra. Antes de escribir exige **secuencia de
-  tokens idéntica** y **misma ejecución** en `vm`.
-- Es el default del build (hoy 249,7 KB → 162,8 KB, −34,8 %). `SEIS_TONOS_MINIFY=0` devuelve
+- Trabaja sobre el lexer y el binder de TypeScript, no con regex. Renombra sólo parámetros y
+  bindings locales, no propiedades, exports ni bindings de módulo; omite chunks con `eval` directo
+  o `with`. Exige tokens idénticos tras el renombrado y **misma ejecución** en `vm`.
+- Es el default del build; `SEIS_TONOS_MINIFY=0` devuelve
   el paquete legible (y supera el tope: es para leer, no para publicar).
 - El build es reproducible: mismo árbol ⇒ mismo `page.js` y mismo hash.
 

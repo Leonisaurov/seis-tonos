@@ -1,6 +1,6 @@
 # Auditoría de mejoras — Seis tonos
 
-Documento de trabajo del 2026-12-05. Originalmente era un inventario de solo
+Documento de trabajo iniciado el 2026-12-05 y verificado de nuevo el 2026-12-07. Originalmente era un inventario de solo
 lectura; **después se implementó** el hito 1 y buena parte del 2 y del 3. Al final
 hay una sección con lo hecho y lo que sigue abierto. Las secciones de abajo
 conservan la evidencia original para que se pueda comprobar cada cambio.
@@ -9,14 +9,18 @@ conservan la evidencia original para que se pueda comprobar cada cambio.
 
 | Comprobación | Resultado |
 | --- | --- |
-| `npm run check` (Lua 5.4 del sistema) | verde, **19 s** en esta máquina |
-| `test:lua` | 215/228, 13 omitidas declaradas |
-| `test:js` | 223/223, 5 rechazos declarados |
+| `npm run check` (Lua 5.4 oficial) | verde; 0 fallos |
+| `test:lua` | 244/265, 21 omitidas declaradas |
+| `test:js` | 260/260, 5 rechazos declarados |
+| `test:vfs` | fuentes sync/async, HTTP bajo demanda, consola y userdata; verde |
 | `test:jsrt` | 153 casos, 150 verdes + 3 límites |
 | `test:j2l` | 36/36, 12 rechazos comprobados |
-| `test:dom` | 18/18, 44 352 pasos |
-| `check-lua` | 3 páginas, 1 `<script>`, 67 WAV (8,7 MiB), bundle 166,8 KiB / 38,7 KiB gzip |
-| Git | `main` con los cambios de esta auditoría sin commitear |
+| `test:dom` | 26/26, verde |
+| `test:page` | Chromium/CDP, 12/12 |
+| `test:async-page` | Chromium/CDP, 16/16 (red local, CORS, eventos, cancelación) |
+| `typecheck` | 0 errores |
+| `check-lua` | 3 páginas, 1 `<script>`, 67 WAV, bundle 192 056 bytes / 50 581 bytes gzip |
+| Git | `main` con los cambios de esta implementación sin commitear |
 
 Lo que sigue son huecos **fuera** de ese verde: cosas que ninguna suite mira, o
 que mira de una forma que deja pasar un fallo real.
@@ -378,7 +382,7 @@ Para no repetir trabajo ni deshacer decisiones deliberadas:
 
 - **Un solo `<script defer>`**, sin JS en línea ni `on*=`, y los dos modos
   comparados byte a byte. No partirlo en módulos.
-- **Presupuestos explícitos** (204 KB de bundle, 90 WAV/12 MiB, 98 zonas
+- **Presupuestos explícitos** (212 KB de bundle, 90 WAV/12 MiB, 98 zonas
   tocables, 0 marcos). Mantenerlos; subirlos solo diciéndolo en el commit.
 - **`timer.frame` y una escritura de `--reloj` por cuadro**, no una por nota.
 - **El CSS del tablero lo aporta `ritmo.css()`** y se pasa en
@@ -486,3 +490,35 @@ Todo lo de esta lista se hizo en el mismo árbol, verificado con `npm run check`
 - **Nunca probado en un móvil real**: todo lo táctil sigue siendo emulación.
 - Los scripts de investigación (`shoot*`, `probe-*`, `measure/profile/sketch-qin`)
   siguen sin entrada npm: son herramientas de un solo uso y no las toqué.
+
+## Implementación de consola, fuentes, userdata y asincronía web (2026-12-07)
+
+- `LuaUserdata` ahora es un valor de primera clase con identidad, metatabla, `__index`, `__newindex`,
+  `__call`, `__len`, `__tostring`, igualdad y uservalues accesibles por `debug.*`. Los file handles y
+  los nodos DOM se representan como userdata opacos; la semántica HTML quedó cubierta por `test:dom`.
+- `LuaConsole` enruta `print`/`io.write` a `stdout` y `stderr`. `createNodeConsole()` conecta el
+  intérprete con stdin/stdout/stderr de Node; el arranque web usa `console.log`/`console.error` y
+  acepta adaptadores de entrada/evaluación en `boot(programs, { host })`.
+- `LuaHost` combina `files`, `vfs`, `loader`, `asyncLoader` y `remote` por orden de precedencia.
+  El fetch HTTP es bajo demanda, evita duplicar lecturas concurrentes, se limita al prefijo de URL,
+  no envía credenciales ni sigue redirecciones; `io.openAsync` permite leer y anexar tras cargar el
+  contenido previo. Convierte el UTF-8 recibido a bytes Lua y empieza el callback con un presupuesto
+  nuevo; un fallo del callback se registra sin una segunda invocación.
+- Las tareas gestionadas añaden `task.spawn`, `task.await`, consulta de estado/resultado y cancelación,
+  con Futures userdata opacos. `task.await` se propaga transitivamente sin alterar
+  `coroutine.resume`/`coroutine.yield`; errores entran por la pila Lua para `pcall`, y `<close>` se
+  ejecuta al fallar o cancelar. Cada reanudación obtiene un presupuesto nuevo sin reiniciar `H.steps`.
+- `web.fetch` es una capacidad separada y configurable (`web=false` o `fetcher`/`allow`/redirects).
+  Respuestas HTTP no exitosas siguen siendo respuestas; rechazos de red/CORS llegan a Lua. La
+  respuesta opaca expone `status`, `ok`, `url`, `:text()` y `:bytes()`; cancelar una tarea aborta el
+  request pendiente. `io.openAsync` también devuelve Future si se omite su callback legado.
+- El análisis marca como taskables sólo funciones capaces de `task.await`; `dom.on`, `dom.ready` y
+  temporizadores las despachan en tareas, mientras los callbacks ordinarios siguen síncronos. El
+  minificador acorta bindings locales con el binder de TypeScript y mantiene la ejecución validada.
+- `debug.debug()` evalúa líneas en el walk-AST de Node. En navegador necesita un `evaluate` configurado:
+  el paquete de producción no incluye parser ni compilador dinámico. `io.open` no inicia red: para
+  archivos remotos en ejecución se usa `io.openAsync` o se precargan con `fetchLuaFiles`.
+- Validación: `npm run check`, `npm run typecheck`, `npm run site:js`, `test:page` (12/12) y
+  `test:async-page` (16/16 en Chromium/CDP) pasaron. El paquete mide 192 056 bytes (50 581 bytes
+  gzip), bajo `TOPE_BYTES = 212 000`; el build mantiene la advertencia experimental habitual de Node
+  al importar TypeScript directamente.

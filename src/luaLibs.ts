@@ -4,7 +4,7 @@
 
 import { LuaError, toBytes, fromBytes, luaCCallError } from "./lexer.ts";
 import type { LuaHost } from "./luaHost.ts";
-import type { LuaFunction, LuaTable, LuaValue } from "./luaValues.ts";
+import type { LuaFunction, LuaTable, LuaUserdata, LuaValue } from "./luaValues.ts";
 import {
   LuaThread,
   MAX_INT,
@@ -13,6 +13,7 @@ import {
   isFunction,
   isInteger,
   isTable,
+  isUserdata,
   isThread,
   toBig,
 } from "./luaValues.ts";
@@ -35,6 +36,8 @@ import {
 export function installMath(I: LuaHost): LuaTable {
   const m = I.newTable();
   const put = (name: string, fn: (args: LuaValue[]) => LuaValue[]) => I.setNative(m, name, fn);
+  const randomState: [bigint, bigint, bigint, bigint] = [0n, 0xffn, 0n, 0n];
+  seedRandom(randomState, BigInt(Date.now()), BigInt(I.tableSeq));
 
   put("abs", (args) => {
     const n = checkInteger(args, 1, "abs", I);
@@ -133,25 +136,30 @@ export function installMath(I: LuaHost): LuaTable {
     return [best];
   });
   put("random", (args) => {
-    if (args.length === 0) return [Math.random()];
-    const r = Math.random();
+    if (args.length === 0) return [Number(nextRandom(randomState) >> 11n) / 2 ** 53];
+    let low: bigint;
+    let high: bigint;
     if (args.length === 1) {
-      const m = Number(checkInteger(args, 1, "random", I));
-      if (m === 0) return [intVal(BigInt(Math.floor(r * 2 ** 63)))];
-      if (m < 1) argError(1, "random", "interval is empty");
-      return [intVal(BigInt(Math.floor(r * m) + 1))];
+      high = toBigInt(checkInteger(args, 1, "random", I));
+      if (high === 0n) return [intVal(nextRandom(randomState))];
+      low = 1n;
+    } else {
+      low = toBigInt(checkInteger(args, 1, "random", I));
+      high = toBigInt(checkInteger(args, 2, "random", I));
     }
-    const lo = Number(checkInteger(args, 1, "random", I));
-    const hi = Number(checkInteger(args, 2, "random", I));
-    if (lo > hi) argError(1, "random", "interval is empty");
-    return [intVal(BigInt(Math.floor(r * (hi - lo + 1)) + lo))];
+    if (low > high) argError(1, "random", "interval is empty");
+    const range = BigInt.asUintN(64, high - low);
+    return [intVal(randomBelow(randomState, range) + low)];
   });
   put("randomseed", (args) => {
-    if (args.length >= 1 && args[0] !== null) {
-      const n = checkNumber(args, 1, "randomseed", I);
-      void n;
-    }
-    return [];
+    const seed1 = args.length === 0
+      ? BigInt(Date.now())
+      : BigInt.asUintN(64, toBigInt(checkInteger(args, 1, "randomseed", I)));
+    const seed2 = args.length >= 2 && args[1] !== null
+      ? BigInt.asUintN(64, toBigInt(checkInteger(args, 2, "randomseed", I)))
+      : args.length === 0 ? nextRandom(randomState) : 0n;
+    seedRandom(randomState, seed1, seed2);
+    return [intVal(seed1), intVal(seed2)];
   });
 
   m.rawset("pi", Math.PI);
@@ -159,6 +167,46 @@ export function installMath(I: LuaHost): LuaTable {
   m.rawset("maxinteger", intVal(MAX_INT));
   m.rawset("mininteger", intVal(MIN_INT));
   return m;
+}
+
+const MASK_64 = (1n << 64n) - 1n;
+
+function rotateLeft64(n: bigint, bits: bigint): bigint {
+  return ((n << bits) | (n >> (64n - bits))) & MASK_64;
+}
+
+function nextRandom(state: [bigint, bigint, bigint, bigint]): bigint {
+  const [s0, s1, s2, s3] = state;
+  const result = BigInt.asUintN(64, rotateLeft64(BigInt.asUintN(64, s1 * 5n), 7n) * 9n);
+  const t = BigInt.asUintN(64, s1 << 17n);
+  state[2] = s2 ^ s0;
+  state[3] = s3 ^ s1;
+  state[1] = s1 ^ state[2];
+  state[0] = s0 ^ state[3];
+  state[2] ^= t;
+  state[3] = rotateLeft64(state[3], 45n);
+  return result;
+}
+
+function seedRandom(state: [bigint, bigint, bigint, bigint], seed1: bigint, seed2: bigint): void {
+  state[0] = BigInt.asUintN(64, seed1);
+  state[1] = 0xffn;
+  state[2] = BigInt.asUintN(64, seed2);
+  state[3] = 0n;
+  for (let i = 0; i < 16; i++) nextRandom(state);
+}
+
+function randomBelow(state: [bigint, bigint, bigint, bigint], max: bigint): bigint {
+  let mask = max;
+  mask |= mask >> 1n;
+  mask |= mask >> 2n;
+  mask |= mask >> 4n;
+  mask |= mask >> 8n;
+  mask |= mask >> 16n;
+  mask |= mask >> 32n;
+  let n = nextRandom(state) & mask;
+  while (n > max) n = nextRandom(state) & mask;
+  return n;
 }
 
 function toBigInt(v: number | bigint): bigint {
@@ -238,14 +286,16 @@ export function installOS(I: LuaHost): LuaTable {
   });
 
   put("remove", (args) => {
-    checkString(args, 1, "remove", I);
-    return [null, "No such file or directory", 2];
+    const name = checkString(args, 1, "remove", I);
+    if (!I.removeFile(name)) return [null, "No such file or directory", 2];
+    return [true];
   });
 
   put("rename", (args) => {
-    checkString(args, 1, "rename", I);
-    checkString(args, 2, "rename", I);
-    return [null, "No such file or directory", 2];
+    const oldName = checkString(args, 1, "rename", I);
+    const newName = checkString(args, 2, "rename", I);
+    if (!I.renameFile(oldName, newName)) return [null, "No such file or directory", 2];
+    return [true];
   });
 
   put("tmpname", () => [toBytes("/tmp/lua_" + Math.random().toString(36).slice(2))]);
@@ -269,49 +319,300 @@ export function installOS(I: LuaHost): LuaTable {
 
 // ------------------------------------------------------------------- io
 
+interface MemoryFileState {
+  name: string;
+  data: string;
+  cursor: number;
+  readable: boolean;
+  writable: boolean;
+  append: boolean;
+  closed: boolean;
+  standard: boolean;
+  temporary?: boolean;
+}
+
 export function installIO(I: LuaHost): LuaTable {
   const io = I.newTable();
-  const write = (args: LuaValue[]): LuaValue[] => {
-    for (const a of args) {
-      if (typeof a === "string") I.out.push(a);
-      else if (typeof a === "number" || typeof a === "bigint") I.out.push(numToStr(a));
-      else throw new LuaError(`bad argument to 'write' (string expected, got ${I.typeName(a)})`);
-    }
-    return [io];
+  const states = new WeakMap<LuaUserdata, MemoryFileState>();
+  const live = (v: LuaValue, fn: string): MemoryFileState => {
+    if (!isUserdata(v) || !states.has(v)) typeArgError(1, fn, "file", v, I);
+    const state = states.get(v)!;
+    if (state.closed) throw new LuaError("attempt to use a closed file");
+    return state;
   };
-  I.setNative(io, "write", write);
+  let temporaryId = 0;
 
-  const stdout = I.newTable();
-  I.setNative(stdout, "write", write);
-  I.setNative(stdout, "read", () => [null]);
-  I.setNative(stdout, "lines", function* () {
-    return [null];
-  });
-  I.setNative(stdout, "close", () => [true]);
-  I.setNative(stdout, "flush", () => [true]);
-  I.setNative(stdout, "setvbuf", () => [true]);
-  I.setNative(stdout, "seek", () => [null, "Illegal seek"]);
-  stdout.rawset("__name", "FILE*");
+  const readFrom = (state: MemoryFileState, formats: LuaValue[]): LuaValue[] => {
+    if (state.closed) throw new LuaError("attempt to use a closed file");
+    if (!state.readable) throw new LuaError("attempt to read a file in write-only mode");
+    const specs = formats.length ? formats : ["*l"];
+    if (state.standard && state.name === "stdin" && state.cursor >= state.data.length) {
+      const first = specs[0];
+      const all = typeof first === "string" && (first === "*a" || first === "a");
+      const input = all && I.console?.readAll
+        ? I.console.readAll()
+        : I.console?.readLine?.("") ?? null;
+      if (input === null) return [null];
+      state.data = all ? input : input + "\n";
+      state.cursor = 0;
+    }
+    const readOne = (spec: LuaValue): LuaValue => {
+      if (typeof spec === "number" || typeof spec === "bigint") {
+        const amount = Number(I.toInteger(spec));
+        if (amount < 0) argError(1, "read", "invalid format");
+        if (amount === 0) return "";
+        if (state.cursor >= state.data.length) return null;
+        const result = state.data.slice(state.cursor, state.cursor + amount);
+        state.cursor += result.length;
+        return result;
+      }
+      if (typeof spec !== "string") typeArgError(1, "read", "string or number", spec, I);
+      const format = spec.startsWith("*") ? spec.slice(1) : spec;
+      if (format === "a") {
+        const result = state.data.slice(state.cursor);
+        state.cursor = state.data.length;
+        return result;
+      }
+      if (format === "l" || format === "L") {
+        if (state.cursor >= state.data.length) return null;
+        const end = state.data.indexOf("\n", state.cursor);
+        if (end < 0) {
+          const result = state.data.slice(state.cursor);
+          state.cursor = state.data.length;
+          return result;
+        }
+        const result = state.data.slice(state.cursor, end);
+        state.cursor = end + 1;
+        return format === "L" ? result + "\n" : result;
+      }
+      if (format === "n") {
+        const tail = state.data.slice(state.cursor);
+        const white = /^\s*/.exec(tail)![0].length;
+        const start = state.cursor + white;
+        const number = /^[+-]?(?:0[xX](?:[\da-fA-F]+\.?[\da-fA-F]*|\.[\da-fA-F]+)(?:[pP][+-]?\d+)?|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)/.exec(state.data.slice(start));
+        if (!number) {
+          state.cursor = start;
+          return null;
+        }
+        const value = strToNum(number[0]);
+        if (value === null) return null;
+        state.cursor = start + number[0].length;
+        return value;
+      }
+      argError(1, "read", "invalid format");
+    };
+    const values: LuaValue[] = [];
+    for (const spec of specs) {
+      const value = readOne(spec);
+      values.push(value);
+      if (value === null) break;
+    }
+    return values;
+  };
+
+  const writeTo = (state: MemoryFileState, values: LuaValue[]): LuaValue[] => {
+    if (state.closed) throw new LuaError("attempt to use a closed file");
+    if (!state.writable) throw new LuaError("attempt to write a file in read-only mode");
+    let text = "";
+    for (const value of values) {
+      if (typeof value === "string") text += value;
+      else if (typeof value === "number" || typeof value === "bigint") text += numToStr(value);
+      else throw new LuaError(`bad argument to 'write' (string expected, got ${I.typeName(value)})`);
+    }
+    if (state.standard) I.writeOutput(text, state.name === "stderr" ? "stderr" : "stdout");
+    else {
+      if (state.append) state.cursor = state.data.length;
+      state.data = state.data.slice(0, state.cursor) + text + state.data.slice(state.cursor + text.length);
+      state.cursor += text.length;
+      if (!I.writeFile(state.name, state.data)) throw new LuaError("invalid virtual file path");
+    }
+    return [];
+  };
+
+  const makeFile = (state: MemoryFileState): LuaUserdata => {
+    const file = I.newUserdata(null, 0);
+    states.set(file, state);
+    const methods = I.newTable();
+    const meta = I.newTable();
+    const close = (): LuaValue[] => {
+      if (state.closed) return [null, "attempt to use a closed file"];
+      if (state.standard) return [null, "cannot close standard file"];
+      state.closed = true;
+      if (state.temporary) I.removeFile(state.name);
+      return [true];
+    };
+    I.setNative(methods, "write", (args) => {
+      writeTo(state, args.slice(1));
+      return [file];
+    });
+    I.setNative(methods, "read", (args) => readFrom(state, args.slice(1)));
+    I.setNative(methods, "lines", (args) => [I.fn("file.lines", () => readFrom(state, args.slice(1)))]);
+    I.setNative(methods, "close", close);
+    I.setNative(methods, "flush", () => state.closed ? [null, "attempt to use a closed file"] : [true]);
+    I.setNative(methods, "setvbuf", () => state.closed ? [null, "attempt to use a closed file"] : [true]);
+    I.setNative(methods, "seek", (args) => {
+      if (state.closed) return [null, "attempt to use a closed file"];
+      const whence = args.length >= 2 && args[1] !== null ? checkString(args, 2, "seek", I) : "cur";
+      const offset = args.length >= 3 && args[2] !== null ? Number(checkInteger(args, 3, "seek", I)) : 0;
+      const base = whence === "set" ? 0 : whence === "cur" ? state.cursor : whence === "end" ? state.data.length : -1;
+      if (base < 0) return [null, "invalid option"];
+      const position = base + offset;
+      if (position < 0) return [null, "Invalid argument"];
+      state.cursor = position;
+      return [intVal(BigInt(position))];
+    });
+    meta.rawset("__name", "FILE*");
+    meta.rawset("__index", methods);
+    I.setNative(meta, "__close", () => {
+      const result = close();
+      if (result[0] === null) throw new LuaError(String(result[1] ?? "cannot close file"));
+      return [];
+    });
+    file.meta = meta;
+    return file;
+  };
+
+  const standardFile = (name: string, readable: boolean, writable: boolean) =>
+    makeFile({ name, data: "", cursor: 0, readable, writable, append: false, closed: false, standard: true });
+  const stdout = standardFile("stdout", false, true);
+  const stderr = standardFile("stderr", false, true);
+  const stdin = standardFile("stdin", true, false);
+  let currentInput = stdin;
+  let currentOutput = stdout;
+
+  const closeFile = (file: LuaValue): LuaValue[] => {
+    const state = live(file, "close");
+    if (state.standard) return [null, "cannot close standard file"];
+    state.closed = true;
+    if (state.temporary) I.removeFile(state.name);
+    return [true];
+  };
+  const writeCurrent = (args: LuaValue[]) => {
+    const state = live(currentOutput, "write");
+    writeTo(state, args);
+    return [currentOutput];
+  };
+  const openFile = (name: string, mode: string, loaded?: string | null): LuaUserdata | null => {
+    if (!/^[rwa](?:\+|b|\+b|b\+)?$/.test(mode)) return null;
+    const baseMode = mode[0];
+    const contents = loaded === undefined ? I.readFile(name) : loaded;
+    const exists = contents !== null;
+    if (baseMode === "r" && !exists) return null;
+    const readable = baseMode === "r" || mode.includes("+");
+    const writable = baseMode !== "r" || mode.includes("+");
+    const data = baseMode === "w" ? "" : contents ?? "";
+    if (baseMode === "w" && !I.writeFile(name, data)) return null;
+    const state: MemoryFileState = {
+      name, data, cursor: baseMode === "a" ? data.length : 0,
+      readable, writable, append: baseMode === "a", closed: false, standard: false,
+    };
+    return makeFile(state);
+  };
+  const iterator = (file: LuaUserdata, formats: LuaValue[]): LuaFunction => {
+    const state = live(file, "lines");
+    return I.fn("file.lines", () => readFrom(state, formats));
+  };
 
   io.rawset("stdout", stdout);
-  io.rawset("stderr", stdout);
-  io.rawset("stdin", stdout);
-  I.setNative(io, "read", () => [null]);
-  I.setNative(io, "lines", () => [null]);
-  I.setNative(io, "close", () => [true]);
-  I.setNative(io, "flush", () => [true]);
-  I.setNative(io, "open", (args) => {
-    checkString(args, 1, "open", I);
-    return [null, "No such file or directory", 2];
+  io.rawset("stderr", stderr);
+  io.rawset("stdin", stdin);
+  I.setNative(io, "write", writeCurrent);
+  I.setNative(io, "read", (args) => readFrom(live(currentInput, "read"), args));
+  I.setNative(io, "lines", (args) => {
+    const name = args.length >= 1 && args[0] !== null ? checkString(args, 1, "lines", I) : null;
+    if (name === null) return [iterator(currentInput, args)];
+    const file = openFile(name, "r");
+    if (file === null) throw new LuaError(`cannot open ${name}: No such file or directory`);
+    return [iterator(file, args.slice(1)), null, null, file];
   });
-  I.setNative(io, "output", () => [stdout]);
-  I.setNative(io, "input", () => [stdout]);
+  I.setNative(io, "close", (args) => closeFile(args[0] ?? currentOutput));
+  I.setNative(io, "flush", () => live(currentOutput, "flush").closed ? [null] : [true]);
+  I.setNative(io, "open", (args) => {
+    const name = checkString(args, 1, "open", I);
+    const mode = args.length >= 2 && args[1] !== null ? checkString(args, 2, "open", I) : "r";
+    const file = openFile(name, mode);
+    return file === null ? [null, `cannot open ${name}: No such file or directory`, 2] : [file];
+  });
+  I.setNative(io, "openAsync", (args) => {
+    const name = checkString(args, 1, "openAsync", I);
+    const mode = args.length >= 2 && args[1] !== null ? checkString(args, 2, "openAsync", I) : "r";
+    if (args.length < 3 || args[2] === null) {
+      const operation = (async (): Promise<LuaValue[]> => {
+        const contents = mode[0] === "r" || mode[0] === "a"
+          ? await I.readFileAsync(name)
+          : undefined;
+        const file = openFile(name, mode, contents);
+        return file === null
+          ? [null, `cannot open ${name}: No such file or directory`, 2]
+          : [file, null];
+      })();
+      return [I.createFuture(I.trackPending(operation))];
+    }
+    const callback = checkFunction(args, 3, "openAsync", I);
+    const operation = (async () => {
+      let callbackArgs: LuaValue[];
+      try {
+        const contents = mode[0] === "r" || mode[0] === "a"
+          ? await I.readFileAsync(name)
+          : undefined;
+        const file = openFile(name, mode, contents);
+        callbackArgs = file === null
+          ? [null, `cannot open ${name}: No such file or directory`, 2]
+          : [file, null];
+      } catch (err) {
+        callbackArgs = [null, err instanceof Error ? err.message : String(err), 2];
+      }
+      I.dispatchCallback(callback, callbackArgs, 4000, (error) => {
+        const message = fromBytes(I.stringify(error));
+        I.warnings.push(`io.openAsync callback failed: ${message}`);
+        try {
+          I.console?.write(`[lua] error in io.openAsync callback: ${message}\n`, "stderr");
+        } catch {
+          // El error original del callback no debe convertirse en otro rechazo sin manejar.
+        }
+      });
+    })().catch((err: unknown) => {
+      const message = err instanceof Error ? err.message : String(err);
+      I.warnings.push(`io.openAsync callback failed: ${message}`);
+      try {
+        I.console?.write(`[lua] error in io.openAsync callback: ${message}\n`, "stderr");
+      } catch {
+        // El error original del callback no debe convertirse en otro rechazo sin manejar.
+      }
+    });
+    I.trackPending(operation);
+    return [true];
+  });
+  const setDefault = (args: LuaValue[], kind: "input" | "output"): LuaValue[] => {
+    const previous = kind === "input" ? currentInput : currentOutput;
+    if (args.length === 0 || args[0] === null) return [previous];
+    const v = args[0];
+    let file: LuaUserdata | null;
+    if (typeof v === "string") {
+      file = openFile(v, kind === "input" ? "r" : "w");
+      if (file === null) throw new LuaError(`cannot open ${v}: No such file or directory`);
+    } else if (isUserdata(v) && states.has(v)) {
+      live(v, kind);
+      file = v;
+    } else {
+      typeArgError(1, kind, "file or string", v, I);
+    }
+    if (kind === "input") currentInput = file;
+    else currentOutput = file;
+    return [file];
+  };
+  I.setNative(io, "input", (args) => setDefault(args, "input"));
+  I.setNative(io, "output", (args) => setDefault(args, "output"));
   I.setNative(io, "popen", () => [null, "not supported"]);
-  I.setNative(io, "tmpfile", () => [null, "not supported"]);
+  I.setNative(io, "tmpfile", () => {
+    const name = `@tmp/${++temporaryId}`;
+    I.writeFile(name, "");
+    return [makeFile({ name, data: "", cursor: 0, readable: true, writable: true, append: false, closed: false, standard: false, temporary: true })];
+  });
   I.setNative(io, "type", (args) => {
     const v = args[0] ?? null;
-    if (isTable(v) && v.rawget("__name") !== null) return ["file"];
-    return [null];
+    if (!isUserdata(v) || !states.has(v)) return [null];
+    return [states.get(v)!.closed ? "closed file" : "file"];
   });
   return io;
 }
@@ -594,6 +895,28 @@ export function installCoroutine(I: LuaHost): LuaTable {
   return co;
 }
 
+export function installTask(I: LuaHost): LuaTable {
+  const task = I.newTable();
+  I.setNative(task, "spawn", (args) => [I.spawnTask(checkFunction(args, 1, "task.spawn", I), args.slice(1))]);
+  I.setNative(task, "await", function* (args) {
+    if (args.length === 0) typeArgError(1, "task.await", "future", undefined, I);
+    return yield* I.awaitFuture(args[0] ?? null);
+  });
+  I.setNative(task, "status", (args) => {
+    if (!I.isTaskHandle(args[0])) typeArgError(1, "task.status", "task", args[0], I);
+    return I.taskStatus(args[0]);
+  });
+  I.setNative(task, "result", (args) => {
+    if (!I.isTaskHandle(args[0])) typeArgError(1, "task.result", "task", args[0], I);
+    return I.taskResult(args[0]);
+  });
+  I.setNative(task, "cancel", (args) => {
+    if (!I.isTaskHandle(args[0])) typeArgError(1, "task.cancel", "task", args[0], I);
+    return [I.cancelTask(args[0])];
+  });
+  return task;
+}
+
 function* resumeThread(I: LuaHost, thread: LuaThread, args: LuaValue[]): Generator<LuaValue[], LuaValue[], LuaValue[]> {
   if (thread.status === "dead") return [false, "cannot resume dead coroutine"];
   if (thread.status === "running" || thread.status === "normal") {
@@ -653,56 +976,267 @@ export function installDebug(I: LuaHost): LuaTable {
   const put = (name: string, fn: (args: LuaValue[]) => LuaValue[]) => I.setNative(d, name, fn);
 
   put("traceback", (args) => {
-    const msg = args.length >= 1 && args[0] !== null ? I.toStr(args[0]) : "";
-    const body = I.traceback("");
-    return [(msg ? msg + "\n" : "") + body];
+    const hasThread = isThread(args[0] ?? null);
+    const thread = hasThread ? args[0] as LuaThread : I.current;
+    const offset = hasThread ? 1 : 0;
+    const msg = args[offset] === undefined || args[offset] === null ? "" : I.toStr(args[offset]);
+    const level = args[offset + 1] === undefined || args[offset + 1] === null
+      ? 1
+      : Number(checkInteger(args, offset + 2, "traceback", I));
+    return [I.traceback(msg, level, thread)];
   });
   put("getinfo", (args) => {
-    const v = args[0] ?? null;
-    const t = I.newTable();
-    if (isFunction(v)) {
-      t.rawset("what", v.kind === "native" ? "C" : "Lua");
-      t.rawset("source", v.source ?? "=[C]");
-      t.rawset("short_src", v.source ?? "[C]");
-      t.rawset("linedefined", 0);
-      t.rawset("lastlinedefined", 0);
-      t.rawset("nparams", (v.params ?? []).length);
-      t.rawset("isvararg", !!v.vararg);
-      t.rawset("name", v.name ?? null);
-      t.rawset("namewhat", "");
-      t.rawset("currentline", -1);
-      t.rawset("func", v);
+    const hasThread = isThread(args[0] ?? null);
+    const thread = hasThread ? args[0] as LuaThread : I.current;
+    const offset = hasThread ? 1 : 0;
+    const target = args[offset] ?? null;
+    const options = args.length > offset + 1 && args[offset + 1] !== null
+      ? checkString(args, offset + 2, "getinfo", I)
+      : "flnS";
+    let fn: LuaFunction;
+    let activeLine = -1;
+    let activeName: string | null = null;
+    if (isFunction(target)) {
+      fn = target;
+      const active = [...I.frames].reverse().find((frame) => frame.thread === thread && frame.fn === fn);
+      if (active) {
+        activeLine = active.currentLine;
+        activeName = active.name;
+      }
+    } else if (typeof target === "number" || typeof target === "bigint") {
+      const level = Number(I.toInteger(target));
+      if (thread !== I.current && level === 0 && thread.started && thread.status === "suspended") {
+        const coroutine = I.globals.rawget("coroutine");
+        const yieldFn = isTable(coroutine) ? coroutine.rawget("yield") : null;
+        if (!isFunction(yieldFn)) return [null];
+        fn = yieldFn;
+      } else {
+        const frame = I.activeFrame(thread !== I.current ? level - 1 : level, thread);
+        if (!frame?.fn) return [null];
+        fn = frame.fn;
+        activeLine = frame.currentLine;
+        activeName = frame.name;
+      }
+    } else {
+      return [null];
     }
+    const t = I.newTable();
+    const compiledLua = fn.kind === "lua" || fn.compiled === true;
+    if (options.includes("S")) {
+      const source = compiledLua ? luaSource(fn.source) : "=[C]";
+      t.rawset("what", compiledLua ? "Lua" : "C");
+      t.rawset("source", source);
+      t.rawset("short_src", shortSource(source));
+      t.rawset("linedefined", intVal(BigInt(compiledLua ? fn.line ?? 0 : -1)));
+      t.rawset("lastlinedefined", intVal(BigInt(compiledLua ? fn.lastLineDefined ?? fn.line ?? 0 : -1)));
+    }
+    if (options.includes("l")) t.rawset("currentline", intVal(BigInt(activeLine)));
+    if (options.includes("n")) {
+      const name = activeName && activeName !== "?" ? activeName : null;
+      t.rawset("name", name && name !== "?" ? toBytes(name) : null);
+      t.rawset("namewhat", name && name !== "?" ? "local" : "");
+    }
+    if (options.includes("u")) {
+      t.rawset("nups", intVal(BigInt(fn.nups ?? fn.upvalues?.length ?? 0)));
+      t.rawset("nparams", intVal(BigInt(compiledLua ? fn.nparams ?? fn.params?.length ?? 0 : 0)));
+      t.rawset("isvararg", compiledLua ? !!fn.vararg : true);
+    }
+    if (options.includes("f")) t.rawset("func", fn);
+    if (options.includes("t")) t.rawset("istailcall", false);
+    if (options.includes("L")) t.rawset("activelines", activeLines(I, fn));
     return [t];
   });
   put("getmetatable", (args) => {
     const meta = I.getMetatable(args[0] ?? null);
-    if (meta === null) return [null];
-    const protectedMeta = meta.rawget("__metatable");
-    return [protectedMeta !== null ? protectedMeta : meta];
+    return [meta];
   });
   put("setmetatable", (args) => {
     const v = args[0] ?? null;
-    if (!isTable(v)) typeArgError(1, "setmetatable", "table", v, I);
     const meta = args[1] ?? null;
     if (meta !== null && !isTable(meta)) typeArgError(2, "setmetatable", "nil or table", meta, I);
-    if (v.meta && v.meta.rawget("__metatable") !== null) {
-      throw new LuaError("cannot change a protected metatable");
-    }
-    v.meta = meta as LuaTable | null;
+    I.setDebugMetatable(v, meta as LuaTable | null);
     return [v];
   });
   put("getregistry", () => [I.registry]);
-  put("getupvalue", () => [null]);
-  put("setupvalue", () => [null]);
-  put("upvalueid", () => [null]);
-  put("upvaluejoin", () => []);
-  put("getlocal", () => [null]);
-  put("setlocal", () => [null]);
-  put("sethook", () => []);
-  put("gethook", () => [null]);
-  put("debug", () => []);
+  put("getupvalue", (args) => {
+    const fn = checkFunction(args, 1, "getupvalue", I);
+    const index = Number(checkInteger(args, 2, "getupvalue", I)) - 1;
+    const upvalue = fn.upvalues?.[index];
+    return upvalue ? [toBytes(upvalue.name), upvalue.slot.cell.value] : [null];
+  });
+  put("setupvalue", (args) => {
+    const fn = checkFunction(args, 1, "setupvalue", I);
+    const index = Number(checkInteger(args, 2, "setupvalue", I)) - 1;
+    const upvalue = fn.upvalues?.[index];
+    if (!upvalue) return [null];
+    upvalue.slot.cell.value = args[2] ?? null;
+    return [toBytes(upvalue.name)];
+  });
+  put("upvalueid", (args) => {
+    const fn = checkFunction(args, 1, "upvalueid", I);
+    const index = Number(checkInteger(args, 2, "upvalueid", I)) - 1;
+    const upvalue = fn.upvalues?.[index];
+    return upvalue ? [upvalue.slot.cell.identity as LuaValue] : [null];
+  });
+  put("upvaluejoin", (args) => {
+    const first = checkFunction(args, 1, "upvaluejoin", I);
+    const firstIndex = Number(checkInteger(args, 2, "upvaluejoin", I)) - 1;
+    const second = checkFunction(args, 3, "upvaluejoin", I);
+    const secondIndex = Number(checkInteger(args, 4, "upvaluejoin", I)) - 1;
+    const a = first.upvalues?.[firstIndex];
+    const b = second.upvalues?.[secondIndex];
+    if (!a || !b) throw new LuaError("invalid upvalue index");
+    a.slot.cell = b.slot.cell;
+    return [];
+  });
+  put("getlocal", (args) => {
+    const hasThread = isThread(args[0] ?? null);
+    const thread = hasThread ? args[0] as LuaThread : I.current;
+    const offset = hasThread ? 1 : 0;
+    const target = args[offset] ?? null;
+    const index = Number(checkInteger(args, offset + 2, "getlocal", I));
+    if (isFunction(target)) {
+      if (index < 1 || index > (target.params?.length ?? 0)) return [null];
+      return [toBytes(target.params![index - 1])];
+    }
+    if (typeof target !== "number" && typeof target !== "bigint") return [null];
+    const level = Number(I.toInteger(target));
+    if (thread !== I.current && level === 0) return [null];
+    const frame = I.activeFrame(thread !== I.current ? level - 1 : level, thread);
+    if (!frame) return [null];
+    if (index < 0) {
+      const vi = -index - 1;
+      const value = frame.varargs?.[vi];
+      return value === undefined ? [null] : ["(*vararg)", value];
+    }
+    const local = I.activeLocals(level, thread)[index - 1];
+    return local ? [toBytes(local.name), local.get()] : [null];
+  });
+  put("setlocal", (args) => {
+    const hasThread = isThread(args[0] ?? null);
+    const thread = hasThread ? args[0] as LuaThread : I.current;
+    const offset = hasThread ? 1 : 0;
+    const target = args[offset] ?? null;
+    if (typeof target !== "number" && typeof target !== "bigint") return [null];
+    const level = Number(I.toInteger(target));
+    const index = Number(checkInteger(args, offset + 2, "setlocal", I));
+    if (thread !== I.current && level === 0) return [null];
+    const frame = I.activeFrame(thread !== I.current ? level - 1 : level, thread);
+    if (!frame) return [null];
+    if (index < 0) {
+      const vi = -index - 1;
+      if (!frame.varargs || vi >= frame.varargs.length) return [null];
+      frame.varargs[vi] = args[offset + 2] ?? null;
+      return ["(*vararg)"];
+    }
+    const local = I.activeLocals(level, thread)[index - 1];
+    if (!local) return [null];
+    local.set(args[offset + 2] ?? null);
+    return [toBytes(local.name)];
+  });
+  put("sethook", (args) => {
+    const offset = isThread(args[0] ?? null) ? 1 : 0;
+    const thread = offset ? args[0] as LuaThread : I.current;
+    const hook = args[offset] ?? null;
+    if (hook === null) {
+      thread.debugHook = null;
+      thread.debugHookMask = "";
+      thread.debugHookCount = 0;
+      thread.debugHookTicks = 0;
+      return [];
+    }
+    const fn = checkFunction([hook], 1, "sethook", I);
+    const mask = args[offset + 1] === undefined || args[offset + 1] === null
+      ? ""
+      : checkString(args, offset + 2, "sethook", I);
+    const count = args[offset + 2] === undefined || args[offset + 2] === null
+      ? 0
+      : Number(checkInteger(args, offset + 3, "sethook", I));
+    if (count < 0 || !Number.isSafeInteger(count)) argError(offset + 3, "sethook", "count cannot be negative");
+    thread.debugHook = fn;
+    thread.debugHookMask = mask;
+    thread.debugHookCount = count;
+    thread.debugHookTicks = 0;
+    return [];
+  });
+  put("gethook", (args) => {
+    const thread = isThread(args[0] ?? null) ? args[0] as LuaThread : I.current;
+    return thread.debugHook
+      ? [thread.debugHook, thread.debugHookMask, intVal(BigInt(thread.debugHookCount))]
+      : [null, "", 0n];
+  });
+  put("getuservalue", (args) => {
+    const value = args[0] ?? null;
+    if (!isUserdata(value)) typeArgError(1, "getuservalue", "userdata", value, I);
+    const index = args[1] === undefined || args[1] === null
+      ? 1
+      : Number(checkInteger(args, 2, "getuservalue", I));
+    return [index < 1 || index > value.uservalues.length ? null : value.uservalues[index - 1]];
+  });
+  put("setuservalue", (args) => {
+    const value = args[0] ?? null;
+    if (!isUserdata(value)) typeArgError(1, "setuservalue", "userdata", value, I);
+    const index = args[2] === undefined || args[2] === null
+      ? 1
+      : Number(checkInteger(args, 3, "setuservalue", I));
+    if (index < 1 || index > value.uservalues.length) return [null];
+    value.uservalues[index - 1] = args[1] ?? null;
+    return [value];
+  });
+  put("setcstacklimit", (args) => {
+    const limit = Number(checkInteger(args, 1, "setcstacklimit", I));
+    if (limit < 1 || !Number.isSafeInteger(limit)) argError(1, "setcstacklimit", "invalid C stack limit");
+    const previous = I.maxDepth;
+    I.maxDepth = limit;
+    return [intVal(BigInt(previous))];
+  });
+  put("debug", () => {
+    const console = I.console;
+    if (!console?.readLine || !I.hasDebugEvaluator()) {
+      throw new LuaError("debug.debug is unavailable without an interactive Lua console");
+    }
+    console.write("Entering interactive mode (type 'continue' to resume).\n", "stderr");
+    while (true) {
+      const line = console.readLine("lua> ");
+      if (line === null || line === "continue" || line === "cont") break;
+      try {
+        I.evaluateDebug(line);
+      } catch (err) {
+        console.write(`${err instanceof Error ? err.message : String(err)}\n`, "stderr");
+      }
+    }
+    return [];
+  });
   return d;
+}
+
+function luaSource(source: string | undefined): string {
+  if (source === undefined) return "=(unknown)";
+  return source.startsWith("=") || source.startsWith("@") ? source : `=${source}`;
+}
+
+function shortSource(source: string): string {
+  const short = source.startsWith("=") || source.startsWith("@") ? source.slice(1) : source;
+  return short.length <= 60 ? short : `...${short.slice(-57)}`;
+}
+
+function activeLines(I: LuaHost, fn: LuaFunction): LuaTable {
+  const lines = I.newTable();
+  const found = new Set<number>(fn.activeLines ?? []);
+  const visit = (stats: unknown): void => {
+    if (!Array.isArray(stats)) return;
+    for (const raw of stats) {
+      if (typeof raw !== "object" || raw === null) continue;
+      const stat = raw as { line?: number; body?: unknown; branches?: { body: unknown }[]; orelse?: unknown };
+      if (typeof stat.line === "number" && stat.line > 0) found.add(stat.line);
+      visit(stat.body);
+      stat.branches?.forEach((branch) => visit(branch.body));
+      visit(stat.orelse);
+    }
+  };
+  visit(fn.body);
+  for (const line of found) lines.rawset(BigInt(line), true);
+  return lines;
 }
 
 // ------------------------------------------------------------- fechas

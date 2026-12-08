@@ -9,13 +9,18 @@
  */
 
 import { LuaHost } from "./luaHost.ts";
+import type { LuaConsole, LuaHostOptions } from "./luaHost.ts";
 import { installDom } from "./domLib.ts";
-import { fromBytes } from "./lexer.ts";
+import { fromBytes, toBytes } from "./lexer.ts";
 import type { LuaValue } from "./luaValues.ts";
 
 export interface Program {
   name: string;
   main: (H: LuaHost, args: LuaValue[]) => unknown;
+}
+
+export interface BootOptions {
+  host?: LuaHostOptions;
 }
 
 export interface BootInfo {
@@ -26,9 +31,10 @@ export interface BootInfo {
   host: LuaHost;
 }
 
-export function boot(programs: Program[]): BootInfo {
+export function boot(programs: Program[], options: BootOptions = {}): BootInfo {
   const t0 = performance.now();
-  const H = new LuaHost();
+  const hostConsole = { ...browserConsole(), ...options.host?.console };
+  const H = new LuaHost({ ...options.host, console: hostConsole });
   H.currentSource = "página";
   try {
     installDom(H);
@@ -46,11 +52,7 @@ export function boot(programs: Program[]): BootInfo {
       errors.push({ name: program.name, message });
       console.error(`[lua] el programa «${program.name}» falló: ${message}`);
     }
-    // En la página no hay terminal: lo que Lua imprime va a la consola.
-    if (H.out.length) {
-      console.log(fromBytes(H.out.join("")));
-      H.out = [];
-    }
+    H.out = [];
   }
 
   const info: BootInfo = {
@@ -67,6 +69,20 @@ export function boot(programs: Program[]): BootInfo {
       (errors.length ? `, ${errors.length} con error` : ""),
   );
   return info;
+}
+
+function browserConsole(): LuaConsole {
+  return {
+    write(text, stream) {
+      const target = stream === "stderr" ? globalThis.console.error : globalThis.console.log;
+      target.call(globalThis.console, fromBytes(text));
+    },
+    readLine(prompt) {
+      const ask = (globalThis as typeof globalThis & { prompt?: (message?: string) => string | null }).prompt;
+      const line = ask?.(prompt) ?? null;
+      return line === null ? null : toBytes(line);
+    },
+  };
 }
 
 /**

@@ -5,7 +5,7 @@
 
 import { LuaError } from "./lexer.ts";
 import type { LuaHost } from "./luaHost.ts";
-import type { LuaValue } from "./luaValues.ts";
+import type { LuaFunction, LuaValue } from "./luaValues.ts";
 import { isTable, LuaTable, isInteger } from "./luaValues.ts";
 import { strToNum } from "./luaNum.ts";
 
@@ -84,9 +84,9 @@ export function optTable(args: LuaValue[], n: number, fn: string, I: LuaHost): L
   return checkTable(args, n, fn, I);
 }
 
-export function checkFunction(args: LuaValue[], n: number, fn: string, I: LuaHost): LuaValue {
+export function checkFunction(args: LuaValue[], n: number, fn: string, I: LuaHost): LuaFunction {
   const v = n <= args.length ? args[n - 1] : undefined;
-  if (typeof v === "object" && v !== null && "kind" in (v as object)) return v;
+  if (typeof v === "object" && v !== null && "kind" in (v as object)) return v as LuaFunction;
   return typeArgError(n, fn, "function", v, I);
 }
 

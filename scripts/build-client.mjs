@@ -7,7 +7,8 @@
  * Antes el paquete era un árbol de módulos ESM (`page.js` + `rt/*.js` +
  * `app/*.js`) y el navegador resolvía los `import` a pedazos: 18 peticiones para
  * arrancar. Ahora es un script clásico con una IIFE por módulo en orden de
- * dependencias, servido en una petición, sin minificar: se puede leer.
+ * dependencias, servido en una petición. Los cuerpos se recortan y los bindings
+ * privados se compactan sin tocar propiedades, exports ni cabeceras de módulo.
  *
  * Lo que NO va al navegador a propósito: `parser.ts` (el analizador) y
  * `interp.ts` (el walk-AST). El programa ya viene traducido; si algún día
@@ -83,7 +84,7 @@ if (fs.existsSync(clientDir)) {
     const source = fs.readFileSync(path.join(clientDir, name), "utf8");
     let js;
     try {
-      js = transpile(source, { chunkName: name });
+      js = transpile(source, { chunkName: name, debugFrames: false });
     } catch (err) {
       if (err instanceof EmitError) {
         die(`${name}: ${err.message}${err.line ? ` (línea ${err.line})` : ""}`);
@@ -209,6 +210,7 @@ function banner(modulos) {
 
 let enlazado;
 let sinRecortar = 0;
+let renombrarLocales;
 try {
   // El recorte se pasa al enlazado como `recorta` para que lo aplique **cuerpo a
   // cuerpo y después de analizar cada módulo**: las cabeceras (`/* -----
@@ -219,7 +221,9 @@ try {
   // forma original y con el texto pegado dice «no entiende el final de
   // import {LuaHost}from...». Los dos fallos salieron al hacer esto minificado por
   // defecto, y ambos fallan ruidosamente: así debe ser.
-  const { minificar } = await import("./minify.mjs");
+  const minificador = await import("./minify.mjs");
+  const { minificar } = minificador;
+  renombrarLocales = minificador.renombrarLocales;
   const recorta = process.env.SEIS_TONOS_MINIFY === "0" ? null : minificar;
   enlazado = bundle({ modules, entry: ENTRY, banner: banner(modules.size), recorta });
   // Para decir cuánto ahorró el recorte se enlaza una segunda vez sin él. Cuesta un
@@ -237,6 +241,7 @@ try {
   throw err;
 }
 let { code } = enlazado;
+if (process.env.SEIS_TONOS_MINIFY !== "0") code = renombrarLocales(code);
 const { order } = enlazado;
 if (enlazado.sobrantes.length) {
   die(`el enlazado deja módulos fuera del bundle: ${enlazado.sobrantes.join(", ")} (ninguno los importa)`);
@@ -302,15 +307,14 @@ fs.rmSync(outDir, { recursive: true, force: true });
 fs.mkdirSync(outDir, { recursive: true });
 const destino = path.join(outDir, "page.js");
 /**
- * El paquete sale **recortado** por defecto: `scripts/minify.mjs` lo hace sobre su
- * propio lexer y no sobre expresiones regulares. Hoy ronda 250 KiB → ~163 KiB, y
- * ese margen es lo que permite seguir añadiendo programas de Lua a la página sin
- * tocar el tope (`TOPE_BYTES = 204_000` en `scripts/check-lua.mjs`).
+ * El paquete sale **recortado** por defecto: `scripts/minify.mjs` usa su lexer y
+ * el binder de TypeScript, no reemplazos de texto. Conserva propiedades y
+ * cabeceras, y queda bajo el tope de 212 KB (`TOPE_BYTES` en `scripts/check-lua.mjs`).
  *
  * `SEIS_TONOS_MINIFY=0` lo devuelve legible, que es lo que quieres cuando tienes
  * que leer lo que se mandó al navegador. En los dos casos es UN archivo: se
- * recortan los cuerpos antes de enlazar (ver el comentario de arriba), no el
- * bundle hecho.
+ * recortan los cuerpos antes de enlazar y se renombran sólo bindings privados
+ * después, conservando las cabeceras que comprueba `check-lua`.
  */
 fs.writeFileSync(destino, code);
 const bytes = Buffer.byteLength(code);

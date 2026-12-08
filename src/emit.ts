@@ -9,47 +9,44 @@
  *
  * Qué se traduce y qué no:
  *
- * - Se traduce el lenguaje entero, `repeat ... until`, `<const>` y `<close>`
- *   incluidos. El traductor se niega con un mensaje claro cuando no hay
- *   traducción exacta: no emite nada aproximado.
+ * - Se traducen las formas que cubre el parser, incluidos `repeat ... until`,
+ *   `<const>` y `<close>`. Las formas sin una traducción exacta se rechazan con
+ *   un mensaje claro: no se emite una aproximación silenciosa.
  * - `<close>` sale con `try` + `catch` + `finally` sobre el bloque que declara la
  *   variable, en orden inverso de declaración y pasando a `__close` el error en
  *   vuelo (`nil` si la salida fue normal), como `luaD_closeprotected`: si
  *   `__close` falla, su error sustituye al que había. Salir por `return`,
  *   `break`, `goto` o excepción cierra lo que corresponda, y `goto` hacia atrás
  *   cierra la región en cada vuelta porque la lista vive dentro del bucle.
- * - `goto` y `::etiqueta::` salen en las tres formas que tienen traducción
- *   directa a JavaScript: etiqueta al final del bloque (bloque etiquetado y
- *   `break`, que es el `::continue::` de siempre), salto hacia atrás
- *   (`LBL: for(;;) { ... break; }` con `continue LBL`) y salto hacia delante a
- *   una etiqueta del medio, que envuelve sólo la región atravesada y exige que
- *   no declare locales: es la misma condición que pone Lua, un salto no puede
- *   entrar en el ámbito de un local. Dos etiquetas objetivo en un mismo bloque, o
- *   saltos mezclados hacia delante y hacia atrás a la misma, se rechazan con su
- *   línea y una salida sugerida.
+ * - Las etiquetas sin uso son sentencias vacías. `goto` usa bloques etiquetados
+ *   para destinos al final, bucles etiquetados para saltos hacia atrás y una
+ *   máquina de estados para varios destinos o direcciones mezcladas. Las celdas
+ *   preservan la identidad de locales reentrados y closures; los `<close>` se
+ *   ejecutan al dejar su ámbito, también si ceden. Se rechazan los saltos que
+ *   entrarían en el ámbito de un local, igual que hace Lua.
  * - La semántica de los valores es la del servidor, compartida por
  *   `luaHost.ts` (enteros `bigint`, flotantes `number`, cadenas de bytes,
  *   tablas con parte array y hash, metamétodos, `nil` = `null`). No hay dos
  *   implementaciones que puedan separarse.
- * - `coroutine` se traduce: `emitYield.ts` analiza qué funciones pueden llegar a
- *   `coroutine.yield`; ésas salen como `function*` de JavaScript con cada
- *   llamada del camino delegada con `yield*`. Lo que cede por un sitio que el
- *   análisis no puede sostener (una función que puede acabar en un metamétodo)
- *   se rechaza con nombre y línea.
- * - `load`, `loadfile`, `dofile`, `require` y `package` no pueden existir en una
- *   página traducida: necesitan el analizador o el walk-AST. El traductor lo
- *   detecta al leer el nombre y falla antes de emitir.
+ * - `coroutine.yield`, incluido por `_G` o un alias, se propaga por funciones,
+ *   `pcall`/`xpcall` y cierres `<close>`: la ruta cedente sale como generadores
+ *   con llamadas delegadas mediante `yield*`. Los contextos no sostenibles se
+ *   rechazan con nombre y línea.
+ * - `load`, `loadfile` y `dofile` necesitan compilar fuente en tiempo de
+ *   ejecución, algo que el paquete del navegador no incluye. `require` y
+ *   `package.preload` sí funcionan para módulos registrados por el programa;
+ *   los buscadores de archivos y módulos C no están disponibles en la página.
  *
  * El archivo generado define `export function main(H, args)`.
  */
 
-import { parse, type Expr, type Stat, type ExprFunc } from "./parser.ts";
+import { freeVariables, parse, type Expr, type Stat, type ExprFunc } from "./parser.ts";
 import { LuaError } from "./lexer.ts";
 import { analizarCesiones, CesionRechazo, type Cesiones } from "./emitYield.ts";
 
 /** Nombres que sólo funcionan en el servidor. */
 const NEEDS_SERVER = new Set([
-  "load", "loadfile", "dofile", "require", "package",
+  "load", "loadfile", "dofile",
 ]);
 
 const RESERVED = new Set([
@@ -111,6 +108,7 @@ interface FnCtx {
 
 export interface EmitOptions {
   chunkName?: string;
+  debugFrames?: boolean;
 }
 
 /** Bloque de sentencias durante el análisis de `goto`. */
@@ -123,7 +121,7 @@ interface Bloque {
 }
 
 /**
- * Envoltorio JS de la región de un bloque que un `goto` atraviesa.
+ * Traducción de los destinos de `goto` dentro de un bloque.
  *
  *  · `end`   — la etiqueta es lo último del bloque: se etiqueta el bloque entero
  *    y el salto es `break` (el `::continue::` de toda la vida);
@@ -131,6 +129,8 @@ interface Bloque {
  *    un `for(;;)` etiquetado y el salto es `continue`;
  *  · `skip`  — el salto va hacia delante a una etiqueta del medio: se etiqueta
  *    sólo la región [salto, etiqueta), que no puede declarar locales.
+ *  · `machine` — varios destinos o direcciones mezcladas: un `switch` mantiene
+ *    el contador de programa y celdas preservan los ámbitos reentrados.
  */
 interface Plan {
   nombre: string;
@@ -139,7 +139,21 @@ interface Plan {
   idx: number;
   /** Índice desde el que hay que envolver (`skip`). */
   desde: number;
-  modo: "again" | "end" | "skip";
+  modo: "again" | "end" | "skip" | "machine";
+  pc?: string;
+  prefijo?: number;
+  salto?: string;
+  origen?: string;
+}
+
+interface MaquinaGoto {
+  js: string;
+  lista: Stat[];
+  cierres: string | null;
+  cierresLocales: { indice: number; id: string }[];
+  salto: string;
+  origen: string;
+  caso: string | null;
 }
 
 /** Los cuerpos de sentencias que el análisis tiene que recorrer (sin bajar a
@@ -164,6 +178,18 @@ function cuerposDe(s: Stat): Stat[][] {
   }
 }
 
+function lineasFuncion(stats: Stat[]): number[] {
+  const lines = new Set<number>();
+  const visit = (body: Stat[]) => {
+    for (const stat of body) {
+      if ("line" in stat && stat.line > 0) lines.add(stat.line);
+      cuerposDe(stat).forEach(visit);
+    }
+  };
+  visit(stats);
+  return [...lines].sort((a, b) => a - b);
+}
+
 class Translator {
   private lines: string[] = [];
   private ind = 0;
@@ -171,6 +197,14 @@ class Translator {
   private scopes: Map<string, string>[] = [];
   /** Identificadores ya repartidos: uno por variable, sin sombras. */
   private used = new Set<string>();
+  /** Lista del chunk principal; allí una etiqueta final no sale del ámbito local. */
+  private chunkRoot: Stat[] | null = null;
+  /** Identificadores que guardan una celda Lua en los bloques de `goto`. */
+  private celdas = new Set<string>();
+  /** Identificadores que son slots de upvalue, no celdas locales directas. */
+  private upvalueSlots = new Set<string>();
+  /** Variables locales preasignadas al compilar una máquina de estados. */
+  private idsMaquina: Map<Stat, string[]> | null = null;
   /** Locales `<const>`: asignarles es el error de Lua, no un TypeError de JS. */
   private consts = new Set<string>();
 
@@ -182,13 +216,33 @@ class Translator {
   private cesora = false;
   /** Pila de listas `<close>` de los bloques JS en curso. */
   private cierres: string[] = [];
+  private chunkName: string;
+  private debugFrames: boolean;
+  private localScopeStart = 0;
+  /** Slot de `_ENV` que resuelve los globales en el cuerpo actual. */
+  private envSlotExpr = "H.globalEnvSlot";
 
-  constructor(ces: Cesiones) {
+  constructor(ces: Cesiones, chunkName: string, debugFrames: boolean, envSlotExpr = "H.globalEnvSlot") {
     this.ces = ces;
+    this.chunkName = chunkName;
+    this.debugFrames = debugFrames;
+    this.envSlotExpr = envSlotExpr;
   }
 
   /** A qué envoltorio salta cada `goto` concreto. */
-  private saltos = new Map<Stat, { js: string; modo: Plan["modo"] }>();
+  private saltos = new Map<
+    Stat,
+    {
+      js: string;
+      modo: Plan["modo"];
+      pc?: string;
+      destino?: number;
+      origen?: number;
+      salto?: string;
+      origenActual?: string;
+    }
+  >();
+  private maquinas: MaquinaGoto[] = [];
   /** Objetivos de `goto` por bloque, calculados en el análisis. */
   private objetivos = new Map<
     Stat[],
@@ -245,17 +299,41 @@ class Translator {
     return null;
   }
 
-  private bindName(name: string): string {
+  private nuevoNombre(name: string): string {
     let id = RESERVED.has(name) ? `${name}$` : name;
     while (this.used.has(id)) id += "$";
     this.used.add(id);
-    this.scopes[this.scopes.length - 1].set(name, id);
     return id;
+  }
+
+  private bindName(name: string, reservado?: string): string {
+    const id = reservado ?? this.nuevoNombre(name);
+    this.scopes[this.scopes.length - 1].set(name, id);
+    if (this.debugFrames || reservado !== undefined) this.celdas.add(id);
+    return id;
+  }
+
+  private valorLocal(id: string): string {
+    if (this.upvalueSlots.has(id)) return `${id}.cell.value`;
+    return this.celdas.has(id) ? `${id}.value` : id;
+  }
+
+  private environmentValue(): string {
+    const env = this.lookup("_ENV");
+    return env !== null ? this.valorLocal(env) : `${this.envSlotExpr}.cell.value`;
   }
 
   private guard(s: { line?: number } | Stat): void {
     const line = (s as { line?: number }).line;
-    if (line) this.emit(`H.at(${line}); H.tick();`);
+    if (line && this.debugFrames) {
+      const locals = this.scopes.slice(this.localScopeStart).flatMap((scope) =>
+        [...scope].map(([name, id]) => {
+          const value = this.valorLocal(id);
+          return `{ name: ${jsString(name)}, get: () => ${value}, set: (v) => { ${value} = v; } }`;
+        }),
+      );
+      this.emit(`H.at(${line}, () => [${locals.join(", ")}]); H.tick();`);
+    } else if (line) this.emit(`H.at(${line}); H.tick();`);
     else this.emit("H.tick();");
   }
 
@@ -304,7 +382,8 @@ class Translator {
         const previo = previos.find((o) => o.nombre === s.label);
         const salto = { stat: s, despues: desde > idx, desde };
         if (previo) previo.saltos.push(salto);
-        else this.objetivos.set(destino.lista, [{ nombre: s.label, idx, saltos: [salto] }]);
+        else previos.push({ nombre: s.label, idx, saltos: [salto] });
+        this.objetivos.set(destino.lista, previos);
         continue;
       }
       const cuerpos = cuerposDe(s);
@@ -314,16 +393,15 @@ class Translator {
   }
 
   /**
-   * Envoltorios JS para un bloque con etiquetas objetivo. Lua permite saltar a
-   * cualquier etiqueta visible; JS no tiene `goto`, pero las dos posiciones que
-   * se usan de verdad sí tienen traducción exacta:
+   * Planes de traducción para etiquetas objetivo. Los casos estructurales
+   * simples usan:
    *
    *   · etiqueta al FINAL del bloque  ->  `LBL: { ... }` y el salto es `break LBL`;
    *   · etiqueta al PRINCIPIO          ->  `LBL: for (;;) { ... break; }` y el
    *     salto es `continue LBL`, que es el bucle a mano de toda la vida.
    *
-   * Cualquier otra posición se rechaza con nombre y línea: el traductor no
-   * inventa una aproximación que se parezca pero no signifique lo mismo.
+   * Los bloques con varios destinos usan la máquina de estados, sin mover
+   * declaraciones locales fuera de su ámbito.
    */
   /** Índice, dentro de `destino`, del bloque propio que lo contiene. */
   private bajoBloque(b: Bloque, destino: Bloque): number {
@@ -337,22 +415,16 @@ class Translator {
     if (guardado !== undefined) return guardado;
     const objetivos = this.objetivos.get(lista);
     let plan: Plan | null = null;
-    for (const objetivo of objetivos ?? []) {
-      const haciaAdelante = objetivo.saltos.some((salto) => !salto.despues);
-      const haciaAtras = objetivo.saltos.some((salto) => salto.despues);
+    const todos = objetivos ?? [];
+    for (const objetivo of todos) {
       const alFinal = lista.slice(objetivo.idx + 1).every((x) => x.k === "label");
-      if (haciaAdelante && haciaAtras) {
-        throw new EmitError(
-          `la etiqueta '${objetivo.nombre}' recibe saltos hacia delante y hacia atrás`,
-          (lista[objetivo.idx] as { line?: number }).line ?? 0,
-        );
-      }
-      // ¿Hacia delante a una etiqueta del medio? Sólo se puede si la región
-      // atravesada no declara locales: envolverla en un bloque JS los escondería
-      // del código que viene después de la etiqueta, que en Lua sí los ve.
-      const desde = Math.min(...objetivo.saltos.map((salto) => salto.desde));
-      if (haciaAdelante && !alFinal) {
-        const region = lista.slice(desde, objetivo.idx);
+      // Lua prohíbe entrar en el ámbito de un local. Una etiqueta final queda
+      // fuera del ámbito local en bloques anidados y funciones, pero no en el
+      // bloque raíz del chunk.
+      if (alFinal && lista !== this.chunkRoot) continue;
+      for (const salto of objetivo.saltos) {
+        if (salto.despues) continue;
+        const region = lista.slice(salto.desde, objetivo.idx);
         if (region.some((x) => x.k === "local")) {
           throw new EmitError(
             `el salto a '${objetivo.nombre}' cruza un local de la región (${region
@@ -363,23 +435,70 @@ class Translator {
           );
         }
       }
-      const modo: Plan["modo"] = alFinal && !haciaAtras ? "end" : haciaAdelante ? "skip" : "again";
-      if (plan !== null) {
+    }
+    const maquina = todos.length > 1 || todos.some((objetivo) => {
+      const adelante = objetivo.saltos.some((salto) => !salto.despues);
+      const atras = objetivo.saltos.some((salto) => salto.despues);
+      return adelante && atras;
+    });
+    if (maquina) {
+      let prefijo = 0;
+      while (prefijo < lista.length && lista[prefijo].k === "local") prefijo++;
+      const primerObjetivo = Math.min(...todos.map((objetivo) => objetivo.idx));
+      if (todos.some((objetivo) => objetivo.idx < prefijo)) {
         throw new EmitError(
-          `el bloque tiene dos etiquetas objetivo de 'goto' ('${plan.nombre}' y '${objetivo.nombre}'): ` +
-            "el traductor sólo sabe envolver una región",
-          (lista[objetivo.idx] as { line?: number }).line ?? 0,
+          "un destino de 'goto' no puede preceder a las declaraciones locales iniciales",
+          (lista[primerObjetivo] as { line?: number }).line ?? 0,
         );
       }
+      const js = this.etiqueta("goto");
+      const pc = this.ident("pc");
+      const salto = this.ident("salto");
+      const origen = this.ident("origen");
       const nuevo: Plan = {
-        nombre: objetivo.nombre,
-        js: this.etiqueta(modo === "end" ? "fin" : modo === "skip" ? "salto" : "vez"),
-        idx: objetivo.idx,
-        desde,
-        modo,
+        nombre: todos[0].nombre,
+        js,
+        idx: primerObjetivo,
+        desde: prefijo,
+        modo: "machine",
+        pc,
+        prefijo,
+        salto,
+        origen,
       };
-      for (const salto of objetivo.saltos) this.saltos.set(salto.stat, { js: nuevo.js, modo: nuevo.modo });
+      for (const objetivo of todos) {
+        for (const salto of objetivo.saltos) {
+          this.saltos.set(salto.stat, {
+            js,
+            modo: "machine",
+            pc,
+            destino: objetivo.idx,
+            origen: salto.desde,
+            salto: nuevo.salto,
+            origenActual: nuevo.origen,
+          });
+        }
+      }
       plan = nuevo;
+    } else {
+      const objetivo = todos[0];
+      if (objetivo) {
+        const haciaAdelante = objetivo.saltos.some((salto) => !salto.despues);
+        const haciaAtras = objetivo.saltos.some((salto) => salto.despues);
+        const alFinal = lista.slice(objetivo.idx + 1).every((x) => x.k === "label");
+        const modo: Plan["modo"] = alFinal && !haciaAtras ? "end" : haciaAdelante ? "skip" : "again";
+        const nuevo: Plan = {
+          nombre: objetivo.nombre,
+          js: this.etiqueta(modo === "end" ? "fin" : modo === "skip" ? "salto" : "vez"),
+          idx: objetivo.idx,
+          desde: Math.min(...objetivo.saltos.map((salto) => salto.desde)),
+          modo,
+        };
+        for (const salto of objetivo.saltos) {
+          this.saltos.set(salto.stat, { js: nuevo.js, modo: nuevo.modo });
+        }
+        plan = nuevo;
+      }
     }
     this.planes.set(lista, plan);
     return plan;
@@ -442,6 +561,94 @@ class Translator {
         this.emit("}");
         for (const s of lista.slice(plan.idx)) if (!comida(s)) this.stat(s);
       });
+      return;
+    }
+    if (plan.modo === "machine") {
+      const pc = plan.pc!;
+      const prefijo = plan.prefijo!;
+      const salto = plan.salto!;
+      const origen = plan.origen!;
+      const idsPrevios = this.idsMaquina;
+      const idsMaquina = new Map<Stat, string[]>();
+      const cierresLocales: { indice: number; id: string }[] = [];
+      for (const s of lista.slice(prefijo)) {
+        if (s.k === "local") {
+          const ids = s.names.map((name) => this.nuevoNombre(name));
+          idsMaquina.set(s, ids);
+          if (s.attribs.includes("close") && ids[0] !== undefined) {
+            cierresLocales.push({ indice: lista.indexOf(s), id: ids[0] });
+          }
+        }
+      }
+      this.idsMaquina = idsMaquina;
+      this.conCierres(lista, () => {
+        const maquina: MaquinaGoto = {
+          js: plan.js,
+          lista,
+          cierres: cierresLocales.length ? this.cierres[this.cierres.length - 1] ?? null : null,
+          cierresLocales,
+          salto,
+          origen,
+          caso: null,
+        };
+        this.maquinas.push(maquina);
+        for (const s of lista.slice(0, prefijo)) this.stat(s);
+        const celdas = [...idsMaquina.values()].flat();
+        if (celdas.length) this.emit(`let ${celdas.join(", ")};`);
+        this.emit(`let ${pc} = ${prefijo}, ${salto} = false, ${origen} = -1;`);
+        this.emit(`${plan.js}: for (;;) {`);
+        this.ind++;
+        this.emit("H.tick();");
+        this.emit(`switch (${pc}) {`);
+        this.ind++;
+        for (let i = prefijo; i < lista.length; i++) {
+          const caso = this.etiqueta("caso");
+          maquina.caso = caso;
+          this.emit(`case ${i}: {`);
+          this.ind++;
+          this.emit(`${caso}: {`);
+          this.ind++;
+          this.stat(lista[i]);
+          this.ind--;
+          this.emit("}");
+          this.emit(`if (${salto}) {`);
+          this.ind++;
+          this.emit(`${salto} = false;`);
+          for (const cierre of [...cierresLocales].sort((a, b) => b.indice - a.indice)) {
+            if (!maquina.cierres) continue;
+            this.emit(`if (${origen} > ${cierre.indice} && ${pc} <= ${cierre.indice}) {`);
+            this.ind++;
+            const error = this.temp();
+            const cierra = this.cesora
+              ? `yield* H.closeListG([${cierre.id}.value], null)`
+              : `H.closeList([${cierre.id}.value], null)`;
+            this.emit(`${error} = ${cierra};`);
+            this.emit(
+              `${maquina.cierres}.splice(${maquina.cierres}.indexOf(${cierre.id}.value), 1);`,
+            );
+            this.emit(`if (${error} !== null) throw ${error};`);
+            this.ind--;
+            this.emit("}");
+          }
+          this.ind--;
+          this.emit("} else {");
+          this.ind++;
+          this.emit(`${pc} = ${i + 1};`);
+          this.ind--;
+          this.emit("}");
+          this.emit(`continue ${plan.js};`);
+          this.ind--;
+          this.emit("}");
+          maquina.caso = null;
+        }
+        this.emit(`default: break ${plan.js};`);
+        this.ind--;
+        this.emit("}");
+        this.ind--;
+        this.emit("}");
+        this.maquinas.pop();
+      });
+      this.idsMaquina = idsPrevios;
       return;
     }
     // `again`: lo de antes de la etiqueta vive en el ámbito del bloque; la
@@ -541,6 +748,7 @@ class Translator {
 
   /** Cuerpo del chunk (o de una función) como lista de líneas JS. */
   program(stats: Stat[]): string {
+    this.chunkRoot = stats;
     this.analizar(stats);
     this.openScope();
     this.fns.push({ params: 0, temps: 0, ident: 0, name: "chunk" });
@@ -557,6 +765,7 @@ class Translator {
     switch (s.k) {
       case "local": {
         this.guard(s);
+        const idsMaquina = this.idsMaquina?.get(s);
         const cerrables = s.attribs.filter((a) => a === "close").length;
         if (cerrables) {
           // La traducción exacta es el `try`/`finally` del bloque, y ése se pone
@@ -575,14 +784,24 @@ class Translator {
           // `local function f() ... end`: la función debe verse a sí misma, así
           // que el nombre se declara antes de escribir el cuerpo (el walk-AST
           // lo consigue porque los ámbitos se comparten por referencia).
-          const id = this.bindName(s.names[0]);
-          this.emit(`let ${id} = ${this.expr(s.exprs[0])};`);
+          const id = this.bindName(s.names[0], idsMaquina?.[0]);
+          const fn = this.func(s.exprs[0] as ExprFunc, s.names[0]);
+          if (idsMaquina) {
+            this.emit(`${id} = { value: null, identity: {} };`);
+            this.emit(`${id}.value = ${fn};`);
+          } else if (this.debugFrames) {
+            this.emit(`let ${id} = { value: null, identity: {} };`);
+            this.emit(`${id}.value = ${fn};`);
+          } else {
+            this.emit(`let ${id} = null;`);
+            this.emit(`${id} = ${fn};`);
+          }
           return;
         }
         const arr = this.temp();
         this.emit(`${arr} = ${this.values(s.exprs)};`);
         for (let i = 0; i < s.names.length; i++) {
-          const id = this.bindName(s.names[i]);
+          const id = this.bindName(s.names[i], idsMaquina?.[i]);
           if (s.attribs[i] === "close") {
             const lista = this.cierres[this.cierres.length - 1];
             if (lista === undefined) {
@@ -591,17 +810,36 @@ class Translator {
             // En 5.4 una `<close>` es de sólo lectura (el compilador la trata
             // como `<const>`) y el valor tiene que ser cerrable aquí mismo.
             this.consts.add(id);
-            this.emit(
-              `const ${id} = H.closable(${arr}[0] ?? null, ${jsString(s.names[i])});`,
-            );
-            this.emit(`${lista}.push(${id});`);
+            const value = `H.closable(${arr}[0] ?? null, ${jsString(s.names[i])})`;
+            if (idsMaquina) {
+              this.emit(`${id} = { value: ${value}, identity: {} };`);
+              this.emit(`${lista}.push(${id}.value);`);
+            } else if (this.debugFrames) {
+              this.emit(`const ${id} = { value: ${value}, identity: {} };`);
+              this.emit(`${lista}.push(${id}.value);`);
+            } else {
+              this.emit(`const ${id} = ${value};`);
+              this.emit(`${lista}.push(${id});`);
+            }
             continue;
           }
           if (s.attribs[i] === "const") {
             this.consts.add(id);
-            this.emit(`const ${id} = ${arr}[${i}] ?? null;`);
+            this.emit(
+              idsMaquina
+                ? `${id} = { value: ${arr}[${i}] ?? null, identity: {} };`
+                : this.debugFrames
+                  ? `const ${id} = { value: ${arr}[${i}] ?? null, identity: {} };`
+                  : `const ${id} = ${arr}[${i}] ?? null;`,
+            );
           } else {
-            this.emit(`let ${id} = ${arr}[${i}] ?? null;`);
+            this.emit(
+              idsMaquina
+                ? `${id} = { value: ${arr}[${i}] ?? null, identity: {} };`
+                : this.debugFrames
+                  ? `let ${id} = { value: ${arr}[${i}] ?? null, identity: {} };`
+                  : `let ${id} = ${arr}[${i}] ?? null;`,
+            );
           }
         }
         return;
@@ -629,12 +867,16 @@ class Translator {
             const id = this.lookup(t.name);
             if (id !== null && this.consts.has(id)) {
               this.emit(`H.constAssign(${jsString(t.name)});`);
-            } else if (id !== null) this.emit(`${id} = ${value};`);
-            else this.emit(`H.setGlobal(${jsString(t.name)}, ${value});`);
+            } else if (id !== null) this.emit(`${this.valorLocal(id)} = ${value};`);
+            else this.emit(`H.setGlobal(${jsString(t.name)}, ${value}, ${this.environmentValue()});`);
           } else {
             const obj = slots[slot++];
             const key = slots[slot++];
-            this.emit(`H.setIndex(${obj.id}, ${key.id}, ${value});`);
+            this.emit(
+              this.cesora && this.ces.ceden.has(s)
+                ? `yield* H.setIndexG(${obj.id}, ${key.id}, ${value});`
+                : `H.setIndex(${obj.id}, ${key.id}, ${value});`,
+            );
           }
         }
         return;
@@ -649,27 +891,35 @@ class Translator {
         return;
       case "while":
         this.guard(s);
-        this.emit(`while (H.truthy(${this.expr(s.cond)})) {`);
-        this.ind++;
-        this.emit("H.tick();");
-        this.block(s.body);
-        this.ind--;
-        this.emit("}");
+        {
+          const loop = this.etiqueta("bucle");
+          this.bucles.push(loop);
+          this.emit(`${loop}: while (H.truthy(${this.expr(s.cond)})) {`);
+          this.ind++;
+          this.emit("H.tick();");
+          this.block(s.body);
+          this.ind--;
+          this.emit("}");
+          this.bucles.pop();
+        }
         return;
       case "repeat": {
         // `do { cuerpo; if condicion then break } while(true)`: el bloque del
         // `do` renueva los locales en cada vuelta y la condición los ve, que es
         // exactamente la regla de `repeat ... until`.
         this.guard(s);
-        this.emit("do {");
+        const loop = this.etiqueta("bucle");
+        this.bucles.push(loop);
+        this.emit(`${loop}: do {`);
         this.ind++;
         this.emit("H.tick();");
         this.openScope();
         this.statsConAmbito(s.body);
-        this.emit(`if (H.truthy(${this.expr(s.cond)})) break;`);
+        this.emit(`if (H.truthy(${this.expr(s.cond)})) break ${loop};`);
         this.closeScope();
         this.ind--;
         this.emit("} while (true);");
+        this.bucles.pop();
         return;
       }
       case "if": {
@@ -692,20 +942,27 @@ class Translator {
       case "fornum": {
         this.guard(s);
         const st = this.ident("s");
+        const loop = this.etiqueta("bucle");
         const step = s.step ? this.expr(s.step) : "1n";
         this.emit(
-          `for (let ${st} = H.forNew(${this.expr(s.from)}, ${this.expr(s.to)}, ${step}); ` +
+          `${loop}: for (let ${st} = H.forNew(${this.expr(s.from)}, ${this.expr(s.to)}, ${step}); ` +
             `${st} !== null; ${st} = H.forStep(${st})) {`,
         );
         this.ind++;
         this.emit("H.tick();");
+        this.bucles.push(loop);
         this.openScope();
         const id = this.bindName(s.name);
-        this.emit(`const ${id} = ${st}.i;`);
+        this.emit(
+          this.debugFrames
+            ? `const ${id} = { value: ${st}.i, identity: {} };`
+            : `const ${id} = ${st}.i;`,
+        );
         this.statsConAmbito(s.body);
         this.closeScope();
         this.ind--;
         this.emit("}");
+        this.bucles.pop();
         return;
       }
       case "forin": {
@@ -720,9 +977,11 @@ class Translator {
         this.emit(
           `${it} = ${seq}[0] ?? null, ${state} = ${seq}[1] ?? null, ${ctl} = ${seq}[2] ?? null;`,
         );
-        this.emit("for (;;) {");
+        const loop = this.etiqueta("bucle");
+        this.emit(`${loop}: for (;;) {`);
         this.ind++;
         this.emit("H.tick();");
+        this.bucles.push(loop);
         const rets = this.temp();
         const first = this.temp();
         // El iterador se llama en cada vuelta: si el análisis vio que puede
@@ -738,12 +997,18 @@ class Translator {
         this.openScope();
         const names = s.names.map((n) => this.bindName(n));
         names.forEach((id, i) => {
-          this.emit(`const ${id} = ${i === 0 ? first : `${rets}[${i}] ?? null`};`);
+          const value = i === 0 ? first : `${rets}[${i}] ?? null`;
+          this.emit(
+            this.debugFrames
+              ? `const ${id} = { value: ${value}, identity: {} };`
+              : `const ${id} = ${value};`,
+          );
         });
         this.statsConAmbito(s.body);
         this.closeScope();
         this.ind--;
         this.emit("}");
+        this.bucles.pop();
         this.ind--;
         this.emit("}");
         return;
@@ -756,8 +1021,8 @@ class Translator {
           // `function f()` es azúcar de `f = function()`: escribe donde exista
           // (una local) y si no, la global.
           const id = this.lookup(t.name);
-          if (id !== null) this.emit(`${id} = ${fn};`);
-          else this.emit(`H.setGlobal(${jsString(t.name)}, ${fn});`);
+          if (id !== null) this.emit(`${this.valorLocal(id)} = ${fn};`);
+          else this.emit(`H.setGlobal(${jsString(t.name)}, ${fn}, ${this.environmentValue()});`);
         } else if (t.k === "index") {
           const obj = this.temp();
           const key = this.temp();
@@ -765,7 +1030,11 @@ class Translator {
           const keyExpr = this.expr(t.key);
           this.emit(`${obj} = ${objExpr};`);
           this.emit(`${key} = ${keyExpr};`);
-          this.emit(`H.setIndex(${obj}, ${key}, ${fn});`);
+          this.emit(
+            this.cesora && this.ces.ceden.has(s)
+              ? `yield* H.setIndexG(${obj}, ${key}, ${fn});`
+              : `H.setIndex(${obj}, ${key}, ${fn});`,
+          );
         } else throw new EmitError("no se puede asignar a esta expresión", s.line);
         return;
       }
@@ -775,17 +1044,32 @@ class Translator {
         return;
       case "break":
         this.guard(s);
-        this.emit("break;");
+        {
+          const loop = this.bucles[this.bucles.length - 1];
+          if (loop === undefined) throw new EmitError("'break' fuera de un bucle", s.line);
+          this.emit(`break ${loop};`);
+        }
         return;
       case "goto": {
         this.guard(s);
         const destino = this.saltos.get(s);
         if (!destino) throw new EmitError(`no hay una etiqueta '${s.label}' visible`, s.line);
-        this.emit(destino.modo === "again" ? `continue ${destino.js};` : `break ${destino.js};`);
+        if (destino.modo === "machine") {
+          const maquina = [...this.maquinas].reverse().find((x) => x.js === destino.js);
+          if (!maquina || maquina.caso === null) {
+            throw new EmitError("salto a una máquina de 'goto' fuera de una región ejecutable", s.line);
+          }
+          this.emit(
+            `${destino.pc} = ${destino.destino}; ${destino.origenActual} = ${destino.origen}; ` +
+              `${destino.salto} = true; break ${maquina.caso};`,
+          );
+        } else {
+          this.emit(destino.modo === "again" ? `continue ${destino.js};` : `break ${destino.js};`);
+        }
         return;
       }
       case "label":
-        throw new EmitError(`la etiqueta '${s.name}' no se puede traducir`, s.line);
+        return;
     }
   }
 
@@ -819,14 +1103,24 @@ class Translator {
           );
         }
         const id = this.lookup(e.name);
-        return id !== null ? id : `H.getGlobal(${jsString(e.name)})`;
+        if (id !== null) return this.valorLocal(id);
+        if (e.name === "_ENV") return this.environmentValue();
+        return `H.getGlobal(${jsString(e.name)}, ${this.environmentValue()})`;
       }
       case "paren":
         return this.expr(e.e);
-      case "index":
-        return `H.index(${this.expr(e.obj)}, ${this.expr(e.key)}, 0, ${jsString(this.hint(e))})`;
-      case "un":
-        return `H.unary(${jsString(e.op)}, ${this.expr(e.e)})`;
+      case "index": {
+        const index = this.cesora && this.ces.ceden.has(e) ? "yield* H.indexG" : "H.index";
+        const access = `${index}(${this.expr(e.obj)}, ${this.expr(e.key)}, 0, ${jsString(this.hint(e))})`;
+        return index.startsWith("yield*") ? `(${access})` : access;
+      }
+      case "un": {
+        const op = jsString(e.op);
+        const value = this.expr(e.e);
+        return this.cesora && this.ces.ceden.has(e)
+          ? `(yield* H.unaryG(${op}, ${value}))`
+          : `H.unary(${op}, ${value})`;
+      }
       case "bin":
         return this.binary(e);
       case "and": {
@@ -865,23 +1159,26 @@ class Translator {
   private binary(e: Expr & { k: "bin" }): string {
     const a = this.expr(e.l);
     const b = this.expr(e.r);
+    const cede = this.cesora && this.ces.ceden.has(e);
     switch (e.op) {
       case "..":
-        return `H.concat(${a}, ${b})`;
+        return cede ? `(yield* H.concatG(${a}, ${b}))` : `H.concat(${a}, ${b})`;
       case "==":
-        return `H.eq(${a}, ${b})`;
+        return cede ? `(yield* H.eqG(${a}, ${b}))` : `H.eq(${a}, ${b})`;
       case "~=":
-        return `!H.eq(${a}, ${b})`;
+        return cede ? `!(yield* H.eqG(${a}, ${b}))` : `!H.eq(${a}, ${b})`;
       case "<":
-        return `H.lt(${a}, ${b})`;
+        return cede ? `(yield* H.ltG(${a}, ${b}))` : `H.lt(${a}, ${b})`;
       case "<=":
-        return `H.le(${a}, ${b})`;
+        return cede ? `(yield* H.leG(${a}, ${b}))` : `H.le(${a}, ${b})`;
       case ">":
-        return `H.lt(${b}, ${a})`;
+        return cede ? `(yield* H.ltG(${b}, ${a}))` : `H.lt(${b}, ${a})`;
       case ">=":
-        return `H.le(${b}, ${a})`;
+        return cede ? `(yield* H.leG(${b}, ${a}))` : `H.le(${b}, ${a})`;
       default:
-        return `H.arith(${jsString(e.op)}, ${a}, ${b})`;
+        return cede
+          ? `(yield* H.arithG(${jsString(e.op)}, ${a}, ${b}))`
+          : `H.arith(${jsString(e.op)}, ${a}, ${b})`;
     }
   }
 
@@ -950,29 +1247,68 @@ class Translator {
 
   /** `H.fn(nombre, (_$a) => { ... })`: una closure JS como valor-función Lua. */
   private func(f: ExprFunc, name: string): string {
+    const visibles = new Map<string, string>();
+    for (const scope of this.scopes) {
+      for (const [nombre, id] of scope) visibles.set(nombre, id);
+    }
+    const libres = freeVariables(f);
+    const necesitaEnv = this.debugFrames && libres.some((nombre) => !visibles.has(nombre) && nombre !== "_ENV");
+    if (necesitaEnv && visibles.has("_ENV") && !libres.includes("_ENV")) libres.push("_ENV");
+    const capturas = [...visibles]
+      .filter(([nombre, id]) => libres.includes(nombre) && (this.debugFrames || this.celdas.has(id)))
+      .map(([nombre, id]) => ({ nombre, id, captura: this.ident("cap") }));
+    const envCapture = necesitaEnv && !visibles.has("_ENV") ? this.ident("env") : null;
+    const envUpvalue = capturas.find(({ nombre }) => nombre === "_ENV")?.captura;
+    const envAnterior = this.envSlotExpr;
     const savedLines = this.lines;
     const savedInd = this.ind;
+    const savedBucles = this.bucles;
+    const savedIdsMaquina = this.idsMaquina;
+    const savedMaquinas = this.maquinas;
+    const savedLocalScopeStart = this.localScopeStart;
     const cesoraAntes = this.cesora;
     const body: string[] = [];
     this.lines = body;
     this.ind = 0;
+    this.bucles = [];
+    this.idsMaquina = null;
+    this.maquinas = [];
+    if (envCapture) this.envSlotExpr = envCapture;
+    else if (envUpvalue) this.envSlotExpr = envUpvalue;
     // Cuerpo generador sólo si el análisis de cesiones lo pide: un generador de
     // JS es ~10× más lento de arrancar, y lo que no puede llegar a
     // `coroutine.yield` no necesita serlo.
     this.cesora = this.ces.generadoras.has(f);
     this.analizar(f.body);
     this.openScope();
+    for (const { nombre, captura } of capturas) {
+      this.scopes[this.scopes.length - 1].set(nombre, captura);
+      this.celdas.add(captura);
+      if (this.debugFrames) this.upvalueSlots.add(captura);
+    }
+    this.openScope();
+    this.localScopeStart = this.scopes.length - 1;
     this.fns.push({ params: f.params.length, temps: 0, ident: 0, name });
     this.emit("const _$t = [];");
     f.params.forEach((p, i) => {
       const id = this.bindName(p);
-      this.emit(`const ${id} = _$a[${i}] ?? null;`);
+      this.emit(
+        this.debugFrames
+          ? `const ${id} = { value: _$a[${i}] ?? null, identity: {} };`
+          : `const ${id} = _$a[${i}] ?? null;`,
+      );
     });
     this.stats(f.body);
     this.fns.pop();
     this.closeScope();
+    this.closeScope();
     this.lines = savedLines;
     this.ind = savedInd;
+    this.bucles = savedBucles;
+    this.idsMaquina = savedIdsMaquina;
+    this.maquinas = savedMaquinas;
+    this.localScopeStart = savedLocalScopeStart;
+    this.envSlotExpr = envAnterior;
     const cesora = this.cesora;
     this.cesora = cesoraAntes;
 
@@ -980,13 +1316,34 @@ class Translator {
     const cabecera = cesora
       ? `H.gfn(${jsString(name)}, function* (_$a) {`
       : `H.fn(${jsString(name)}, (_$a) => {`;
-    return `${cabecera}\n${texto}\n    return [];` + "})";
+    const meta = `${jsString(this.chunkName)}, ${f.line}, ${f.lastLine}, ${f.params.length}, ${f.vararg}`;
+    const upvalues = capturas.map(
+      ({ nombre, captura }) => `{ name: ${jsString(nombre)}, slot: ${captura} }`,
+    );
+    if (envCapture) upvalues.push(`{ name: "_ENV", slot: ${envCapture} }`);
+    const paramsLua = `[${f.params.map(jsString).join(", ")}]`;
+    const activeLines = `[${this.debugFrames ? lineasFuncion(f.body).join(", ") : ""}]`;
+    const debugMeta = this.debugFrames
+      ? `, [${upvalues.join(", ")}], ${paramsLua}, ${activeLines}`
+      : "";
+    const taskMeta = this.ces.taskables.has(f)
+      ? this.debugFrames ? ", true" : ", undefined, undefined, undefined, true"
+      : "";
+    const fn = `${cabecera}\n${texto}\n    return [];\n  }, ${meta}${debugMeta}${taskMeta})`;
+    const params = [...capturas.map((x) => x.captura), ...(envCapture ? [envCapture] : [])];
+    const args = [
+      ...capturas.map(({ id }) => this.debugFrames ? `H.upvalueSlot(${id})` : id),
+      ...(envCapture ? [`H.upvalueSlot(${envAnterior})`] : []),
+    ];
+    if (!params.length) return fn;
+    return `((${params.join(", ")}) => ${fn})(${args.join(", ")})`;
   }
 }
 
 /** Traduce un chunk de Lua a un módulo ES con `export function main(H, args)`. */
 export function transpile(source: string, options: EmitOptions = {}): string {
   const chunkName = options.chunkName ?? "=cliente";
+  const debugFrames = options.debugFrames ?? /\bdebug\b/.test(source);
   let ast: Stat[];
   try {
     ast = parse(source);
@@ -1004,14 +1361,26 @@ export function transpile(source: string, options: EmitOptions = {}): string {
     if (err instanceof CesionRechazo) throw new EmitError(err.message, err.linea);
     throw err;
   }
-  const t = new Translator(ces);
+  const t = new Translator(ces, chunkName, debugFrames, debugFrames ? "_$env" : "H.globalEnvSlot");
   const body = t.program(ast);
+  const cuerpo = debugFrames ? body.split("\n").map((line) => `  ${line}`).join("\n") : body;
+  const marco = debugFrames
+    ? [
+        `  const _$frame = H.enterChunk(${jsString(chunkName)}, _$a);`,
+        "  const _$env = H.chunkEnvSlot(_$frame);",
+        "  try {",
+        cuerpo,
+        "    return [];",
+        "  } finally {",
+        "    H.leaveChunk(_$frame);",
+        "  }",
+      ]
+    : [cuerpo, "  return [];"];
   return [
     "/* Traducido de Lua por scripts/build-client.mjs — no editar a mano. */",
     `/* Chunk: ${chunkName.replace(/["\\]/g, "")} */`,
     "export function main(H, _$a) {",
-    body,
-    "  return [];",
+    ...marco,
     "}",
     "",
   ].join("\n");

@@ -459,16 +459,10 @@ if (!failures) {
       }
     })(pkgDir, "");
     const bytes = paquetes.reduce((t, f) => t + fs.statSync(path.join(pkgDir, f)).size, 0);
-    // Tope del bundle: 204 KB crudos sobre ~163 KB de hoy (recorte por defecto).
-    // Estaba en 200 KB (sobre ~183 KB) hasta que el `<close>` aplazado de las
-    // corrutinas se arregló: la regla nueva son ~3,5 KB de código y ~1,8 de
-    // comentario en `luaHost`/`luaLibs`/`stdlib`/`luaValues`, que se van todos al
-    // paquete porque el navegador recibe esos cuatro archivos enteros. El arreglo
-    // se puede medir en `node scripts/test-lua.mjs`. Después, el minificador pasó a
-    // ser el default del build y devolvió el margen: hoy sobran ~41 KB. Si se
-    // quiere el paquete legible, `SEIS_TONOS_MINIFY=0` (~249 KB, por encima del
-    // tope: es para leer, no para publicar).
-    const TOPE_BYTES = 204_000;
+    // Tope del bundle: 212 KB crudos (~209,3 KB actuales, 47,2 KiB gzip), con el
+    // minificador por defecto. Se amplió para userdata, consolas configurables y
+    // lectura HTTP bajo demanda. `SEIS_TONOS_MINIFY=0` (~249 KB) es sólo para leer.
+    const TOPE_BYTES = 212_000;
     // Tope de archivos: el paquete se sirve entero en UN archivo, que es lo que se
     // ganó al enlazar: antes eran 18 peticiones. Si alguien vuelve a partirlo en
     // módulos ESM, esta es la prueba que lo recuerda.

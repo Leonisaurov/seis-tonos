@@ -1,11 +1,10 @@
 /**
  * Minificador de JavaScript sobre el lexer de `src/jsLexer.ts`.
  *
- * No renombra variables (eso pide análisis de ámbitos y, si se equivoca, el
- * programa deja de ser el mismo). Quita lo que es **demostrablemente**
- * redundante, que en este paquete es casi todo porque el bundle sale con los
- * comentarios y la sangría del TypeScript original: 182,5 KiB → 116,3 KiB, y
- * 42,3 → 29,7 KiB con gzip.
+ * Acorta sólo variables y parámetros locales mediante los símbolos del parser
+ * de TypeScript. No cambia propiedades, nombres exportados ni bindings de
+ * módulo. El resto del recorte es **demostrablemente** redundante y conserva
+ * la estructura de tokens.
  *
  * Reglas, cada una con el contraejemplo que la justifica:
  *
@@ -20,9 +19,9 @@
  *  - Las cadenas eligen la comilla que cuesta menos escapes.
  *  - Plantillas y regex se copian tal cual: lo de dentro es semántica.
  *
- * Comprobaciones antes de escribir: la secuencia de tokens del original y del
- * recortado tiene que ser idéntica, y los dos tienen que ejecutarse igual en un
- * `vm`. Un fallo de estas reglas no pasa desapercibido.
+ * Comprobaciones antes de escribir: los tokens del código ya renombrado y del
+ * recortado tienen que ser idénticos, y original/resultado deben ejecutarse
+ * igual en un `vm`. Un fallo de estas reglas no pasa desapercibido.
  *
  *   node scripts/minify.mjs public/lua/page.js            # informa
  *   node scripts/minify.mjs public/lua/page.js --escribir # lo reemplaza
@@ -35,6 +34,7 @@ import path from "node:path";
 import vm from "node:vm";
 import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { tokenizeJs } from "../src/jsLexer.ts";
 
 const raiz = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -125,7 +125,123 @@ function textoDe(t) {
   return t.raw; // plantillas, regex, nombres, palabras, números raros
 }
 
-export function minificar(codigo) {
+export function renombrarLocales(codigo) {
+  const fileName = path.join(raiz, ".minify-input.js");
+  const source = ts.createSourceFile(fileName, codigo, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const options = { allowJs: true, checkJs: false, noLib: true, noResolve: true, target: ts.ScriptTarget.Latest };
+  const host = ts.createCompilerHost(options);
+  host.getSourceFile = (name) => path.resolve(name) === fileName ? source : undefined;
+  host.fileExists = (name) => path.resolve(name) === fileName;
+  host.readFile = (name) => path.resolve(name) === fileName ? codigo : undefined;
+  const checker = ts.createProgram([fileName], options, host).getTypeChecker();
+  const names = new Set();
+  const groups = new Map();
+  const symbols = new Map();
+  let dynamicScope = false;
+  const enclosingFunction = (node) => {
+    for (let p = node; p && p !== source; p = p.parent) {
+      if (ts.isFunctionLike(p)) return p;
+    }
+    return null;
+  };
+  const bind = (name, scope) => {
+    if (ts.isIdentifier(name)) {
+      const symbol = checker.getSymbolAtLocation(name);
+      if (!symbol || !scope) return;
+      symbols.set(symbol, { name: name.text, scope, pos: name.getStart(source) });
+      let group = groups.get(scope);
+      if (!group) groups.set(scope, group = new Map());
+      if (!group.has(symbol)) group.set(symbol, symbols.get(symbol));
+    } else if (ts.isObjectBindingPattern(name) || ts.isArrayBindingPattern(name)) {
+      for (const element of name.elements) if (ts.isBindingElement(element)) bind(element.name, scope);
+    }
+  };
+  const collect = (node) => {
+    if (ts.isWithStatement(node) || (
+      ts.isCallExpression(node) && !node.questionDotToken && ts.isIdentifier(node.expression) && node.expression.text === "eval"
+    )) dynamicScope = true;
+    if (ts.isIdentifier(node)) names.add(node.text);
+    if (ts.isVariableDeclaration(node) || ts.isParameter(node)) {
+      bind(node.name, enclosingFunction(node.parent));
+    }
+    ts.forEachChild(node, collect);
+  };
+  collect(source);
+  if (dynamicScope) return codigo;
+
+  const renamed = new Map();
+  const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$";
+  const candidateAt = (index) => {
+    let name = "";
+    do {
+      name = alphabet[index % alphabet.length] + name;
+      index = Math.floor(index / alphabet.length) - 1;
+    } while (index >= 0);
+    return name;
+  };
+  const parentFunction = (scope) => enclosingFunction(scope.parent);
+  const assignedScopes = new Set();
+  const assignScope = (scope) => {
+    if (assignedScopes.has(scope)) return;
+    const parent = parentFunction(scope);
+    if (parent) assignScope(parent);
+    const taken = new Set(names);
+    for (let p = parent; p; p = parentFunction(p)) {
+      for (const [symbol, short] of renamed) if (symbols.get(symbol)?.scope === p) taken.add(short);
+    }
+    const entries = [...(groups.get(scope)?.entries() ?? [])]
+      .sort((a, b) => b[1].name.length - a[1].name.length || a[1].pos - b[1].pos);
+    let index = 0;
+    for (const [symbol, info] of entries) {
+      let short = null;
+      while (true) {
+        const candidate = candidateAt(index++);
+        if (candidate.length >= info.name.length) break;
+        if (taken.has(candidate) || ts.stringToToken(candidate) !== undefined) continue;
+        short = candidate;
+        break;
+      }
+      if (short !== null) {
+        renamed.set(symbol, short);
+        taken.add(short);
+      }
+    }
+    assignedScopes.add(scope);
+  };
+  for (const scope of groups.keys()) assignScope(scope);
+  if (!renamed.size) return codigo;
+
+  const edits = [];
+  const references = (node) => {
+    if (ts.isIdentifier(node)) {
+      const parent = node.parent;
+      const symbol = ts.isShorthandPropertyAssignment(parent)
+        ? checker.getShorthandAssignmentValueSymbol(parent)
+        : checker.getSymbolAtLocation(node);
+      const short = renamed.get(symbol);
+      if (short !== undefined) {
+        const start = node.getStart(source);
+        const end = node.end;
+        const original = codigo.slice(start, end);
+        const shorthandBinding = ts.isBindingElement(parent) && parent.name === node &&
+          !parent.propertyName && ts.isObjectBindingPattern(parent.parent);
+        if (shorthandBinding || (ts.isShorthandPropertyAssignment(parent) && parent.name === node)) {
+          edits.push({ start, end, text: `${original}:${short}` });
+        } else {
+          edits.push({ start, end, text: short });
+        }
+      }
+    }
+    ts.forEachChild(node, references);
+  };
+  references(source);
+  edits.sort((a, b) => b.start - a.start);
+  let output = codigo;
+  for (const edit of edits) output = output.slice(0, edit.start) + edit.text + output.slice(edit.end);
+  return output;
+}
+
+function minificarTokens(codigo) {
   const toks = tokenizeJs(codigo);
   const partes = [];
   let anterior = null;
@@ -139,6 +255,10 @@ export function minificar(codigo) {
     anterior = t;
   }
   return partes.join("");
+}
+
+export function minificar(codigo) {
+  return minificarTokens(renombrarLocales(codigo));
 }
 
 /** Huella de tokens: dos fuentes con la misma huella son el mismo programa. */
@@ -173,17 +293,18 @@ const kiB = (n) => `${(n / 1024).toFixed(1)} KiB`;
 
 async function informe(archivo, escribir) {
   const fuente = fs.readFileSync(archivo, "utf8");
-  const min = minificar(fuente);
+  const mangleado = renombrarLocales(fuente);
+  const min = minificarTokens(mangleado);
   const antes = Buffer.byteLength(fuente);
   const despues = Buffer.byteLength(min);
   const g1 = zlib.gzipSync(Buffer.from(fuente), { level: 9 }).length;
   const g2 = zlib.gzipSync(Buffer.from(min), { level: 9 }).length;
   console.log(`${path.basename(archivo)}: ${kiB(antes)} → ${kiB(despues)} (-${(100 * (1 - despues / antes)).toFixed(1)}%)`);
   console.log(`  con gzip: ${kiB(g1)} → ${kiB(g2)} (-${(100 * (1 - g2 / g1)).toFixed(1)}%)`);
-  const mismaHuella = huella(fuente) === huella(min);
+  const mismaHuella = huella(mangleado) === huella(min);
   const runA = ejecutaEnVm(fuente);
   const runB = ejecutaEnVm(min);
-  console.log(`  huella de tokens idéntica: ${mismaHuella}`);
+  console.log(`  huella tras renombrar variables locales: ${mismaHuella ? "idéntica" : "DISTINTA"}`);
   console.log(`  vm: ${runA === runB ? "los dos se ejecutan igual" : "COMPORTAMIENTO DISTINTO"}`);
   if (runA !== runB) {
     console.log(`    original:   ${runA.slice(0, 200)}`);

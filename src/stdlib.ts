@@ -29,7 +29,7 @@ import {
 } from "./luaAux.ts";
 import { installString } from "./luaString.ts";
 import { installTable } from "./luaTable.ts";
-import { installMath, installOS, installIO, installUtf8, installCoroutine, installDebug } from "./luaLibs.ts";
+import { installMath, installOS, installIO, installUtf8, installCoroutine, installTask, installDebug } from "./luaLibs.ts";
 import { LuaExit } from "./luaExit.ts";
 
 export function installStdlib(I: LuaHost) {
@@ -41,8 +41,9 @@ export function installStdlib(I: LuaHost) {
   const io = installIO(I);
   const utf8 = installUtf8(I);
   const coroutine = installCoroutine(I);
+  const task = installTask(I);
   const debug = installDebug(I);
-  const pkg = installPackage(I, { string, table, math, os, io, utf8, coroutine, debug });
+  const pkg = installPackage(I, { string, table, math, os, io, utf8, coroutine, task, debug });
 
   I.globals.rawset("string", string);
   I.globals.rawset("table", table);
@@ -51,6 +52,7 @@ export function installStdlib(I: LuaHost) {
   I.globals.rawset("io", io);
   I.globals.rawset("utf8", utf8);
   I.globals.rawset("coroutine", coroutine);
+  I.globals.rawset("task", task);
   I.globals.rawset("debug", debug);
   I.globals.rawset("package", pkg);
 }
@@ -66,7 +68,7 @@ function installBase(I: LuaHost) {
 
   put("print", (args) => {
     const parts = args.map((a) => I.toStr(a));
-    I.out.push(parts.join("\t") + "\n");
+    I.writeOutput(parts.join("\t") + "\n", "stdout");
     return [];
   });
 
@@ -192,11 +194,11 @@ function installBase(I: LuaHost) {
     return [entry[0], entry[1]];
   });
 
-  put("pairs", (args) => {
+  put("pairs", function* (args) {
     const t = checkTable(args, 1, "pairs", I);
     const mm = I.metaOf(t, "__pairs");
     if (mm !== null) {
-      const r = I.callValue(mm, [t]);
+      const r = yield* I.apply(mm, [t]);
       return [r[0] ?? null, r[1] ?? null, r[2] ?? null];
     }
     return [g.rawget("next"), t, null];
@@ -264,17 +266,34 @@ function installBase(I: LuaHost) {
     return [protectedMeta !== null ? protectedMeta : meta];
   });
 
+  let gcRunning = true;
+  let gcMode: "incremental" | "generational" = "generational";
   put("collectgarbage", (args) => {
     const what = args.length >= 1 && args[0] !== null ? checkString(args, 1, "collectgarbage", I) : "collect";
     switch (what) {
-      case "collect": return [0];
-      case "stop": return [0];
-      case "restart": return [0];
+      case "collect": return [intVal(0n)];
+      case "stop": gcRunning = false; return [intVal(0n)];
+      case "restart": gcRunning = true; return [intVal(0n)];
       case "count": return [0];
-      case "step": return [true];
-      case "isrunning": return [true];
-      case "incremental": return ["generational"];
-      case "generational": return ["generational"];
+      case "step":
+        optInteger(args, 2, "collectgarbage", I, 0);
+        return [false];
+      case "isrunning": return [gcRunning];
+      case "incremental": {
+        optInteger(args, 2, "collectgarbage", I, 0);
+        optInteger(args, 3, "collectgarbage", I, 0);
+        optInteger(args, 4, "collectgarbage", I, 0);
+        const previous = gcMode;
+        gcMode = "incremental";
+        return [previous];
+      }
+      case "generational": {
+        optInteger(args, 2, "collectgarbage", I, 0);
+        optInteger(args, 3, "collectgarbage", I, 0);
+        const previous = gcMode;
+        gcMode = "generational";
+        return [previous];
+      }
       default: argError(1, "collectgarbage", "invalid option");
     }
   });
@@ -332,7 +351,7 @@ function installBase(I: LuaHost) {
   put("loadfile", (args) => {
     const file = args.length >= 1 && args[0] !== null ? checkString(args, 1, "loadfile", I) : null;
     if (file === null) return [null, "cannot read stdin"];
-    const source = I.loader ? I.loader(file) : null;
+    const source = I.readFile(file);
     if (source === null) return [null, `cannot open ${file}`];
     const { fn, error } = loadString(source, "@" + file);
     if (fn === null) return [null, error ?? "syntax error"];
@@ -342,7 +361,7 @@ function installBase(I: LuaHost) {
   put("dofile", function* (args) {
     const file = args.length >= 1 && args[0] !== null ? checkString(args, 1, "dofile", I) : null;
     if (file === null) return [null, "cannot read stdin"];
-    const source = I.loader ? I.loader(file) : null;
+    const source = I.readFile(file);
     if (source === null) {
       throw new LuaError(`cannot open ${file}`);
     }
@@ -378,9 +397,6 @@ function installBase(I: LuaHost) {
     throw new LuaError(`module '${name}' not found:` + errors.map((e) => "\n\t" + e).join(""));
   });
 
-  if (I.loader === null) {
-    // Sin cargador de archivos, `dofile` da un error legible.
-  }
 }
 
 function installPackage(I: LuaHost, libs: Record<string, LuaTable>): LuaTable {
@@ -395,19 +411,19 @@ function installPackage(I: LuaHost, libs: Record<string, LuaTable>): LuaTable {
 
   const searchers = I.newTable();
   // 1: preload
-  I.setNative(searchers, "1", (args) => {
+  searchers.rawset(1n, I.fn("package.searcher.preload", (args) => {
     const name = args[0] ?? null;
     const loader = preload.rawget(name as LuaValue);
     if (loader === null) return [`\n\tno field package.preload['${I.toStr(name)}']`];
     return [loader, null];
-  });
+  }));
   // 2: archivos Lua del paquete cargador
-  I.setNative(searchers, "2", (args) => {
+  searchers.rawset(2n, I.fn("package.searcher.lua", (args) => {
     const name = args[0] ?? null;
     if (typeof name !== "string") return [`\n\tinvalid module name`];
     const file = name.replace(/\./g, "/") + ".lua";
-    if (I.loader === null) return [`\n\tno file '${file}'`];
-    const source = I.loader(file);
+    if (!I.supportsDynamicCompile) return [`\n\tno file '${file}'`];
+    const source = I.readFile(file);
     if (source === null) return [`\n\tno file '${file}'`];
     let fn: LuaFunction | null = null;
     try {
@@ -416,10 +432,10 @@ function installPackage(I: LuaHost, libs: Record<string, LuaTable>): LuaTable {
       throw err;
     }
     return [fn, file];
-  });
+  }));
   // 3 y 4: bibliotecas en C, no disponibles.
-  I.setNative(searchers, "3", (args) => [`\n\tno C module '${I.toStr(args[0] ?? null)}'`]);
-  I.setNative(searchers, "4", (args) => [`\n\tno C root module '${I.toStr(args[0] ?? null)}'`]);
+  searchers.rawset(3n, I.fn("package.searcher.C", (args) => [`\n\tno C module '${I.toStr(args[0] ?? null)}'`]));
+  searchers.rawset(4n, I.fn("package.searcher.Croot", (args) => [`\n\tno C root module '${I.toStr(args[0] ?? null)}'`]));
   pkg.rawset("searchers", searchers);
 
   // `libs` ya están en los globales; `package.loaded` las refleja.

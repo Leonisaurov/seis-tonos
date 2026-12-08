@@ -24,6 +24,8 @@ export interface ExprFunc {
   params: string[];
   vararg: boolean;
   body: Stat[];
+  line: number;
+  lastLine: number;
 }
 
 export type Expr =
@@ -271,14 +273,15 @@ export class Parser {
             target = { k: "index", obj: target, key: { k: "string", v: field.text } };
             isMethod = true;
           }
-          const func = this.parseFunctionBody(isMethod ? "self" : null);
+          const func = this.parseFunctionBody(isMethod ? "self" : null, t.line);
           return { k: "funcdecl", target, func, isMethod, line: t.line };
         }
         case "local": {
           this.pos++;
-          if (this.accept("function")) {
+          if (this.check("function")) {
+            const functionLine = this.next().line;
             const name = this.expectName().text;
-            const func = this.parseFunctionBody(null);
+            const func = this.parseFunctionBody(null, functionLine);
             return {
               k: "local",
               names: [name],
@@ -328,7 +331,7 @@ export class Parser {
     return { k: "call", e: first, line };
   }
 
-  private parseFunctionBody(selfParam: string | null): ExprFunc {
+  private parseFunctionBody(selfParam: string | null, line: number): ExprFunc {
     this.expect("(");
     const params: string[] = [];
     let vararg = false;
@@ -345,8 +348,8 @@ export class Parser {
     }
     this.expect(")");
     const body = this.parseBlock();
-    this.expect("end");
-    return { k: "func", params, vararg, body };
+    const end = this.expect("end");
+    return { k: "func", params, vararg, body, line, lastLine: end.line };
   }
 
   private parseExprList(): Expr[] {
@@ -408,7 +411,7 @@ export class Parser {
             return { k: "false" };
           case "function": {
             this.pos++;
-            return this.parseFunctionBody(null);
+            return this.parseFunctionBody(null, t.line);
           }
         }
         break;
@@ -516,4 +519,125 @@ export class Parser {
 
 export function parse(src: string): Stat[] {
   return new Parser(src).parseChunk();
+}
+
+/** Nombres externos referenciados directamente por una función, sin bajar a closures hijas. */
+export function freeVariables(fn: ExprFunc): string[] {
+  const scopes = [new Set(fn.params)];
+  const free: string[] = [];
+  const isLocal = (name: string) => scopes.some((scope) => scope.has(name));
+  const reference = (name: string) => {
+    if (!isLocal(name) && !free.includes(name)) free.push(name);
+  };
+  const expr = (e: Expr): void => {
+    switch (e.k) {
+      case "var":
+        reference(e.name);
+        break;
+      case "index":
+        expr(e.obj);
+        expr(e.key);
+        break;
+      case "call":
+        expr(e.fn);
+        e.args.forEach(expr);
+        break;
+      case "method":
+        expr(e.obj);
+        e.args.forEach(expr);
+        break;
+      case "un":
+        expr(e.e);
+        break;
+      case "bin":
+      case "and":
+      case "or":
+        expr(e.l);
+        expr(e.r);
+        break;
+      case "table":
+        for (const item of e.items) {
+          if (item.key) expr(item.key);
+          expr(item.value);
+        }
+        break;
+      case "paren":
+        expr(e.e);
+        break;
+      case "func":
+      case "nil":
+      case "true":
+      case "false":
+      case "number":
+      case "string":
+      case "vararg":
+        break;
+    }
+  };
+  const block = (stats: Stat[], reuse = false): void => {
+    if (!reuse) scopes.push(new Set());
+    const locals = scopes[scopes.length - 1];
+    for (const stat of stats) {
+      switch (stat.k) {
+        case "local":
+          if (stat.exprs.length) stat.exprs.forEach(expr);
+          stat.names.forEach((name) => locals.add(name));
+          break;
+        case "assign":
+          stat.targets.forEach(expr);
+          stat.exprs.forEach(expr);
+          break;
+        case "call":
+          expr(stat.e);
+          break;
+        case "do":
+          block(stat.body);
+          break;
+        case "while":
+          expr(stat.cond);
+          block(stat.body);
+          break;
+        case "repeat":
+          scopes.push(new Set());
+          block(stat.body, true);
+          expr(stat.cond);
+          scopes.pop();
+          break;
+        case "if":
+          for (const branch of stat.branches) {
+            expr(branch.cond);
+            block(branch.body);
+          }
+          if (stat.orelse) block(stat.orelse);
+          break;
+        case "fornum":
+          expr(stat.from);
+          expr(stat.to);
+          if (stat.step) expr(stat.step);
+          scopes.push(new Set([stat.name]));
+          block(stat.body, true);
+          scopes.pop();
+          break;
+        case "forin":
+          stat.exprs.forEach(expr);
+          scopes.push(new Set(stat.names));
+          block(stat.body, true);
+          scopes.pop();
+          break;
+        case "funcdecl":
+          expr(stat.target);
+          break;
+        case "return":
+          stat.exprs.forEach(expr);
+          break;
+        case "break":
+        case "goto":
+        case "label":
+          break;
+      }
+    }
+    if (!reuse) scopes.pop();
+  };
+  block(fn.body);
+  return free;
 }

@@ -546,11 +546,11 @@ let hosts = [];
 /** Presupuestos parciales pedidos dentro de la prueba en curso. */
 let parciales = [];
 
-async function correr(lua, doc, win) {
+async function correr(lua, doc, win, hostOptions = {}) {
   const js = transpile(lua, { chunkName: "prueba" });
   const archivo = path.join(tmp, `caso-${contador++}.mjs`);
   fs.writeFileSync(archivo, js);
-  const H = new LuaHost();
+  const H = new LuaHost(hostOptions);
   H.currentSource = "prueba";
   H.maxSteps = 8_000_000;
   H.maxMillis = 20_000;
@@ -654,12 +654,226 @@ function igual(real, esperado, que) {
   return `${que} = ${JSON.stringify(real)}`;
 }
 
+const esperarMicrotareas = () => new Promise((resolve) => setTimeout(resolve, 0));
+const respuestaWeb = (url, status, text, bytes = []) => ({
+  url,
+  status,
+  ok: status >= 200 && status < 300,
+  text: async () => text,
+  arrayBuffer: async () => Uint8Array.from(bytes).buffer,
+});
+
 // ---------------------------------------------------------------- los casos
 //
 // La API del puente es la que usan los programas de la página: `el:attr` para
 // leer y escribir, `el:dataset(clave, valor)`, `el:style(propiedad, valor)`,
 // `el:append(hijo)`. Los métodos van con dos puntos, así que el envoltorio se
 // come el `self`.
+
+await prueba("web.fetch, Futures, errores HTTP y bytes", async (doc, win) => {
+  const peticiones = [];
+  const { H, salida } = await correr(`task_handle=task.spawn(function()
+    local missing=task.await(web.fetch("/missing", {
+      method="POST", headers={ ["X-Test"]="sí" }, body="pedido"
+    }))
+    print(missing.status,missing.ok,missing.url)
+    print(task.await(missing:text()))
+    local binary=task.await(web.fetch("/binary"))
+    local bytes=task.await(binary:bytes())
+    print(#bytes,string.byte(bytes,1,3))
+  end)`, doc, win, {
+    web: {
+      allow: (url) => url.origin === "https://ejemplo.test",
+      fetcher: async (url, init) => {
+        peticiones.push({ url, init });
+        return url.pathname.endsWith("/missing")
+          ? respuestaWeb(url.href, 404, "no encontrado")
+          : respuestaWeb(url.href, 200, "", [0, 255, 1]);
+      },
+    },
+  });
+  await esperarMicrotareas();
+  igual(salida().trim(), "404\tfalse\thttps://ejemplo.test/missing\nno encontrado\n3\t0\t255\t1", "respuesta y bytes");
+  igual(peticiones.length, 2, "dos peticiones explícitas");
+  igual(peticiones[0].init.method, "POST", "método configurado");
+  igual(peticiones[0].init.body, "pedido", "cuerpo configurado");
+  igual(peticiones[0].init.headers["X-Test"], "sí", "cabeceras configuradas");
+  igual(peticiones[0].init.credentials, "omit", "sin credenciales");
+  igual(peticiones[0].init.redirect, "error", "redirects rechazados por defecto");
+  if (!peticiones[0].init.signal) throw new Error("fetch no recibió señal de cancelación");
+  if (H.taskStatus(H.globals.rawget("task_handle"))[0] !== "completed") throw new Error("tarea web no completada");
+  return "HTTP 404 sigue siendo respuesta, texto UTF-8 y bytes sin conversión";
+}, {
+  pasos: 1000,
+  porQue: "tres esperas y dos respuestas: medida base inferior a 250 pasos",
+});
+
+await prueba("web.fetch aplica política y entrega rechazos a pcall", async (doc, win) => {
+  let llamadas = 0;
+  const denied = await correr(`local ok,err=pcall(function() web.fetch("/private") end)
+    print(ok,err)`, doc, win, {
+    web: { allow: () => false, fetcher: async () => { llamadas++; return respuestaWeb("", 200, ""); } },
+  });
+  if (!denied.salida().includes("false\t") || !denied.salida().includes("web.fetch denied by host policy")) {
+    throw new Error(`la política del host no rechazó la URL: ${denied.salida()}`);
+  }
+  igual(llamadas, 0, "la política se comprueba antes de la red");
+
+  const offline = await correr(`task_handle=task.spawn(function()
+    local ok,err=pcall(function() task.await(web.fetch("/offline")) end)
+    print(ok,err)
+  end)`, doc, win, {
+    web: { fetcher: async () => { throw new Error("fallo de red"); } },
+  });
+  await esperarMicrotareas();
+  if (!offline.salida().includes("false\tfallo de red")) throw new Error(`pcall no recibió el rechazo: ${offline.salida()}`);
+
+  const disabled = await correr(`local ok,err=pcall(function() web.fetch("/disabled") end)
+    print(ok,err)`, doc, win, { web: false });
+  if (!disabled.salida().includes("web.fetch is disabled by the host")) throw new Error("la capacidad web deshabilitada sigue accesible");
+  return "política previa al fetch, rechazo Lua y capacidad deshabilitable";
+}, {
+  pasos: 500,
+  porQue: "tres llamadas controladas de web.fetch y pcall",
+});
+
+await prueba("cancelar web.fetch aborta la petición pendiente", async (doc, win) => {
+  let signal;
+  const { H } = await correr(`task_handle=task.spawn(function() task.await(web.fetch("/slow")) end)`, doc, win, {
+    web: { fetcher: (_url, init) => { signal = init.signal; return new Promise(() => {}); } },
+  });
+  await esperarMicrotareas();
+  const handle = H.globals.rawget("task_handle");
+  H.callAll(H.globals.rawget("task").rawget("cancel"), [handle]);
+  if (!signal?.aborted) throw new Error("task.cancel no abortó fetch");
+  if (H.taskStatus(handle)[0] !== "cancelled") throw new Error("la tarea no quedó cancelada");
+  return "AbortController y estado terminal cancelado";
+}, {
+  pasos: 300,
+  porQue: "una tarea y una cancelación controladas",
+});
+
+await prueba("dom.on conserva callbacks sync y admite await con errores", async (doc, win) => {
+  let resolveEvent;
+  const { H, salida } = await correr(`dom.on(dom.body(),"click",function(ev) print("sync",ev.type) end)
+    dom.on(dom.body(),"click",function(ev)
+      local response=task.await(web.fetch("/event"))
+      print("async",ev.type,task.await(response:text()))
+    end)
+    dom.on(dom.body(),"keyup",function() task.await(web.fetch("/fail")) end)`, doc, win, {
+    web: {
+      fetcher: (url) => url.pathname.endsWith("/fail")
+        ? Promise.reject(new Error("error del evento"))
+        : new Promise((resolve) => { resolveEvent = resolve; }),
+    },
+  });
+  doc.dispatch("click", {});
+  igual(salida(), "sync\tclick\n", "el callback común sigue siendo síncrono");
+  await esperarMicrotareas();
+  resolveEvent(respuestaWeb("https://ejemplo.test/event", 200, "respuesta"));
+  await esperarMicrotareas();
+  igual(salida(), "sync\tclick\nasync\tclick\trespuesta\n", "el manejador awaitable reanuda en orden");
+  doc.dispatch("keyup", {});
+  await esperarMicrotareas();
+  if (!H.warnings.some((warning) => warning.includes("error del evento"))) {
+    throw new Error("el rechazo del manejador no quedó observable en host.warnings");
+  }
+  return "despacho síncrono conservado, tarea awaitable y error registrado";
+}, {
+  pasos: 1000,
+  porQue: "tres manejadores y dos reanudaciones controladas",
+});
+
+await prueba("dom.ready admite una espera", async (doc, win) => {
+  let resolveReady;
+  const { salida } = await correr(`dom.ready(function()
+    local response=task.await(web.fetch("/ready"))
+    print(task.await(response:text()))
+  end)`, doc, win, {
+    web: { fetcher: () => new Promise((resolve) => { resolveReady = resolve; }) },
+  });
+  await esperarMicrotareas();
+  igual(salida(), "", "ready queda suspendido mientras la operación sigue pendiente");
+  resolveReady(respuestaWeb("https://ejemplo.test/ready", 200, "listo"));
+  await esperarMicrotareas();
+  igual(salida(), "listo\n", "ready continúa tras resolver el Future");
+  return "dom.ready taskable sin bloquear el arranque";
+}, {
+  pasos: 300,
+  porQue: "una espera de ready y una respuesta controlada",
+});
+
+await prueba("timer.after admite una espera", async (doc, win) => {
+  let resolveAfter;
+  const { salida } = await correr(`timer.after(5,function()
+    local response=task.await(web.fetch("/after"))
+    print(task.await(response:text()))
+  end)`, doc, win, {
+    web: { fetcher: () => new Promise((resolve) => { resolveAfter = resolve; }) },
+  });
+  win.avanzar(5);
+  igual(salida(), "", "timer.after no bloquea mientras espera");
+  await esperarMicrotareas();
+  resolveAfter(respuestaWeb("https://ejemplo.test/after", 200, "temporizador"));
+  await esperarMicrotareas();
+  igual(salida(), "temporizador\n", "timer.after continúa al resolverse");
+  return "callback awaitable de timer.after";
+}, {
+  pasos: 300,
+  porQue: "un temporizador y una respuesta controlada",
+});
+
+await prueba("timer.every admite una espera y clear detiene ticks posteriores", async (doc, win) => {
+  let resolveEvery;
+  let peticiones = 0;
+  const { salida } = await correr(`timer_id=timer.every(10,function()
+    local response=task.await(web.fetch("/every"))
+    print(task.await(response:text()))
+    timer.clear(timer_id)
+  end)`, doc, win, {
+    web: { fetcher: () => { peticiones++; return new Promise((resolve) => { resolveEvery = resolve; }); } },
+  });
+  win.avanzar(10);
+  await esperarMicrotareas();
+  igual(peticiones, 1, "un tick inicia la petición awaitable");
+  resolveEvery(respuestaWeb("https://ejemplo.test/every", 200, "tick"));
+  await esperarMicrotareas();
+  igual(salida(), "tick\n", "el callback continúa y limpia el intervalo");
+  win.avanzar(100);
+  igual(peticiones, 1, "timer.clear detiene los ticks siguientes");
+  return "timer.every administra await y conserva clear";
+}, {
+  pasos: 400,
+  porQue: "un tick awaitable y clear desde su callback",
+});
+
+await prueba("timer.frame serializa callbacks awaitables y clear los detiene", async (doc, win) => {
+  let resolveFrame;
+  let peticiones = 0;
+  const { H, salida } = await correr(`frames=0
+    frame_id=timer.frame(function()
+      frames=frames+1
+      local response=task.await(web.fetch("/frame"))
+      print("frame",frames,task.await(response:text()))
+      timer.clear(frame_id)
+    end)`, doc, win, {
+    web: { fetcher: () => { peticiones++; return new Promise((resolve) => { resolveFrame = resolve; }); } },
+  });
+  win.avanzar(16);
+  await esperarMicrotareas();
+  igual(peticiones, 1, "un solo frame mientras el callback está suspendido");
+  igual(salida(), "", "el primer frame espera sin bloquear la página");
+  resolveFrame(respuestaWeb("https://ejemplo.test/frame", 200, "un fotograma"));
+  await esperarMicrotareas();
+  igual(salida(), "frame\t1\tun fotograma\n", "el callback termina y limpia su loop");
+  win.avanzar(64);
+  igual(peticiones, 1, "timer.clear cancela la programación RAF pendiente");
+  if (H.warnings.length) throw new Error(`timer.frame registró errores: ${H.warnings.join("; ")}`);
+  return "RAF no se solapa durante await y timer.clear detiene el bucle";
+}, {
+  pasos: 500,
+  porQue: "un frame awaitable y su cancelación del RAF",
+});
 
 await prueba("crear, clases, atributos y texto UTF-8", async (doc, win) => {
   const { salida } = await correr(

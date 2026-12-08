@@ -15,8 +15,23 @@ export type LuaValue =
   | bigint
   | string
   | LuaTable
+  | LuaUserdata
   | LuaFunction
   | LuaThread;
+
+export interface LuaUpvalueCell {
+  identity: object;
+  value: LuaValue;
+}
+
+export interface LuaUpvalueSlot {
+  cell: LuaUpvalueCell;
+}
+
+export interface LuaUpvalue {
+  name: string;
+  slot: LuaUpvalueSlot;
+}
 
 export interface LuaFunction {
   kind: "lua" | "native";
@@ -29,17 +44,25 @@ export interface LuaFunction {
   jscall?: (args: LuaValue[]) => LuaValue[];
   /** Cuerpo traducido a generador de JS: esta función puede ceder. */
   cesora?: boolean;
+  /** El cuerpo puede suspenderse con `task.await` y admite despacho gestionado. */
+  taskable?: boolean;
+  /** El cuerpo es código Lua traducido a JavaScript, no una función C. */
+  compiled?: boolean;
   name?: string;
   source?: string;
   line?: number;
+  lastLineDefined?: number;
+  nparams?: number;
+  nups?: number;
+  activeLines?: number[];
   id?: number;
-  upvalues?: unknown;
+  upvalues?: LuaUpvalue[];
 }
 
 /** Las funciones nativas son generadores para poder suspenderlas. */
 export type NativeFn = (args: LuaValue[]) => Generator<LuaValue[], LuaValue[], LuaValue[]>;
 
-export type LuaKey = string | number | bigint | boolean | LuaTable | LuaFunction | LuaThread;
+export type LuaKey = string | number | bigint | boolean | LuaTable | LuaUserdata | LuaFunction | LuaThread;
 
 export type ThreadStatus = "suspended" | "running" | "normal" | "dead";
 
@@ -55,6 +78,7 @@ export function isFunction(v: LuaValue): v is LuaFunction {
     typeof v === "object" &&
     v !== null &&
     !(v instanceof LuaTable) &&
+    !(v instanceof LuaUserdata) &&
     !(v instanceof LuaThread) &&
     ((v as LuaFunction).kind === "lua" || (v as LuaFunction).kind === "native")
   );
@@ -100,6 +124,11 @@ export class LuaThread {
   closing: LuaValue[] = [];
   /** Llamadas protegidas vivas en este hilo (`pcall`, `xpcall`): ahí sí se cierra. */
   pcalls = 0;
+  debugHook: LuaFunction | null = null;
+  debugHookMask = "";
+  debugHookCount = 0;
+  debugHookTicks = 0;
+  debugHookRunning = false;
 
   constructor(id: number, fn: LuaValue = null, parent: LuaThread | null = null) {
     this.id = id;
@@ -222,6 +251,27 @@ export class LuaTable {
   }
 }
 
+/** Objeto opaco del host con metatabla y uservalues como userdata de Lua 5.4. */
+export class LuaUserdata {
+  meta: LuaTable | null = null;
+  uservalues: LuaValue[];
+  readonly id: number;
+  readonly payload: unknown;
+
+  constructor(id: number, payload: unknown, uservalueCount = 1) {
+    if (!Number.isSafeInteger(uservalueCount) || uservalueCount < 0) {
+      throw new RangeError("invalid userdata uservalue count");
+    }
+    this.id = id;
+    this.payload = payload;
+    this.uservalues = Array.from({ length: uservalueCount }, () => null);
+  }
+}
+
+export function isUserdata(v: LuaValue): v is LuaUserdata {
+  return v instanceof LuaUserdata;
+}
+
 /**
  * Las claves numéricas enteras se guardan como `bigint`. Un flotante con valor
  * entero es la misma clave, igual que en Lua.
@@ -238,6 +288,9 @@ function normNumKey(k: number | bigint): number | bigint {
 
 export class Scope {
   vars = new Map<string, LuaValue>();
+  localOrder: string[] = [];
+  upvalueBindings = new Map<string, LuaUpvalueSlot>();
+  private localCells = new Map<string, LuaUpvalueCell>();
   parent: Scope | null;
   /** Argumentos extra de una función vararg, vistos por `...`. */
   varargs: LuaValue[] | null = null;
@@ -263,9 +316,10 @@ export class Scope {
     let s: Scope | null = this;
     while (s) {
       if (s.vars.has(name)) return true;
+      if (s.upvalueBindings.has(name)) return true;
       s = s.parent;
     }
-    const globals = this.root().fallback;
+    const globals = this.environment();
     return globals ? globals.rawget(name) !== null : false;
   }
 
@@ -273,9 +327,11 @@ export class Scope {
     let s: Scope | null = this;
     while (s) {
       if (s.vars.has(name)) return s.vars.get(name)!;
+      const upvalue = s.upvalueBindings.get(name);
+      if (upvalue) return upvalue.cell.value;
       s = s.parent;
     }
-    const globals = this.root().fallback;
+    const globals = this.environment();
     return globals ? globals.rawget(name) : null;
   }
 
@@ -293,6 +349,7 @@ export class Scope {
     let s: Scope | null = this;
     while (s) {
       if (s.vars.has(name)) return true;
+      if (s.upvalueBindings.has(name)) return true;
       s = s.parent;
     }
     return false;
@@ -305,9 +362,15 @@ export class Scope {
         s.vars.set(name, value);
         return;
       }
+      const upvalue = s.upvalueBindings.get(name);
+      if (upvalue) {
+        upvalue.cell.value = value;
+        return;
+      }
       s = s.parent;
     }
-    if (this.fallback) this.fallback.rawset(name, value);
+    const globals = this.environment();
+    if (globals) globals.rawset(name, value);
     else this.root().vars.set(name, value);
   }
 
@@ -323,7 +386,71 @@ export class Scope {
   }
 
   declare(name: string, value: LuaValue) {
+    if (!this.vars.has(name)) this.localOrder.push(name);
     this.vars.set(name, value);
+  }
+
+  activeLocals(functionScope: Scope): { name: string; get(): LuaValue; set(value: LuaValue): void }[] {
+    const chain: Scope[] = [];
+    let scope: Scope | null = this;
+    while (scope) {
+      chain.push(scope);
+      if (scope === functionScope) break;
+      scope = scope.parent;
+    }
+    if (chain[chain.length - 1] !== functionScope) return [];
+    const locals: { name: string; get(): LuaValue; set(value: LuaValue): void }[] = [];
+    for (const active of chain.reverse()) {
+      for (const name of active.localOrder) {
+        if (!active.vars.has(name)) continue;
+        locals.push({
+          name,
+          get: () => active.vars.get(name) ?? null,
+          set: (value) => active.vars.set(name, value),
+        });
+      }
+    }
+    return locals;
+  }
+
+  /** Celda estable para closures, `debug.upvalueid` y `debug.upvaluejoin`. */
+  upvalueCell(name: string): LuaUpvalueCell | null {
+    let s: Scope | null = this;
+    while (s) {
+      if (s.vars.has(name)) {
+        let cell = s.localCells.get(name);
+        if (!cell) {
+          cell = { identity: {} } as LuaUpvalueCell;
+          Object.defineProperty(cell, "value", {
+            get: () => s!.vars.get(name) ?? null,
+            set: (value: LuaValue) => s!.vars.set(name, value),
+          });
+          s.localCells.set(name, cell);
+        }
+        return cell;
+      }
+      const upvalue = s.upvalueBindings.get(name);
+      if (upvalue) return upvalue.cell;
+      s = s.parent;
+    }
+    return null;
+  }
+
+  private environment(): LuaTable | null {
+    let s: Scope | null = this;
+    while (s) {
+      if (s.vars.has("_ENV")) {
+        const env = s.vars.get("_ENV")!;
+        return env instanceof LuaTable ? env : null;
+      }
+      const upvalue = s.upvalueBindings.get("_ENV");
+      if (upvalue) {
+        const env = upvalue.cell.value;
+        return env instanceof LuaTable ? env : null;
+      }
+      s = s.parent;
+    }
+    return this.root().fallback;
   }
 
   root(): Scope {

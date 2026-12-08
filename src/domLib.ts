@@ -3,8 +3,8 @@
  *
  * Instala en un `LuaHost` las tablas `dom`, `timer`, `sound`, `store` y `win`.
  * Está pensado para los programas Lua **traducidos a JavaScript** (emit.ts):
- * cada elemento es una tabla Lua cuya metatabla lee y escribe propiedades del
- * elemento real, y los eventos llegan como tablas Lua.
+ * cada elemento del navegador es un userdata Lua cuya metatabla lee y escribe
+ * propiedades del elemento real, y los eventos llegan como tablas Lua.
  *
  * Las cadenas de Lua son cadenas de bytes (lexer.ts): lo que entra al DOM pasa
  * por `fromBytes` y lo que sale por `toBytes`, así que el programa Lua no tiene
@@ -13,13 +13,8 @@
 
 import { LuaError, fromBytes, toBytes } from "./lexer.ts";
 import type { LuaHost } from "./luaHost.ts";
-import type { LuaFunction, LuaTable, LuaValue } from "./luaValues.ts";
-import { LuaTable as Table } from "./luaValues.ts";
-
-/** Tabla Lua que envuelve un elemento: lleva el nodo en `_el`. */
-interface ElementTable extends LuaTable {
-  _el?: Element;
-}
+import type { LuaFunction, LuaTable, LuaUserdata, LuaValue } from "./luaValues.ts";
+import { isTable, isUserdata } from "./luaValues.ts";
 
 /** Propiedades legibles/escribibles del elemento por nombre. */
 const READ: Record<string, (el: Element) => LuaValue> = {
@@ -54,6 +49,14 @@ function asString(v: LuaValue): string {
   return String(v);
 }
 
+function luaBytes(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    out += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return out;
+}
+
 const EVENT_READ: Record<string, (ev: Event) => LuaValue> = {
   type: (ev) => toBytes(ev.type),
   key: (ev) => toBytes((ev as KeyboardEvent).key ?? ""),
@@ -80,20 +83,21 @@ export function installDom(H: LuaHost, options: DomOptions = {}) {
   if (!doc) throw new LuaError("no hay documento donde instalar el puente de DOM");
 
   const evCache = new WeakMap<Event, LuaTable>();
-  const elCache = new WeakMap<Element, ElementTable>();
+  const elCache = new WeakMap<Element, LuaUserdata>();
+  const nodeCache = new WeakMap<LuaUserdata, Element>();
 
-  function wrap(el: Element): ElementTable {
+  function wrap(el: Element): LuaUserdata {
     const found = elCache.get(el);
     if (found) return found;
-    const t = H.newTable() as ElementTable;
-    t._el = el;
-    elCache.set(el, t);
+    const userdata = H.newUserdata(el, 0);
+    elCache.set(el, userdata);
+    nodeCache.set(userdata, el);
     const meta = H.newTable();
     H.setNative(meta, "__index", (args) => [readProp(el, args[1])]);
     H.setNative(meta, "__newindex", (args) => (writeProp(el, args[1], args[2]), []));
     meta.rawset("__name", toBytes("elemento"));
-    t.meta = meta;
-    return t;
+    userdata.meta = meta;
+    return userdata;
   }
 
   function wrapEvent(ev: Event): LuaTable {
@@ -214,7 +218,7 @@ export function installDom(H: LuaHost, options: DomOptions = {}) {
   }
 
   function nodeOf(v: LuaValue): Element | null {
-    return v instanceof Table ? ((v as ElementTable)._el ?? null) : null;
+    return isUserdata(v) ? nodeCache.get(v) ?? null : null;
   }
 
   function readProp(el: Element, key: LuaValue): LuaValue {
@@ -246,6 +250,18 @@ export function installDom(H: LuaHost, options: DomOptions = {}) {
 
   let handlerSeq = 0;
   const listeners = new Map<bigint, { target: EventTarget; type: string; fn: EventListener }>();
+  const taskError = (where: string) => (error: LuaValue) => {
+    const message = fromBytes(H.stringify(error));
+    H.warnings.push(`${where}: ${message}`);
+    console.error(`[lua] error en ${where}:`, message);
+  };
+  const dispatch = (
+    fn: LuaValue,
+    args: LuaValue[],
+    where: string,
+    onError = taskError(where),
+    onComplete?: () => void,
+  ) => H.dispatchCallback(fn, args, 4000, onError, onComplete);
 
   function addListener(target: EventTarget, type: string, fn: LuaValue, capture: boolean): LuaValue {
     if (fn === null) throw new LuaError("dom.on necesita una función");
@@ -253,8 +269,7 @@ export function installDom(H: LuaHost, options: DomOptions = {}) {
     const listener: EventListener = (ev) => {
       try {
         // Cada manejador es una ejecución nueva: presupuesto propio, corto.
-        H.beginRun(4000);
-        H.callAll(fn, [wrapEvent(ev)]);
+        dispatch(fn, [wrapEvent(ev)], `el manejador de ${type}`);
       } catch (err) {
         console.error(`[lua] error en el manejador de ${type}:`, (err as Error)?.message ?? err);
       }
@@ -276,7 +291,7 @@ export function installDom(H: LuaHost, options: DomOptions = {}) {
 
   const dom = H.newTable();
   const targetOf = (v: LuaValue): Element | null | undefined => {
-    if (v instanceof Table) return nodeOf(v);
+    if (isUserdata(v)) return nodeOf(v);
     if (typeof v === "string") {
       const found = doc.querySelector(fromBytes(v));
       return found ?? null;
@@ -301,8 +316,7 @@ export function installDom(H: LuaHost, options: DomOptions = {}) {
     off: (a) => (removeListener(a[0]), []),
     ready: (a) => {
       const correr = () => {
-        H.beginRun(4000);
-        H.callAll(a[0], []);
+        dispatch(a[0] ?? null, [], "dom.ready");
       };
       if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", correr);
       else correr();
@@ -332,6 +346,92 @@ export function installDom(H: LuaHost, options: DomOptions = {}) {
   }
   H.setGlobal("dom", dom);
 
+  // --------------------------------------------------------------- web fetch
+
+  const responses = new WeakMap<LuaUserdata, { response: Response; controller: AbortController | null; url: URL }>();
+  const responseMethods = H.newTable();
+  const responseOf = (value: LuaValue) => {
+    if (!isUserdata(value)) throw new LuaError("web.Response method expects a response");
+    const payload = responses.get(value);
+    if (!payload) throw new LuaError("invalid web.Response userdata");
+    return payload;
+  };
+  H.setNative(responseMethods, "text", (args) => {
+    const payload = responseOf(args[0] ?? null);
+    const future = Promise.resolve().then(() => payload.response.text()).then((text) => [toBytes(text)]);
+    return [H.createFuture(future, () => payload.controller?.abort())];
+  });
+  H.setNative(responseMethods, "bytes", (args) => {
+    const payload = responseOf(args[0] ?? null);
+    const future = Promise.resolve()
+      .then(() => payload.response.arrayBuffer())
+      .then((buffer) => [luaBytes(new Uint8Array(buffer))]);
+    return [H.createFuture(future, () => payload.controller?.abort())];
+  });
+  const web = H.newTable();
+  H.setNative(web, "fetch", (args) => {
+    const capability = H.webFetch;
+    if (!capability) throw new LuaError("web.fetch is disabled by the host");
+    if (typeof args[0] !== "string") throw new LuaError("web.fetch expects a URL string");
+    let url: URL;
+    try {
+      url = new URL(fromBytes(args[0]), win.location.href);
+    } catch (err) {
+      throw new LuaError(`web.fetch: invalid URL: ${(err as Error)?.message ?? err}`);
+    }
+    if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password) {
+      throw new LuaError("web.fetch only allows credential-free HTTP(S) URLs");
+    }
+    const options = args[1] ?? null;
+    if (options !== null && !isTable(options)) throw new LuaError("web.fetch options must be a table");
+    const method = isTable(options) ? options.rawget(toBytes("method")) : null;
+    const body = isTable(options) ? options.rawget(toBytes("body")) : null;
+    const rawHeaders = isTable(options) ? options.rawget(toBytes("headers")) : null;
+    if (method !== null && typeof method !== "string") throw new LuaError("web.fetch method must be a string");
+    if (body !== null && typeof body !== "string") throw new LuaError("web.fetch body must be a string");
+    if (rawHeaders !== null && !isTable(rawHeaders)) throw new LuaError("web.fetch headers must be a table");
+    const headers: Record<string, string> = {};
+    if (isTable(rawHeaders)) {
+      for (const key of rawHeaders.keys()) {
+        if (typeof key !== "string") throw new LuaError("web.fetch header names must be strings");
+        const value = rawHeaders.rawget(key);
+        if (typeof value !== "string") throw new LuaError("web.fetch header values must be strings");
+        headers[fromBytes(key)] = fromBytes(value);
+      }
+    }
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    const init: RequestInit = {
+      method: typeof method === "string" ? fromBytes(method) : "GET",
+      headers,
+      credentials: "omit",
+      redirect: capability.allowRedirects ? "follow" : "error",
+      ...(body === null ? {} : { body: fromBytes(body) }),
+      ...(controller ? { signal: controller.signal } : {}),
+    };
+    if (capability.allow && !capability.allow(url, init)) {
+      throw new LuaError(`web.fetch denied by host policy: ${url.href}`);
+    }
+    const future = Promise.resolve().then(() => capability.fetcher.call(globalThis, url, init)).then((response) => {
+      const userdata = H.newUserdata(response, 0);
+      responses.set(userdata, { response, controller, url });
+      const meta = H.newTable();
+      meta.rawset("__name", toBytes("web.Response"));
+      H.setNative(meta, "__index", (values) => {
+        const payload = responseOf(values[0] ?? null);
+        const key = values[1];
+        if (key === toBytes("status")) return [BigInt(payload.response.status)];
+        if (key === toBytes("ok")) return [payload.response.ok];
+        if (key === toBytes("url")) return [toBytes(payload.response.url || payload.url.href)];
+        if (key === toBytes("text") || key === toBytes("bytes")) return [responseMethods.rawget(key)];
+        return [null];
+      });
+      userdata.meta = meta;
+      return [userdata];
+    });
+    return [H.createFuture(future, () => controller?.abort())];
+  });
+  H.setGlobal("web", web);
+
   // -------------------------------------------------------------- tiempo
 
   const timer = H.newTable();
@@ -339,8 +439,7 @@ export function installDom(H: LuaHost, options: DomOptions = {}) {
     const ms = Math.max(0, H.toNum(a[0] ?? null));
     const id = win.setTimeout(() => {
       try {
-        H.beginRun(4000);
-        H.callAll(a[1], []);
+        dispatch(a[1] ?? null, [], "timer.after");
       } catch (err) {
         console.error("[lua] error en timer.after:", (err as Error)?.message ?? err);
       }
@@ -351,8 +450,10 @@ export function installDom(H: LuaHost, options: DomOptions = {}) {
     const ms = Math.max(0, H.toNum(a[0] ?? null));
     const id = win.setInterval(() => {
       try {
-        H.beginRun(4000);
-        H.callAll(a[1], []);
+        dispatch(a[1] ?? null, [], "timer.every", (error) => {
+          win.clearInterval(id);
+          taskError("timer.every")(error);
+        });
       } catch (err) {
         win.clearInterval(id);
         console.error("[lua] error en timer.every:", (err as Error)?.message ?? err);
@@ -378,7 +479,23 @@ export function installDom(H: LuaHost, options: DomOptions = {}) {
   // cancelarlo de verdad: si no, el `requestAnimationFrame` ya programado vuelve
   // a entrar y el bucle renace después de `timer.clear`.
   const pendingFrame = new Map<number, number>();
+  const frameTasks = new Map<number, LuaUserdata>();
   let frameSeq = 0;
+  const stopFrame = (id: number) => {
+    frames.delete(id);
+    const task = frameTasks.get(id);
+    if (task) {
+      frameTasks.delete(id);
+      if (H.taskStatus(task)[0] === "waiting") H.cancelTask(task);
+    }
+    const handle = pendingFrame.get(id);
+    if (handle !== undefined) {
+      pendingFrame.delete(id);
+      const w = win as unknown as { cancelAnimationFrame?: (h: number) => void };
+      if (typeof w.cancelAnimationFrame === "function") w.cancelAnimationFrame(handle);
+      win.clearTimeout(handle as unknown as number);
+    }
+  };
   H.setNative(timer, "frame", (a) => {
     const id = ++frameSeq;
     frames.add(id);
@@ -389,20 +506,33 @@ export function installDom(H: LuaHost, options: DomOptions = {}) {
       else pendingFrame.set(id, win.setTimeout(() => paso(Date.now()), 16) as unknown as number);
     };
     function paso(t: number) {
+      pendingFrame.delete(id);
       if (!frames.has(id)) return;
       const ahora = typeof t === "number" && Number.isFinite(t) ? t : Date.now();
       if (inicio === null) inicio = ahora;
       try {
-        H.beginRun(4000);
         // `frame(fn)`: el callback es el PRIMER argumento (en `after`/`every`
         // hay dos, el retardo delante, y por eso allí es `a[1]`).
-        H.callAll(a[0], [ahora - inicio]);
+        const handle = dispatch(
+          a[0] ?? null,
+          [ahora - inicio],
+          "timer.frame",
+          (error) => {
+            stopFrame(id);
+            taskError("timer.frame")(error);
+          },
+          () => {
+            frameTasks.delete(id);
+            if (frames.has(id)) programar();
+          },
+        );
+        if (handle === null && frames.has(id)) programar();
+        else if (handle && ["running", "waiting"].includes(String(H.taskStatus(handle)[0]))) frameTasks.set(id, handle);
       } catch (err) {
-        frames.delete(id);
+        stopFrame(id);
         console.error("[lua] error en timer.frame:", (err as Error)?.message ?? err);
         return;
       }
-      if (frames.has(id)) programar();
     }
     programar();
     return [BigInt(-id)];
@@ -410,15 +540,7 @@ export function installDom(H: LuaHost, options: DomOptions = {}) {
   H.setNative(timer, "clear", (a) => {
     const id = Number(H.toNum(a[0] ?? null));
     if (id < 0) {
-      const bucle = -id;
-      frames.delete(bucle);
-      const handle = pendingFrame.get(bucle);
-      if (handle !== undefined) {
-        pendingFrame.delete(bucle);
-        const w = win as unknown as { cancelAnimationFrame?: (h: number) => void };
-        if (typeof w.cancelAnimationFrame === "function") w.cancelAnimationFrame(handle);
-        win.clearTimeout(handle as unknown as number);
-      }
+      stopFrame(-id);
       return [];
     }
     win.clearTimeout(id);

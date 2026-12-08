@@ -1,5 +1,5 @@
 /**
- * Análisis de alcanzabilidad de `coroutine.yield` para el traductor.
+ * Análisis de alcanzabilidad de cesiones Lua y esperas gestionadas por el host.
  *
  * El traductor emite JavaScript con la pila nativa del motor, y `yield` sólo
  * puede suspender una pila si **cada** marco del camino es un generador de JS y
@@ -9,8 +9,8 @@
  *
  * # Las fichas
  *
- * No se sigue el valor de las variables sino su **procedencia**, con seis
- * categorías para lo que puede haber en un callo:
+ * No se sigue el valor de las variables sino su **procedencia**, con categorías
+ * para lo que puede haber en un callo:
  *
  *  · `func` — una función del propio chunk, identificada por su nodo: se sabe si
  *    cede, y ahí hay que delegar;
@@ -18,14 +18,15 @@
  *    `coroutine.resume`…): nunca cede hacia nosotros;
  *  · `propaga` — `pcall` / `xpcall`: no ceden por sí, pero rellaman a un
  *    argumento y esa cesión **sí** sube (en el binario `lua_pcallk` es cedente);
- *  · `yld`  — `coroutine.yield`, la fuente;
+ *  · `yld`  — `coroutine.yield`, la fuente de las coroutines estándar;
+ *  · `await` — `task.await`, la fuente de una suspensión gestionada;
  *  · `data` — algo que no puede ser callable (números, cadenas, literales de
  *    tabla, aritmética, resultados de `tostring`…): llamarlo falla igual que en
  *    Lua;
  *  · `incierto` — parámetros, varargs, campos de tabla, receivers de método,
  *    globales que el chunk no declaró como función…
  *
- * Una llamada cede si su callo es `yld`, `incierto`, o una función marcada. Es
+ * Una llamada cede si su callo es `yld`, `await`, `incierto`, o una función marcada. Es
  * deliberadamente conservador: `incierto` produce generadores de más (más
  * lentos, nunca incorrectos) en vez de prometer algo que no se puede sostener.
  * Dos salidas de ese conservadurismo, ambas comprobadas contra el binario:
@@ -34,21 +35,22 @@
  *    síncrono) y no hace falta: ahí `I.current` es el hilo principal y
  *    `coroutine.yield` comprueba justo eso, así que da el error de Lua en lugar
  *    de suspender, que es lo que hace el binario;
- *  · una función marcada pasada a `timer.after`, `dom.on`, `table.sort` o
- *    `string.gsub` se llama en frontera C, y ahí el binario también da
- *    `attempt to yield across a C-call boundary`, con lo que coincide.
+ *  · una función que usa `coroutine.yield` pasada a una API de callback C
+ *    (`table.sort`, `string.gsub`) se llama en frontera no cedente, y el
+ *    binario también da `attempt to yield across a C-call boundary`.
+ *    `task.await` es distinto: el host gestiona sólo los callbacks de navegador
+ *    que el emisor marca como taskables.
  *
  * # Lo que se rechaza
  *
- * Un metamétodo que puede acabar conteniendo una función que cede. El host
- * llama a los metamétodos con `callValue` (frontera C), pero en Lua 5.4
- * `__index` es cedente: si una función que cede acaba bajo `__index`, el binario
- * suspende la corutina y el JS daría un error. Eso no se approxima: se rechaza
- * con el nombre del metamétodo, su línea y de dónde viene la función.
+ * `__index`, `__newindex`, `__call`, operadores, `__close` y `__pairs` pueden
+ * ceder en Lua 5.4. El host los ejecuta por rutas generadoras; `__tostring`
+ * sigue entrando por una frontera C no cedente, por lo que un posible `yield`
+ * ahí se rechaza con el nombre del metamétodo, línea y procedencia.
  *
- * El análisis se apaga si el chunk no menciona `coroutine`: sin fuente de yield
- * no hay nada que sostener y el JavaScript sale exactamente como siempre
- * (cuerpos síncronos, cero generadores, cero coste).
+ * El análisis se apaga si el chunk no menciona `coroutine` ni `task.await`: sin
+ * fuente de suspensión, el JavaScript sale como siempre (cuerpos síncronos,
+ * cero generadores, cero coste).
  */
 
 import type { Expr, ExprFunc, ExprTableField, Stat } from "./parser.ts";
@@ -66,13 +68,16 @@ export class CesionRechazo extends Error {
 export interface Cesiones {
   /** Nodos de función que deben emitirse como `function*`. */
   generadoras: Set<ExprFunc>;
+  /** Funciones que pueden esperar una Future, para callbacks gestionados. */
+  taskables: Set<ExprFunc>;
   /** Nodos de llamada (y bucles genéricos) que hay que escribir con `yield*`. */
   ceden: Set<Expr | Stat>;
   /** Si el chunk menciona `coroutine` (de los mensajes de rechazo). */
   hayCorutinas: boolean;
+  hayTareas: boolean;
 }
 
-type Clase = "func" | "nat" | "propaga" | "data" | "tabla" | "incierto" | "yld";
+type Clase = "func" | "nat" | "propaga" | "data" | "tabla" | "incierto" | "yld" | "await" | "corolib" | "tasklib" | "globales";
 
 interface Ficha {
   clase: Clase;
@@ -86,8 +91,12 @@ const DATA: Ficha = { clase: "data", id: -1, texto: "un valor que no se puede ll
 /** Tabla del programa: no cede, pero sus campos pueden ser cualquier cosa. */
 const TABLA: Ficha = { clase: "tabla", id: -1, texto: "una tabla del programa" };
 const NAT: Ficha = { clase: "nat", id: -1, texto: "una nativa del host" };
+const COROLIB: Ficha = { clase: "corolib", id: -1, texto: "la biblioteca coroutine" };
+const TASKLIB: Ficha = { clase: "tasklib", id: -1, texto: "la biblioteca task" };
+const GLOBALES: Ficha = { clase: "globales", id: -1, texto: "la tabla global _G" };
 const INC: Ficha = { clase: "incierto", id: -1, texto: "un valor de procedencia incierta" };
 const YLD: Ficha = { clase: "yld", id: -1, texto: "coroutine.yield" };
+const AWAIT: Ficha = { clase: "await", id: -1, texto: "task.await" };
 
 /** Globales del host que son nativas, o bibliotecas de nativas. */
 const NATIVAS = new Set([
@@ -95,18 +104,18 @@ const NATIVAS = new Set([
   "rawset", "rawequal", "rawlen", "select", "setmetatable", "getmetatable",
   "assert", "error", "pcall", "xpcall", "unpack", "os", "io", "string",
   "table", "math", "utf8", "coroutine", "dom", "timer", "sound", "store",
-  "ventana", "win", "_G", "_VERSION",
+  "ventana", "win", "task", "_G", "_VERSION",
 ]);
 
 /** Nativas que rellaman a un argumento dejando subir su cesión. */
 const PROPAGAN = new Set(["pcall", "xpcall"]);
 
 /**
- * Nombres cuya llamada devuelve algo callable pero no cedente: `pairs` da
- * `next`, `coroutine.wrap` da una reanudadora. Son los que permiten escribir
- * `for k, v in pairs(t)` sin llenar el programa de generadores.
+ * Nombres cuya llamada devuelve iteradores que no ceden: `ipairs` da un
+ * iterador nativo y `coroutine.wrap` una reanudadora. `pairs` queda fuera porque
+ * su `__pairs` puede ceder y devolver un iterador Lua que también ceda.
  */
-const DEVUELVE_ITERADOR = new Set(["pairs", "ipairs", "gmatch", "lines", "wrap", "next"]);
+const DEVUELVE_ITERADOR = new Set(["ipairs", "gmatch", "lines", "wrap", "next"]);
 
 /** Nombres cuya llamada devuelve algo que no puede ser una función. */
 const DEVUELVE_DATA = new Set([
@@ -175,6 +184,7 @@ class Buscador {
   private enFunc = -1;
   private enLinea = 0;
   hayCorutinas = false;
+  hayTareas = false;
 
   // ------------------------------------------------------------ fichas
 
@@ -198,6 +208,26 @@ class Buscador {
     return this.g.get(name) ?? null;
   }
 
+  private global(name: string): Ficha {
+    const asignada = this.g.get(name);
+    if (asignada !== undefined) return asignada;
+    if (name === "pairs") return { clase: "incierto", id: -1, texto: "pairs" };
+    if (name === "coroutine") {
+      this.hayCorutinas = true;
+      return COROLIB;
+    }
+    if (name === "_G") return GLOBALES;
+    if (name === "task") return TASKLIB;
+    if (name === "yield") {
+      this.hayCorutinas = true;
+      return YLD;
+    }
+    if (NATIVAS.has(name)) {
+      return PROPAGAN.has(name) ? { clase: "propaga", id: -1, texto: name } : NAT;
+    }
+    return { clase: "incierto", id: -1, texto: `la global '${name}'` };
+  }
+
   private registrar(nodo: ExprFunc, nombre: string): number {
     let id = this.ids.get(nodo);
     if (id === undefined) {
@@ -213,6 +243,17 @@ class Buscador {
 
   private func(id: number, texto: string): Ficha {
     return { clase: "func", id, texto };
+  }
+
+  private posibleCesion(nodo: Expr | Stat): void {
+    if (this.enFunc < 0) return;
+    this.sitios.push({
+      nodo,
+      resuelto: INC,
+      args: [],
+      fn: this.enFunc,
+      linea: this.enLinea,
+    });
   }
 
   /** Bautiza una función registrada como literal, cuando se le pone nombre. */
@@ -239,29 +280,45 @@ class Buscador {
         return this.func(id, "una función anónima");
       }
       case "var": {
-        if (e.name === "coroutine" || e.name === "yield") this.hayCorutinas = true;
         const previa = this.mirar(e.name);
         if (previa !== null) return previa;
-        if (NATIVAS.has(e.name)) {
-          return PROPAGAN.has(e.name) ? { clase: "propaga", id: -1, texto: e.name } : NAT;
-        }
-        return { clase: "incierto", id: -1, texto: `la global '${e.name}'` };
+        return this.global(e.name);
       }
       case "vararg":
         return { clase: "incierto", id: -1, texto: "los varargs" };
       case "index": {
         const clave = e.key.k === "string" ? e.key.v : null;
-        const obj = e.obj;
-        if (clave !== null && obj.k === "var" && this.mirar(obj.name) === null) {
-          if (obj.name === "coroutine") {
+        const base = this.ficha(e.obj);
+        this.ficha(e.key);
+        this.posibleCesion(e);
+        if (base.clase === "corolib") {
+          this.hayCorutinas = true;
+          if (clave === "yield") return YLD;
+          return clave === null ? INC : NAT;
+        }
+        if (base.clase === "tasklib") {
+          if (clave === "await") {
+            this.hayTareas = true;
+            return AWAIT;
+          }
+          if (clave === null) {
+            this.hayTareas = true;
+            return INC;
+          }
+          return NAT;
+        }
+        if (base.clase === "globales") {
+          if (clave === null) this.hayCorutinas = true;
+          return clave === null ? INC : this.global(clave);
+        }
+        if (clave !== null && e.obj.k === "var" && this.mirar(e.obj.name) === null) {
+          if (e.obj.name === "coroutine") {
             this.hayCorutinas = true;
             if (clave === "yield") return YLD;
             return NAT;
           }
-          if (NATIVAS.has(obj.name)) return NAT;
+          if (NATIVAS.has(e.obj.name)) return NAT;
         }
-        const base = this.ficha(obj);
-        this.ficha(e.key);
         // Una tabla del programa si tiene campos: `T.prod` puede ser lo que sea
         // (aqui cae la funcion que cede de `T.prod()`), y una tabla que no es
         // del programa menos aun. Solo los valores que no admiten campos
@@ -271,11 +328,13 @@ class Buscador {
       }
       case "un":
         this.ficha(e.e);
-        return DATA;
+        if (e.op !== "not") this.posibleCesion(e);
+        return INC;
       case "bin":
         this.ficha(e.l);
         this.ficha(e.r);
-        return DATA;
+        this.posibleCesion(e);
+        return INC;
       case "and":
       case "or": {
         const l = this.ficha(e.l);
@@ -359,6 +418,19 @@ class Buscador {
     switch (s.k) {
       case "local": {
         const srcs = s.exprs.map((x) => this.ficha(x));
+        if (s.attribs.includes("close") && this.enFunc >= 0) {
+          // Un `<close>` llama automáticamente a `__close` durante el finally.
+          // Esa llamada puede ceder, aunque no aparezca como llamada explícita
+          // en el AST; se propaga igual que cualquier llamada de procedencia
+          // incierta para mantener generadora toda la pila que la contiene.
+          this.sitios.push({
+            nodo: s,
+            resuelto: INC,
+            args: [],
+            fn: this.enFunc,
+            linea: s.line,
+          });
+        }
         s.names.forEach((name, i) => {
           // Lo que sobre de la lista de valores es nil; el último valor puede
           // expandirse, así que se propaga a los nombres que queden a su
@@ -382,6 +454,7 @@ class Buscador {
           if (t.k === "index") {
             this.ficha(t.obj);
             this.ficha(t.key);
+            this.posibleCesion(s);
             if (t.key.k === "string" && METAMETODOS.has(t.key.v)) {
               this.dudoso(t.key.v, h, s.line);
             }
@@ -427,9 +500,8 @@ class Buscador {
         const primera = s.exprs.length ? s.exprs[0] : null;
         const iter = primera ? this.ficha(primera) : DATA;
         for (let i = 1; i < s.exprs.length; i++) this.ficha(s.exprs[i]);
-        // `pairs`, `ipairs`, `gmatch`, `lines`, `next` y `coroutine.wrap` son
-        // nativas cuyo iterador no cede: sin esta excepción cada `for k, v in
-        // pairs(t)` convertiría su función en generador.
+        // Los iteradores nativos conocidos no ceden. `pairs` no está en esta
+        // lista: `__pairs` puede ceder y devolver un iterador Lua cedente.
         const nombre = primera ? nombreDe(primera.k === "call" ? primera.fn : primera) : null;
         const seguro = nombre !== null && (DEVUELVE_ITERADOR.has(nombre) || DEVUELVE_DATA.has(nombre));
         this.sitios.push({
@@ -459,6 +531,7 @@ class Buscador {
           const key = s.target.key;
           this.ficha(obj);
           this.ficha(key);
+          this.posibleCesion(s);
           if (key.k === "string" && METAMETODOS.has(key.v)) {
             this.dudoso(key.v, h, s.line);
           }
@@ -503,25 +576,38 @@ class Buscador {
   // ----------------------------------------------------------- decisión
 
   /** Punto fijo: qué funciones pueden ceder, y qué sitios hay que delegar. */
-  resolver(): { generadoras: Set<ExprFunc>; ceden: Set<Expr | Stat> } {
+  resolver(): { generadoras: Set<ExprFunc>; taskables: Set<ExprFunc>; ceden: Set<Expr | Stat> } {
     const Y = new Set<number>();
+    const A = new Set<number>();
     const puedeCeder = (h: Ficha): boolean =>
-      h.clase === "yld" || h.clase === "incierto" || (h.clase === "func" && Y.has(h.id));
+      h.clase === "yld" || h.clase === "await" || h.clase === "incierto" || h.clase === "tabla" ||
+      (h.clase === "func" && Y.has(h.id));
+    const puedeEsperar = (h: Ficha): boolean =>
+      h.clase === "await" || (h.clase === "func" && A.has(h.id));
     const cede = (s: Sitio): boolean => {
       const r = s.resuelto;
       // Llamar a una tabla pasa por `__call`, y ahi tambien puede haber algo
       // que cede: se trata como callo incierto.
-      if (r.clase === "yld" || r.clase === "incierto" || r.clase === "tabla") return true;
+      if (r.clase === "yld" || r.clase === "await" || r.clase === "incierto" || r.clase === "tabla") return true;
       if (r.clase === "func") return Y.has(r.id);
       if (r.clase === "propaga") return s.args.some(puedeCeder);
       return false; // nat, data
     };
+    const espera = (s: Sitio): boolean => {
+      const r = s.resuelto;
+      if (r.clase === "await") return true;
+      if (r.clase === "func") return A.has(r.id);
+      return r.clase === "propaga" && s.args.some(puedeEsperar);
+    };
     for (;;) {
       let cambio = false;
       for (const s of this.sitios) {
-        if (!cede(s)) continue;
-        if (s.fn >= 0 && !Y.has(s.fn)) {
+        if (cede(s) && s.fn >= 0 && !Y.has(s.fn)) {
           Y.add(s.fn);
+          cambio = true;
+        }
+        if (espera(s) && s.fn >= 0 && !A.has(s.fn)) {
+          A.add(s.fn);
           cambio = true;
         }
       }
@@ -529,15 +615,19 @@ class Buscador {
     }
     const generadoras = new Set<ExprFunc>();
     for (const id of Y) generadoras.add(this.funciones[id]);
+    const taskables = new Set<ExprFunc>();
+    for (const id of A) taskables.add(this.funciones[id]);
     const ceden = new Set<Expr | Stat>();
     for (const s of this.sitios) if (cede(s)) ceden.add(s.nodo);
 
-    // Los metamétodos dudosos sólo molestan si hay funciones que ceden: si el
-    // análisis no marcó ninguna, no hay nada que sostener y no se rechaza nada.
+    // Los metamétodos con ruta cedente usan las variantes generadoras del host.
+    // `__tostring` todavía llega desde una API C no cedente.
     if (Y.size > 0) {
+      const noCedentes = new Set(["__tostring"]);
       const malo = this.dudosos.find(
-        (d) => d.ficha.clase === "yld" || d.ficha.clase === "incierto" || d.ficha.clase === "propaga" ||
-          (d.ficha.clase === "func" && Y.has(d.ficha.id)),
+        (d) => noCedentes.has(d.key) &&
+          (d.ficha.clase === "yld" || d.ficha.clase === "incierto" || d.ficha.clase === "propaga" ||
+            (d.ficha.clase === "func" && Y.has(d.ficha.id))),
       );
       if (malo) {
         const origen =
@@ -552,7 +642,7 @@ class Buscador {
         );
       }
     }
-    return { generadoras, ceden };
+    return { generadoras, taskables, ceden };
   }
 }
 
@@ -564,9 +654,9 @@ class Buscador {
 export function analizarCesiones(stats: Stat[]): Cesiones {
   const b = new Buscador();
   b.raiz(stats);
-  if (!b.hayCorutinas) {
-    return { generadoras: new Set(), ceden: new Set(), hayCorutinas: false };
+  if (!b.hayCorutinas && !b.hayTareas) {
+    return { generadoras: new Set(), taskables: new Set(), ceden: new Set(), hayCorutinas: false, hayTareas: false };
   }
   const r = b.resolver();
-  return { ...r, hayCorutinas: true };
+  return { ...r, hayCorutinas: b.hayCorutinas, hayTareas: b.hayTareas };
 }
