@@ -37,6 +37,7 @@ npm run site       # variante estática sin <script>
 npm run test:vfs   # fuentes sync/async, HTTP bajo demanda, consola y userdata
 npm run test:lua-runner  # ejecutor Node, carga dinámica y VFS por rutas (18/18)
 npm run test:fuzz-lua    # fuzz Lua 5.4 → walk-AST/emisor (100 casos, semilla fija)
+npm run fuzz:j2l:smoke   # fuzz JS → Lua (40 casos, sin minimizar; 1 ULP conocido)
 npm run check      # suites sin navegador (NO incluye check-client)
 npm run test:page  # Chromium/CDP; sitio servido en :8123 y CDP_PORT=9231
 npm run test:async-page  # Chromium/CDP; API local separada para CORS y cancelación
@@ -63,19 +64,22 @@ una está declarada en el caso, no contada a ojo.
 
 | Comando | Qué hace | Estado esperado |
 | --- | --- | --- |
-| `npm run test:lua` | intérprete (walk-AST) contra Lua 5.4 oficial | 276 casos: 255 ✓, **21 skip** (`skip: true`, sólo los corre el traductor) |
-| `npm run test:js` | los mismos casos traducidos a JS | **273/273**, y **3 rechazos declarados** con `refuse` |
+| `npm run test:lua` | intérprete (walk-AST) contra Lua 5.4 oficial | 286 casos: 277 ✓, **9 skip** con motivo documentado |
+| `npm run test:js` | los mismos casos traducidos a JS | **279/279**, y **7 rechazos declarados** con `refuse` |
 | `npm run test:lua-runner` | ejecutor Node: archivos, args, carga dinámica, `require` y VFS por rutas | **18/18** |
 | `npm run test:fuzz-lua` | corpus Lua 5.4 contra walk-AST y emisor | **100/100**, 12–13 por 8 familias; seed `0x5E1570A5` |
 | `npm run test:vfs` | fuentes sync/async, HTTP bajo demanda, consola y userdata en ambos motores | verde |
 | `npm run test:jsrt` | prelude `lua/jsrt.lua` (`J`) en Node vs Lua | 153 casos: **150 ✓ + 3 límites documentados** |
-| `npm run test:j2l` | JS → Lua contra **Node** y el **binario** de Lua | **39/39** (14 rechazos comprobados) |
+| `npm run test:j2l` | JS → Lua contra **Node** y el **binario** de Lua | **40/40** (14 rechazos, 1 caso con tolerancia de 1 ULP declarada) |
+| `npm run fuzz:j2l:smoke` | fuzz JS → Lua acotado y determinista | **40 programas**, 0 divergencias nuevas; 1 ULP de `Math.pow` documentado |
 | `npm run test:dom` | DOM de juguete, Futures, eventos y timers awaitables | **26/26** |
 | `npm run check:rapida` | HTML en los dos modos, presupuestos, CI | verde |
 | `npm run test:page` | Chromium real por CDP + sitio servido | **13 pruebas** |
 | `npm run test:async-page` | Chromium/CDP + API local en otro origen: `fetch`, CORS, eventos y abort | **16 pruebas** |
+| `npm run check-audio` | clics, bucles, nivel, pitch y envolvente de los seis tonos | **67 WAV**, verde |
 | `node scripts/audit.mjs` | 3 páginas × 4 anchos (1280/820/390/320) × 2 temas | 0 desbordes/contrastes |
-| `npm run fuzz:j2l` | fuzzador diferencial JS → Lua | a mano; informe en `test-results/` |
+| `npm run fuzz:j2l:smoke` | fuzz JS → Lua acotado y determinista | **40 programas**, 0 divergencias nuevas; 1 ULP de `Math.pow` documentado |
+| `npm run fuzz:j2l` | fuzzador diferencial JS → Lua con minimización | manual; informe en `test-results/` |
 
 - Filtros de un solo caso: `--only=texto` en `test-lua` y `test-js`; argumento posicional en
   `test-j2l`; `--solo=texto` en `test-jsrt`; `--verbose` en `test-dom`/`test-js`.
@@ -97,10 +101,11 @@ una está declarada en el caso, no contada a ojo.
   `client.css()`, botón Sonar, botón Empezar, aviso de teclas, pie y el `disabled` de las
   zonas y notas del guqin). **Si añades un sitio más dependiente de JS, actualiza esa lista
   o `check-lua` falla.**
-- El paquete es **un archivo** (hoy 21 módulos enlazados); tope `TOPE_BYTES = 212_000` en
-  `check-lua.mjs` (actualmente 211 761 bytes / 53,9 KiB gzip con `node:zlib`). El minificador renombra sólo
-  bindings locales usando símbolos del parser y cada cuerpo compara su huella de tokens; su CLI
-  también compara ejecución en `vm`. No elevar el tope como sustituto de optimizar.
+- El paquete es **un archivo** (21 módulos enlazados); topes `212_000` bytes crudos y `55_173`
+  gzip con `node:zlib` en `check-lua.mjs` (medición actual: 211 993 / 55 143). El build verifica
+  las cabeceras completas antes de compactar, conserva un manifiesto de IDs ordenados y compara
+  huellas de tokens; el minificador también compara ejecución en `vm`. No elevar los topes como
+  sustituto de optimizar.
 - **Cero `<iframe>`** y **98 zonas tocables** (49 × 2 maquetas) en cantonés y guqin. Cada
   zona es un `<button type="button">` con su WAV en `data-nota`; el sonido sale de
   `sound.play` (`client/barrido.lua`, `client/partitura.lua`, `client/ritmo.lua`). Sin el

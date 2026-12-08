@@ -828,7 +828,7 @@ if (tableroHay) {
   })()`));
   for (let i = 0; i < 120; i++) {
     const rel = await evaluate(cdp, relojDe);
-    if (Number.isFinite(rel) && rel >= primeraToque.t - 60) break;
+    if (Number.isFinite(rel) && rel >= primeraToque.t - 180) break;
     await wait(25);
   }
   const cajaToque = JSON.parse(await evaluate(cdp, `(() => {
@@ -857,8 +857,8 @@ if (tableroHay) {
   const gastoToque = (await pasosLua()) - antesToque;
   prueba(
     "el juego con el dedo (390 px)",
-    trasToque.ok === "1" && trasToque.marcos === marcosAntes && trasToque.srcs === srcsAntes && trasToque.desborde === false,
-    `tocar la calle ${primeraToque.c} da acierto ${trasToque.ok} y racha ${trasToque.racha}; ` +
+    trasToque.juego === true && trasToque.ok === "1" && trasToque.marcos === marcosAntes && trasToque.srcs === srcsAntes && trasToque.desborde === false,
+    `partida viva=${trasToque.juego}; calle ${primeraToque.c} da acierto ${trasToque.ok} y racha ${trasToque.racha}; ` +
       `${trasToque.marcos} marcos (el guqin no usa ninguno) y sin desborde horizontal`,
     presupuesto(
       "el juego en el móvil",
@@ -873,20 +873,31 @@ if (tableroHay) {
    * Lo que no se puede probar aquí es la derrota sin esperar diez segundos; para
    * eso está `test-dom`, que lleva el reloj a mano.
    */
+  await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false });
   await cdp.send("Emulation.clearDeviceMetricsOverride");
   await wait(300);
   const antesConcierto = await pasosLua();
-  // `llevar` sólo desplaza: el radio se pulsa de verdad con un clic, que es lo
-  // que dispara el `change` del programa. Antes se quedaba en práctica y la
-  // prueba leía el marcador del modo equivocado (y por eso «no sumaba puntos»).
-  await llevar("#ritmo");
+  // Colocar el radio sin scroll suave para medirlo ya estable; su selección se
+  // prueba con un clic CDP, que es el que debe disparar el `change` del programa.
+  await evaluate(cdp, `document.querySelector("#modo-concierto")?.scrollIntoView({ behavior: "instant", block: "center" })`);
+  await wait(300);
+  // El bloque táctil anterior puede dejar la pestaña sin foco en Chromium.
+  await cdp.send("Page.bringToFront");
   const cModo = await centro("#modo-concierto");
   await evaluate(cdp, `(() => {
     window.__modoCambio = false;
+    window.__modoEventos = [];
+    window.__modoEventosDoc = [];
+    for (const tipo of ["pointerdown", "mousedown", "mouseup", "click", "change"]) {
+      document.querySelector("#modo-concierto")?.addEventListener(tipo, () => window.__modoEventos.push(tipo));
+      document.addEventListener(tipo, (ev) => window.__modoEventosDoc.push(tipo + ":" + (ev.target?.id || ev.target?.tagName || "")), true);
+    }
     document.querySelector("#modo-concierto")?.addEventListener("change", () => { window.__modoCambio = true; }, { once: true });
     return true;
   })()`);
   if (cModo) {
+    await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: cModo.x, y: cModo.y, buttons: 0 });
+    await wait(50);
     await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: cModo.x, y: cModo.y, button: "left", buttons: 1, clickCount: 1 });
     await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: cModo.x, y: cModo.y, button: "left", buttons: 0, clickCount: 1 });
   }
@@ -896,7 +907,13 @@ if (tableroHay) {
     const p = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
     return {
       checked: document.querySelector("#modo-concierto").checked,
+      disabled: document.querySelector("#modo-concierto").matches(":disabled"),
       change: window.__modoCambio,
+      events: window.__modoEventos,
+      documentEvents: window.__modoEventosDoc,
+      focus: document.hasFocus(),
+      visibility: document.visibilityState,
+      scrollY: window.scrollY,
       active: document.activeElement?.id ?? "",
       target: p ? [p.tagName, p.id, String(p.className)] : null,
       rect: [r.x, r.y, r.width, r.height],

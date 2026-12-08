@@ -246,7 +246,7 @@ export class Interpreter extends LuaHost {
             }
             sc.set(target.name, value);
           }
-          else this.setIndex(target.obj, target.key, value);
+          else yield* this.setIndexG(target.obj, target.key, value);
         }
         return null;
       }
@@ -351,7 +351,7 @@ export class Interpreter extends LuaHost {
         else if (s.target.k === "index") {
           const obj = yield* this.eval(s.target.obj, sc);
           const key = yield* this.eval(s.target.key, sc);
-          this.setIndex(obj, key, fn as LuaValue);
+          yield* this.setIndexG(obj, key, fn as LuaValue);
         } else throw new LuaError("cannot assign to this expression");
         return null;
       }
@@ -389,10 +389,10 @@ export class Interpreter extends LuaHost {
       case "index": {
         const obj = yield* this.eval(e.obj, sc);
         const key = yield* this.eval(e.key, sc);
-        return this.index(obj, key, 0, this.originHint(e.obj, sc));
+        return yield* this.indexG(obj, key, 0, this.originHint(e.obj, sc));
       }
       case "un":
-        return this.unary(e.op, yield* this.eval(e.e, sc));
+        return yield* this.unaryG(e.op, yield* this.eval(e.e, sc));
       case "and": {
         const l = yield* this.eval(e.l, sc);
         return this.truthy(l) ? yield* this.eval(e.r, sc) : l;
@@ -405,18 +405,18 @@ export class Interpreter extends LuaHost {
         if (e.op === "..") {
           const a = yield* this.eval(e.l, sc);
           const b = yield* this.eval(e.r, sc);
-          return this.concat(a, b);
+          return yield* this.concatG(a, b);
         }
         const a = yield* this.eval(e.l, sc);
         const b = yield* this.eval(e.r, sc);
         switch (e.op) {
-          case "==": return this.eq(a, b);
-          case "~=": return !this.eq(a, b);
-          case "<": return this.lt(a, b);
-          case "<=": return this.le(a, b);
-          case ">": return this.lt(b, a);
-          case ">=": return this.le(b, a);
-          default: return this.arith(e.op, a, b);
+          case "==": return yield* this.eqG(a, b);
+          case "~=": return !(yield* this.eqG(a, b));
+          case "<": return yield* this.ltG(a, b);
+          case "<=": return yield* this.leG(a, b);
+          case ">": return yield* this.ltG(b, a);
+          case ">=": return yield* this.leG(b, a);
+          default: return yield* this.arithG(e.op, a, b);
         }
       }
       case "table": {
@@ -435,7 +435,7 @@ export class Interpreter extends LuaHost {
           if (item.key !== null) {
             const key = yield* this.eval(item.key, sc);
             const value = yield* this.eval(item.value, sc);
-            this.setIndex(t, key, value);
+            yield* this.setIndexG(t, key, value);
           }
         }
         return t;
@@ -460,7 +460,7 @@ export class Interpreter extends LuaHost {
       }
       case "method": {
         const obj = yield* this.eval(e.obj, sc);
-        const fn = this.index(obj, e.name, 0, this.originHint(e.obj, sc));
+        const fn = yield* this.indexG(obj, e.name, 0, this.originHint(e.obj, sc));
         const args = yield* this.evalArgs(e.args, sc);
         return yield* this.apply(fn, [obj, ...args]);
       }
@@ -584,6 +584,7 @@ export class Interpreter extends LuaHost {
     let ast: Stat[];
     try {
       ast = parse(source);
+      validateGotoScopes(ast);
     } catch (err) {
       if (err instanceof LuaError) {
         const line = err.line || 0;
@@ -637,4 +638,72 @@ function findLabel(stats: Stat[], label: string): number {
     if (s.k === "label" && s.name === label) return i;
   }
   return -1;
+}
+
+type GotoScope = [Stat[], GotoScope | null, number, Record<string, [GotoScope, number]>];
+
+function validateGotoScopes(root: Stat[]): void {
+  const visit = (stats: Stat[], parent: GotoScope | null, indexInParent: number): void => {
+    const block: GotoScope = [stats, parent, indexInParent, Object.create(parent?.[3] ?? null)];
+    for (let i = 0; i < stats.length; i++) {
+      const stat = stats[i];
+      if (stat.k !== "label") continue;
+      if (stat.name in block[3]) {
+        throw new LuaError(`duplicate label '${stat.name}'`, stat.line);
+      }
+      block[3][stat.name] = [block, i];
+    }
+
+    for (let i = 0; i < stats.length; i++) {
+      const stat = stats[i];
+      if (stat.k === "goto") {
+        const destination = block[3][stat.label];
+        let target: GotoScope | null = block;
+        while (target && target !== destination?.[0]) target = target[1];
+        if (!target) throw new LuaError(`no label '${stat.label}'`, stat.line);
+
+        const labelIndex = destination![1];
+        let sourceIndex = i;
+        if (target !== block) {
+          let child = block;
+          while (child[1] !== target && child[1]) child = child[1];
+          sourceIndex = child[2] < 0 ? ~child[2] : child[2];
+        }
+
+        if (sourceIndex < labelIndex && !((target[1] === null || target[2] >= 0) && target[0].slice(labelIndex + 1).every((s) => s.k === "label"))) {
+          const local = target[0].slice(sourceIndex, labelIndex).find(
+            (s): s is Extract<Stat, { k: "local" }> => s.k === "local",
+          );
+          if (local) {
+            throw new LuaError(
+              `goto ${stat.label} enters local '${local.names[0]}'`,
+              stat.line,
+            );
+          }
+        }
+      }
+
+      validateNestedFunctions(stat);
+      for (const body of gotoBodies(stat)) visit(body, block, stat.k === "repeat" ? ~i : i);
+    }
+  };
+
+  visit(root, null, 0);
+}
+
+function validateNestedFunctions(node: unknown): void {
+  if (!node || typeof node !== "object") return;
+  const value = node as Record<string, unknown> & { k?: string };
+  if (value.k === "func") {
+    validateGotoScopes((value as unknown as ExprFunc).body);
+    return;
+  }
+  for (const [key, child] of Object.entries(value)) {
+    if (key !== "body") validateNestedFunctions(child);
+  }
+}
+
+function gotoBodies(stat: Stat): Stat[][] {
+  if (stat.k === "if") return [...stat.branches.map((branch) => branch.body), ...(stat.orelse ? [stat.orelse] : [])];
+  return "body" in stat ? [stat.body] : [];
 }

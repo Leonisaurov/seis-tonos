@@ -112,6 +112,62 @@ const [envPropertiesAreOwn] = inheritedEnvHost.loadChunk(
 );
 assert.equal(envPropertiesAreOwn, true);
 
+const browserYieldHost = new BrowserInterpreter({}, true);
+const [browserIndexYield] = browserYieldHost.loadChunk(
+  `local t=setmetatable({}, {__index=function(_, k) local r=coroutine.yield("index", k); return "ret:"..r end}); local co=coroutine.create(function() return t.value end); local ok,event,key=coroutine.resume(co); local done,value=coroutine.resume(co,"ok"); return ok and event=="index" and key=="value" and done and value=="ret:ok"`,
+  "browser-index-yield-test",
+);
+assert.equal(browserIndexYield, true);
+
+const browserNewIndexYield = new BrowserInterpreter({}, true);
+const [browserNewIndexResult] = browserNewIndexYield.loadChunk(
+  `local t=setmetatable({}, {__newindex=function(self,k,v) local r=coroutine.yield("newindex",k,v); rawset(self,k,r) end}); local co=coroutine.create(function() t.value=7; return rawget(t,"value") end); local ok,event,key,value=coroutine.resume(co); local done,result=coroutine.resume(co,42); return ok and event=="newindex" and key=="value" and value==7 and done and result==42`,
+  "browser-newindex-yield-test",
+);
+assert.equal(browserNewIndexResult, true);
+
+const [browserLoadRejectsGoto] = browserYieldHost.loadChunk(
+  `local fn,err=load("goto fin local x=1 ::fin:: return x"); return fn==nil and type(err)=="string"`,
+  "browser-load-invalid-goto-test",
+);
+assert.equal(browserLoadRejectsGoto, true);
+
+const [browserLoadRejectsRepeatGoto] = browserYieldHost.loadChunk(
+  `local fn,err=load("repeat goto fin local x=1 ::fin:: until x==nil"); return fn==nil and type(err)=="string" and err:find("enters local 'x'",1,true)~=nil`,
+  "browser-load-repeat-goto-test",
+);
+assert.equal(browserLoadRejectsRepeatGoto, true);
+
+const [browserLoadAcceptsTerminalGoto] = browserYieldHost.loadChunk(
+  `local fn,err=load("repeat goto fin until true; local x=1; ::fin::"); if not fn then return false end; return pcall(fn)`,
+  "browser-load-terminal-goto-test",
+);
+assert.equal(browserLoadAcceptsTerminalGoto, true);
+
+const [browserLoadRejectsDuplicateLabel] = browserYieldHost.loadChunk(
+  `local fn,err=load("::a:: ::a::"); return fn==nil and type(err)=="string" and err:find("duplicate label 'a'",1,true)~=nil`,
+  "browser-load-duplicate-label-test",
+);
+assert.equal(browserLoadRejectsDuplicateLabel, true);
+
+const [browserLoadRejectsNestedDuplicateLabel] = browserYieldHost.loadChunk(
+  `local fn,err=load("::a:: do ::a:: end"); return fn==nil and type(err)=="string" and err:find("duplicate label 'a'",1,true)~=nil`,
+  "browser-load-nested-duplicate-label-test",
+);
+assert.equal(browserLoadRejectsNestedDuplicateLabel, true);
+
+const [browserLoadAcceptsSiblingLabels] = browserYieldHost.loadChunk(
+  `local fn,err=load("do ::a:: end; do ::a:: end"); if not fn then return false end; return pcall(fn)`,
+  "browser-load-sibling-label-test",
+);
+assert.equal(browserLoadAcceptsSiblingLabels, true);
+
+const [browserLoadAllowsFunctionLabelReuse] = browserYieldHost.loadChunk(
+  `local fn,err=load("::a:: local f=function() ::a:: end return f()"); if not fn then return false end; return pcall(fn)`,
+  "browser-load-function-label-reuse-test",
+);
+assert.equal(browserLoadAllowsFunctionLabelReuse, true);
+
 const backing = new Map([["docs/hello.txt", "hola desde VFS"]]);
 const vfs = {
   readFile: (path) => backing.get(path) ?? null,

@@ -112,7 +112,8 @@ fuentes personalizadas (`files`, `vfs`, `loader`, `asyncLoader`) usan cadenas de
 convierte texto JavaScript con `toBytes` de `src/lexer.ts`. Las respuestas HTTP y la precarga
 convierten UTF-8 automáticamente. La fuente `remote` respeta CORS, omite credenciales, rechaza
 redirects y confina la petición al origen y prefijo configurados; `web.fetch` es la capacidad web
-general y no hereda ese confinamiento salvo que `allow` lo imponga. `os.remove` y
+general y no hereda ese confinamiento salvo que `allow` lo imponga. Ese es el alcance de «casi
+nativo»: ejecutar Lua con capacidades explícitas del host, no exponer Node completo. `os.remove` y
 `os.rename` operan sobre el espacio virtual; `os.execute`, el acceso al entorno real y los módulos
 C no están disponibles. `math.random`/`randomseed` reproducen el generador de Lua 5.4
 para semillas explícitas; `collectgarbage` conserva el estado y modo lógico, pero no controla el
@@ -168,16 +169,20 @@ el evaluador web puede usar el intérprete incluido para compilar entradas Lua.
 la salida tiene valores por defecto y `console.evaluate` debe proporcionar explícitamente un
 evaluador si se quiere habilitar la consola interactiva.
 La prueba del inverso (`npm run test:j2l`) ejecuta cada caso con Node y el Lua
-traducido con el **binario oficial** de Lua 5.4, y compara byte a byte: eso comprueba
-a la vez la semántica y que el generado sea Lua estándar.
+traducido con el **binario oficial** de Lua 5.4. Compara byte a byte, salvo un caso
+de `Math.pow` no entera donde acepta únicamente una diferencia de redondeo de 1 ULP;
+eso comprueba la semántica y que el generado sea Lua estándar.
 
 El paquete del navegador es **un archivo**: `scripts/bundle.mjs` enlaza los 21
 módulos (el motor copiado y el Lua traducido) en `public/lua/page.js`, un script
 clásico con una IIFE por módulo en orden de dependencias. Eran 19 peticiones al
-cargar la página; ahora es una, con un solo hash de caché. El enlazador se niega
-si un `import` no resuelve, si se exporta algo que no existe, si aparece una forma
+cargar la página; ahora es una, con un solo hash de caché. El enlazador comprueba
+las cabeceras completas antes de compactar; el paquete conserva un manifiesto de
+IDs en orden, `check-lua` lo contrasta y el build verifica la huella de tokens. Se niega si
+un `import` no resuelve, si se exporta algo que no existe, si aparece una forma
 que no maneja (`import * as`, `export default`) o si hay círculos: no enlaza a
-medias.
+medias. El paquete medido es 211 993 bytes crudos / 55 143 bytes gzip (`node:zlib`);
+los topes son 212 000 y 55 173 bytes.
 
 ## Empezar
 
@@ -238,24 +243,25 @@ npm run site:js    # con el Lua traducido
 ## Probar
 
 ```bash
-npm run test:lua   # 276 casos contra Lua 5.4: 255 correctos y 21 omitidos declarados
+npm run test:lua   # 286 casos contra Lua 5.4: 277 correctos y 9 omitidos documentados
 npm run test:lua-runner # ejecutor Node: entorno opt-in, argumentos, E/S, carga dinámica y VFS por rutas (18/18)
 npm run test:fuzz-lua   # 100 programas Lua, salida idéntica en Lua 5.4, walk-AST y emisor
-npm run test:js    # 273 traducciones idénticas y 3 rechazos declarados
+npm run test:js    # 279 traducciones idénticas y 7 rechazos declarados
 npm run test:vfs   # fuentes sync/async, HTTP bajo demanda, consola y userdata
 npm run test:dom   # DOM de juguete, callbacks/timers awaitables y los client/*.lua
 npm run test:jsrt  # el prelude `J`: los mismos programas, en Node y en Lua
-npm run test:j2l   # 39 casos JS → Lua (14 rechazos comprobados + salida idéntica)
-npm run fuzz:j2l   # fuzzador diferencial JS → Lua (semilla, delta-debugging)
+npm run test:j2l   # 40 casos JS → Lua (14 rechazos + una tolerancia explícita de 1 ULP)
+npm run fuzz:j2l   # fuzzador diferencial JS → Lua completo (semilla, delta-debugging)
+npm run fuzz:j2l:smoke # 40 casos acotados de CI; sin minimizar
 npm run test:page  # Chromium real, con gestos que el navegador acepta
 npm run test:async-page # CDP real: red local, CORS, callbacks awaitables y cancelación
 npm run audit      # maquetación y contraste: 3 páginas × 4 anchos × 2 temas
-npm run check-audio  # 67 WAV: artefactos de onda y afinación de los seis tonos
+npm run check-audio  # 67 WAV: artefactos, afinación y envolvente de los seis tonos
 npm run check      # todas las suites sin navegador, incluido el fuzz Lua acotado
 npm run check:rapida  # sólo la página, en los dos modos
 ```
 
-`test:lua`, `test:js` y `test:fuzz-lua` comparan la salida con el binario de Lua 5.4 oficial;
+`test:lua`, `test:js`, `test:j2l` y los fuzz diferenciales usan el binario oficial de Lua 5.4;
 hace falta compilado (`cd ~/.cache/lua/lua-5.4.7 && make linux`) o con `LUA_BIN=/usr/bin/lua5.4`.
 En JS → Lua, las variables deben tener nombres representables en Lua; las propiedades Unicode
 se conservan como claves de tabla.
@@ -310,5 +316,7 @@ MIT, en `LICENSE`.
 ## Notas
 
 Los audios son tonos sintéticos pensados para reconocer el contorno, no
-grabaciones de voz humana. Las sílabas van en jyutping (`si1`…`si6`) para que se
-puedan leer sin conocer los caracteres.
+grabaciones de voz humana. `check-audio` verifica artefactos, afinación y ratios
+de ataque/release/cola; eso comprueba la envolvente mecánica, no la naturalidad
+perceptual. Las sílabas van en jyutping (`si1`…`si6`) para que se puedan leer sin
+conocer los caracteres.

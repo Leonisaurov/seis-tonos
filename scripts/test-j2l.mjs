@@ -6,7 +6,7 @@
  *   2. traduce a Lua (`parseJs` + `traducir`), antepone el prelude
  *      (`lua/jsrt.lua`, o el que diga `JSRT`), y lo corre con el binario de
  *      Lua 5.4 oficial;
- *   3. compara las dos salidas byte a byte.
+ *   3. compara las dos salidas byte a byte, salvo `toleranciaULP` explícita por caso.
  *
  * Que se use el Lua de verdad (no `src/interp.ts`) es deliberado: prueba que el
  * generado es Lua estándar, legible y portable, no algo que sólo funciona en
@@ -40,21 +40,58 @@ else console.log(`(aviso: no hay ${JSRT}; se usa el prelude de trabajo)`);
 const temporal = fs.mkdtempSync(path.join(os.tmpdir(), "j2l-"));
 fs.writeFileSync(path.join(temporal, "jsrt.lua"), prelude);
 
+function salidaNormalizada(stdout, status) {
+  const salida = stdout ?? "";
+  const sinTerminator = salida.endsWith("\r\n")
+    ? salida.slice(0, -2)
+    : salida.endsWith("\n") ? salida.slice(0, -1) : salida;
+  return sinTerminator + (status === 0 ? "" : `\n[código ${status}]`);
+}
+
+if (salidaNormalizada("  valor  \r\n", 0) !== "  valor  " || salidaNormalizada("x\n\n", 0) !== "x\n" ||
+    salidaNormalizada("x\r\ny\r\n", 0) !== "x\r\ny") {
+  throw new Error("la normalización de J2L debe quitar un terminador final y conservar el resto de bytes");
+}
+
 function correr(cmd, args) {
   const r = spawnSync(cmd, args, { encoding: "utf8", cwd: raiz, timeout: 30_000 });
   return {
     salida: (r.stdout ?? "") + (r.stderr ?? ""),
-    limpio: ((r.stdout ?? "").trimEnd() + (r.status === 0 ? "" : `\n[código ${r.status}]`)).trim(),
+    limpio: salidaNormalizada(r.stdout, r.status),
     ok: r.status === 0,
   };
+}
+
+const LINEA_NUMERICA = /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+function ulps(a, b) {
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+  if (a === 0 || b === 0) return Object.is(a, b) ? 0n : null;
+  if (Math.sign(a) !== Math.sign(b)) return null;
+  const vista = new DataView(new ArrayBuffer(8));
+  vista.setFloat64(0, Math.abs(a));
+  const bitsA = vista.getBigUint64(0);
+  vista.setFloat64(0, Math.abs(b));
+  const bitsB = vista.getBigUint64(0);
+  return bitsA > bitsB ? bitsA - bitsB : bitsB - bitsA;
+}
+if (ulps(-0, 0) !== null || ulps(-0, -0) !== 0n || ulps(1, 1 + 2 ** -52) !== 1n || ulps(1, 1 + 2 ** -51) !== 2n) {
+  throw new Error("el comparador ULP confunde cero con signo o no reconoce el siguiente número IEEE-754");
 }
 
 let pasan = 0;
 let fallan = [];
 let rechazosOk = 0;
+let toleradas = 0;
+const seleccionados = casos.filter((caso) => !filtro || caso.nombre.toLowerCase().includes(filtro.toLowerCase()));
+const toleranciasDeclaradas = casos.filter((caso) => caso.toleranciaULP !== undefined);
+if (toleranciasDeclaradas.length !== 1 ||
+    toleranciasDeclaradas[0].nombre !== "potencia no entera: redondeo de libm en 1 ULP" ||
+    toleranciasDeclaradas[0].js !== "console.log(2.5 ** 2.5);" ||
+    toleranciasDeclaradas[0].toleranciaULP !== 1) {
+  throw new Error("solo se admite una tolerancia de exactamente 1 ULP para la potencia Math.pow declarada");
+}
 
-for (const caso of casos) {
-  if (filtro && !caso.nombre.toLowerCase().includes(filtro.toLowerCase())) continue;
+for (const caso of seleccionados) {
   let arbol, traducido;
   try {
     arbol = parseJs(caso.js);
@@ -111,6 +148,15 @@ for (const caso of casos) {
     console.log(`  ✓ ${caso.nombre}`);
     continue;
   }
+  if (caso.toleranciaULP === 1 && LINEA_NUMERICA.test(esperado.limpio) && LINEA_NUMERICA.test(obtenido.limpio)) {
+    const distancia = ulps(Number(esperado.limpio), Number(obtenido.limpio));
+    if (distancia === 1n) {
+      pasan++;
+      toleradas++;
+      console.log(`  ✓ ${caso.nombre} (diferencia explícita de ${distancia} ULP)`);
+      continue;
+    }
+  }
   console.log(`  ✗ ${caso.nombre}`);
   const e1 = esperado.salida.trim().split("\n");
   const o1 = obtenido.salida.trim().split("\n");
@@ -130,7 +176,8 @@ for (const caso of casos) {
   fallan.push([caso.nombre, "salida distinta"]);
 }
 
-console.log(`\n${pasan}/${casos.length} casos (${rechazosOk} rechazos comprobados)`);
+const textoTolerancias = toleradas === 1 ? "1 tolerancia ULP declarada" : `${toleradas} tolerancias ULP declaradas`;
+console.log(`\n${pasan}/${seleccionados.length} casos (${rechazosOk} rechazos comprobados, ${textoTolerancias})`);
 if (fallan.length) {
   console.log("fallan:");
   for (const [n, motivo] of fallan) console.log(`  - ${n}: ${motivo}`);

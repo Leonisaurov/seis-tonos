@@ -4,11 +4,12 @@
  * Cada caso es un programa JavaScript completo que imprime cosas con
  * `console.log`. La prueba (`scripts/test-j2l.mjs`) ejecuta el JavaScript con
  * Node y el Lua traducido con el binario de Lua 5.4, y compara la salida
- * **byte a byte**: si el traducido imprime lo mismo, la semántica salió igual.
+ * byte a byte, salvo el límite numérico explícito `toleranciaULP`.
  *
  * Los casos marcados `rechazo: /texto/` son los contrarios: se exige que el
  * traductor se niegue (y que el mensaje diga eso), porque no hay traducción
- * exacta. No hay ni un caso "espera aproximación".
+ * exacta. La única tolerancia es un ULP para la potencia no entera `Math.pow`,
+ * cuyo redondeo difiere entre V8 y la libm de Lua 5.4.
  */
 
 export const casos = [
@@ -20,6 +21,11 @@ console.log(1e21, 1e-7, 0.5, -0, 1 / 0, -1 / 0, 0 / 0);
 console.log(Number.MAX_SAFE_INTEGER, 2 ** 53, (2 ** 53) + 1);
 console.log(parseInt("42px"), parseInt("0x1f"), parseFloat("3.5abc"), Number(" 12 "), Number(""), Number("abc"));
 `,
+  },
+  {
+    nombre: "potencia no entera: redondeo de libm en 1 ULP",
+    js: `console.log(2.5 ** 2.5);`,
+    toleranciaULP: 1,
   },
   { nombre: "verdad de JavaScript", js: `
 const v = [0, -0, NaN, "", "hola", null, undefined, false, true, [], {}, [0]];

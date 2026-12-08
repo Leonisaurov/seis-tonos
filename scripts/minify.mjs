@@ -277,6 +277,28 @@ function minificarTokens(codigo) {
   return partes.join("");
 }
 
+export function minificarEnlazado(codigo, cabeceras, manifiesto) {
+  const partes = [];
+  let desde = 0;
+  for (const { original } of cabeceras) {
+    const indice = codigo.indexOf(original, desde);
+    if (indice < 0 || codigo.split(original).length !== 2) {
+      throw new Error(`cabecera ausente o repetida: ${original}`);
+    }
+    partes.push(minificarTokens(codigo.slice(desde, indice)));
+    desde = indice + original.length;
+  }
+  partes.push(minificarTokens(codigo.slice(desde)));
+  const resultado = `${manifiesto}${partes.join("")}`;
+  const antes = huellasTokens(codigo);
+  const despues = huellasTokens(resultado);
+  if (antes.length !== despues.length || antes.some((token, i) => token !== despues[i])) {
+    throw new Error("la compactación del bundle cambió la huella de tokens");
+  }
+  if (resultado.split(manifiesto).length !== 2) throw new Error(`manifiesto ausente o repetido: ${manifiesto}`);
+  return resultado;
+}
+
 export function minificar(codigo) {
   const mangleado = renombrarLocales(codigo);
   const minificado = minificarTokens(mangleado);

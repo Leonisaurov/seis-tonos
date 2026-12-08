@@ -197,8 +197,8 @@ class Translator {
   private scopes: Map<string, string>[] = [];
   /** Identificadores ya repartidos: uno por variable, sin sombras. */
   private used = new Set<string>();
-  /** Lista del chunk principal; allí una etiqueta final no sale del ámbito local. */
-  private chunkRoot: Stat[] | null = null;
+  /** El ámbito de `repeat` también cubre la condición `until`: su etiqueta final no lo cierra. */
+  private repeatBodies = new WeakSet<Stat[]>();
   /** Identificadores que guardan una celda Lua en los bloques de `goto`. */
   private celdas = new Set<string>();
   /** Identificadores que son slots de upvalue, no celdas locales directas. */
@@ -361,7 +361,13 @@ class Translator {
       indiceEnPadre,
     };
     lista.forEach((s, i) => {
-      if (s.k === "label") bloque.etiquetas.set(s.name, i);
+      if (s.k === "label") {
+        for (let visible: Bloque | null = bloque; visible; visible = visible.padre) {
+          if (visible.etiquetas.has(s.name)) throw new EmitError(`label '${s.name}' already defined`, s.line);
+        }
+        bloque.etiquetas.set(s.name, i);
+      }
+      if (s.k === "repeat") this.repeatBodies.add(s.body);
     });
     const dentro = [...cadena, bloque];
     for (const s of lista) {
@@ -426,10 +432,9 @@ class Translator {
     const todos = objetivos ?? [];
     for (const objetivo of todos) {
       const alFinal = lista.slice(objetivo.idx + 1).every((x) => x.k === "label");
-      // Lua prohíbe entrar en el ámbito de un local. Una etiqueta final queda
-      // fuera del ámbito local en bloques anidados y funciones, pero no en el
-      // bloque raíz del chunk.
-      if (alFinal && lista !== this.chunkRoot) continue;
+      // Lua trata una etiqueta final como fuera del ámbito local del bloque,
+      // salvo en `repeat`, cuya condición `until` sigue dentro de ese ámbito.
+      if (alFinal && !this.repeatBodies.has(lista)) continue;
       for (const salto of objetivo.saltos) {
         if (salto.despues) continue;
         const region = lista.slice(salto.desde, objetivo.idx);
@@ -756,7 +761,6 @@ class Translator {
 
   /** Cuerpo del chunk (o de una función) como lista de líneas JS. */
   program(stats: Stat[]): string {
-    this.chunkRoot = stats;
     this.analizar(stats);
     this.openScope();
     this.fns.push({ params: 0, temps: 0, ident: 0, name: "chunk" });

@@ -1,6 +1,6 @@
 """
-Analiza los WAV: detecta clics, cortes de bucle, silencios mal puestos y
-verifica el fundamental de las seis curvas de tono.
+Analiza los WAV: detecta clics, cortes de bucle, silencios mal puestos,
+verifica los fundamentales y mide la envolvente de los seis tonos vocales.
 Uso: python3 scripts/check-audio.py
 
 Hay dos clases de archivo:
@@ -47,6 +47,11 @@ def expected_pitch(start, finish, at):
     u = at / 2.2
     smooth = u * u * (3 - 2 * u)
     return start * (finish / start) ** smooth
+
+
+def rms(samples, rate, start, end):
+    frame = samples[round(start * rate):round(end * rate)]
+    return math.sqrt(sum(sample * sample for sample in frame) / len(frame)) if frame else 0
 
 
 def analyse(name):
@@ -99,8 +104,10 @@ for f in files:
     tag = "bucle" if f in LOOPING else "un tiro"
     print(f"{info['name']:16} {info['dur']:5.2f}s {info['peak']:6.2f}  {tag}")
 
+envelopes = []
 for number, (start_level, finish_level) in enumerate(VOICE_CONTOURS, 1):
     samples, rate = read(os.path.join(DIR, f"tone-{number}.wav"))
+    duration = len(samples) / rate
     start_hz = LEVELS_HZ[start_level]
     finish_hz = LEVELS_HZ[finish_level]
     for at in (0.3, 1.1):
@@ -112,10 +119,32 @@ for number, (start_level, finish_level) in enumerate(VOICE_CONTOURS, 1):
                 f"se esperaban {expected:.1f} Hz"
             )
 
+    attack_end = min(0.05, duration * 0.08)
+    sustain = rms(samples, rate, 0.45, 0.50)
+    release = min(0.85, duration * 0.38)
+    release_mid = duration - release + release * 0.52
+    attack_ratio = rms(samples, rate, 0, attack_end) / max(sustain, 1e-12)
+    release_ratio = rms(samples, rate, release_mid, release_mid + 0.05) / max(sustain, 1e-12)
+    tail_ratio = rms(samples, rate, duration - 0.15, duration - 0.10) / max(sustain, 1e-12)
+    envelopes.append((attack_ratio, release_ratio, tail_ratio))
+    if not 0.40 <= attack_ratio <= 0.80:
+        problems.append(f"tone-{number}.wav: ataque/sustain {attack_ratio:.3f}, se esperaba 0.40–0.80")
+    if not 0.03 <= release_ratio <= 0.20:
+        problems.append(f"tone-{number}.wav: release/sustain {release_ratio:.3f}, se esperaba 0.03–0.20")
+    if tail_ratio > 0.02:
+        problems.append(f"tone-{number}.wav: cola/sustain {tail_ratio:.4f}, debería ser ≤0.02")
+
 print()
+if envelopes:
+    print(
+        "envolvente vocal: "
+        f"ataque/sustain {min(v[0] for v in envelopes):.2f}–{max(v[0] for v in envelopes):.2f}, "
+        f"release {min(v[1] for v in envelopes):.2f}–{max(v[1] for v in envelopes):.2f}, "
+        f"cola {min(v[2] for v in envelopes):.4f}–{max(v[2] for v in envelopes):.4f}"
+    )
 if problems:
     print(f"{len(problems)} problemas:")
     for p in problems:
         print("  ✗", p)
     sys.exit(1)
-print("sin clics, recortes ni cortes; afinación de los seis tonos dentro del margen")
+print("sin clics, recortes ni cortes; pitch y envolvente de los seis tonos dentro del margen")

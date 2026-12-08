@@ -57,13 +57,14 @@ const results = [];
 let failures = 0;
 
 /**
- * `skip` marca los casos que sólo corresponden al traductor a JavaScript
- * (recursión más honda que el techo de pila del walk-AST, `<const>` escrito en
- * tiempo de ejecución, …). `node scripts/test-js.mjs` sí los ejecuta.
+ * `skip` reserva los casos cuya salida no es una comparación útil del walk-AST:
+ * límites de profundidad/pasos, celdas reentradas, comprobaciones del emisor o
+ * errores de compilación que se verifican en la suite JS. El motivo concreto
+ * está junto a cada caso; `node scripts/test-js.mjs` ejecuta todos.
  */
 for (const c of selected) {
   if (c.skip) {
-    results.push({ name: c.name, status: "skip", detail: "sólo el traductor a JS", source: c.source });
+    results.push({ name: c.name, status: "skip", detail: "exclusión documentada del walk-AST", source: c.source });
     continue;
   }
   const ours = runOurs(c.source);

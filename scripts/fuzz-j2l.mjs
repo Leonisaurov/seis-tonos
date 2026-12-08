@@ -4,7 +4,8 @@
  * Genera programas JS aleatorios con semilla (`scripts/fuzz-gen.mjs`), los
  * ejecuta con Node, los traduce con `src/jsToLua.ts`, ejecuta el Lua sobre el
  * prelude `lua/jsrt.lua` con el binario de Lua 5.4 oficial, y compara la salida
- * **byte a byte**. Lo que no coincide es un bug del traductor o del prelude.
+ * byte a byte. El único límite numérico clasificado es una salida de `Math.pow`
+ * no entera que difiere exactamente un ULP; cualquier otra divergencia es nueva.
  *
  *   node scripts/fuzz-j2l.mjs --seed=1234 --n=500
  *   node scripts/fuzz-j2l.mjs --seed=77 --n=40 --min=8 --top=6
@@ -52,6 +53,21 @@ const JSRT = process.env.JSRT || path.join(raiz, "lua", "jsrt.lua");
 const SALIDA = op.out ?? path.join(raiz, "test-results", "fuzz-j2l.md");
 const FAMILIAS_PEDIDAS = op.familias ? String(op.familias).split(",").filter((f) => FAMILIAS.includes(f)) : FAMILIAS;
 const RANGO = String(op.sentencias ?? "7-16").split("-").map(Number);
+const FUENTE_POW_CONOCIDA = generar(1234, 8, {
+  sentencias: [7, 16],
+  familias: FAMILIAS,
+  asi: 0.18,
+  dimension: 3,
+});
+
+function generarCaso(semilla, indice) {
+  return generar(semilla, indice, {
+    sentencias: [RANGO[0] ?? 7, RANGO[1] ?? 16],
+    familias: FAMILIAS_PEDIDAS,
+    asi: op.asi === undefined ? 0.18 : Number(op.asi),
+    dimension: Number(op.dimension ?? 3),
+  });
+}
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fuzzj2l-"));
 fs.copyFileSync(JSRT, path.join(dir, "jsrt.lua"));
@@ -124,14 +140,57 @@ function firma(r) {
   return r.sena ?? `${r.tipo}|${String(r.nota ?? "").slice(0, 90)}`;
 }
 
-/** Los cuatro límites escritos en AGENTS.md, para no volver a contarlos como hallazgo. */
+/** Límites numéricos/sintácticos documentados; el fuzz no los repite como hallazgos nuevos. */
 const CONOCIDOS = [
   [/\\u[0-9a-f]{5,6}|[\u{10000}-\u{10FFFF}]/u, "carácter astral (límite escrito: el prelude mide puntos de código)"],
   [/J\.despl/, "`J.despl` no expande en la llamada (límite escrito n.º 3)"],
   [/f\.(doble|metodo)|:\w+\(/, "propiedades sobre funciones sin enlatar (límite escrito n.º 4)"],
 ];
 
+function ulpsPositivos(a, b) {
+  if (!Number.isFinite(a) || !Number.isFinite(b) || a === 0 || b === 0 || Math.sign(a) !== Math.sign(b)) return null;
+  const view = new DataView(new ArrayBuffer(8));
+  view.setFloat64(0, Math.abs(a));
+  const bitsA = view.getBigUint64(0);
+  view.setFloat64(0, Math.abs(b));
+  const bitsB = view.getBigUint64(0);
+  return bitsA > bitsB ? bitsA - bitsB : bitsB - bitsA;
+}
+
+function lineasSalida(texto) {
+  const salida = String(texto ?? "");
+  const sinTerminador = salida.endsWith("\r\n")
+    ? salida.slice(0, -2)
+    : salida.endsWith("\n") ? salida.slice(0, -1) : salida;
+  return sinTerminador.split("\n");
+}
+if (lineasSalida(" 9.8 \n")[0] !== " 9.8 " || lineasSalida("x\r\ny\r\n")[0] !== "x\r") {
+  throw new Error("el fuzz J2L debe conservar el contenido y quitar solo el terminador final");
+}
+
+function diferenciaPowConocida(r) {
+  if (r.tipo !== "divergencia" || SEMILLA !== 1234 || r.indice !== 8 || r.js !== FUENTE_POW_CONOCIDA) return null;
+  const node = lineasSalida(r.node);
+  const lua = lineasSalida(r.lua);
+  if (node.length !== 24 || lua.length !== 24) return null;
+  const distintas = node.flatMap((linea, i) => linea === lua[i] ? [] : [[i, linea, lua[i]]]);
+  if (distintas.length !== 1 || distintas[0][0] !== 11) return null;
+  const [, nodeLine, luaLine] = distintas[0];
+  if (nodeLine !== "-9.882117688026185" || luaLine !== "-9.882117688026186") return null;
+  const number = /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+  if (!number.test(nodeLine) || !number.test(luaLine)) return null;
+  const nodeValue = Number(nodeLine);
+  const luaValue = Number(luaLine);
+  if (ulpsPositivos(nodeValue, luaValue) !== 1n) return null;
+  return "redondeo de Math.pow frente a libm Lua: una salida difiere exactamente 1 ULP";
+}
+if (diferenciaPowConocida({ tipo: "timeout-node" }) !== null) {
+  throw new Error("un timeout no puede clasificarse como diferencia de redondeo conocida");
+}
+
 function esConocido(r) {
+  const pow = diferenciaPowConocida(r);
+  if (pow) return pow;
   const texto = `${r.minimizado ?? ""}\n${r.nota ?? ""}`;
   for (const [re, por] of CONOCIDOS) if (re.test(texto)) return por;
   return null;
@@ -195,12 +254,7 @@ const inicio = Date.now();
 // 1) generar y ejecutar
 const sentencias = [];
 for (let i = 0; i < N; i++) {
-  const js = generar(SEMILLA, i, {
-    sentencias: [RANGO[0] ?? 7, RANGO[1] ?? 16],
-    familias: FAMILIAS_PEDIDAS,
-    asi: op.asi === undefined ? 0.18 : Number(op.asi),
-    dimension: Number(op.dimension ?? 3),
-  });
+  const js = generarCaso(SEMILLA, i);
   const archivo = path.join(dir, `f-${i}.js`);
   fs.writeFileSync(archivo, js);
   sentencias.push({ i, js, archivo });

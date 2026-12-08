@@ -5,7 +5,7 @@ import { gzipSync } from "node:zlib";
 import { Interpreter } from "../src/interpServer.ts";
 import { transpile, EmitError } from "../src/emit.ts";
 import { fromBytes } from "../src/lexer.ts";
-import { header } from "./bundle.mjs";
+import { compactManifest, header } from "./bundle.mjs";
 
 /**
  * Parse every Lua file, translate every client program, render the page in the
@@ -26,6 +26,7 @@ const luaDir = path.join(root, "lua");
 const clientDir = path.join(root, "client");
 const audioDir = path.join(root, "public", "audio");
 const pkgDir = path.join(root, "public", "lua");
+const TOPE_GZIP_BYTES = 55_173;
 
 const files = {};
 for (const name of fs.readdirSync(luaDir).filter((f) => f.endsWith(".lua"))) {
@@ -398,10 +399,8 @@ if (!failures) {
       fail("hay una dirección javascript: en un atributo");
     }
 
-    // El paquete es UN archivo: lo que `lua/runtime.lua` anuncia son módulos
-    // enlazados dentro, no peticiones. Cada uno tiene que estar con su cabecera,
-    // y no puede quedar ni un `import`: en un script clásico eso es un error de
-    // sintaxis, la página se quedaría sin programas y sin decir nada.
+    // El paquete es UN archivo: las marcas del bundle corresponden, en orden,
+    // a los IDs que anuncia `lua/runtime.lua`; no puede quedar ningún `import`.
     const rutaBundle = path.join(root, "public", entry);
     if (!fs.existsSync(rutaBundle)) {
       fail(`no existe ${entry}`);
@@ -410,9 +409,26 @@ if (!failures) {
       const bloque = runtime.match(/modules = \{([\s\S]*?)\n  \}/)?.[1] ?? "";
       const modulos = [...bloque.matchAll(/"([^"]+)"/g)].map((x) => x[1]);
       if (modulos.length < 2) fail("lua/runtime.lua no lista los módulos enlazados en el bundle");
-      for (const mod of modulos) {
-        const veces = texto.split(header(mod)).length - 1;
-        if (veces !== 1) fail(`${entry}: la cabecera de ${mod} aparece ${veces} veces, y debería aparecer una`);
+      let manifiesto = "";
+      try {
+        manifiesto = compactManifest(modulos);
+      } catch (err) {
+        fail(`${entry}: ${err.message}`);
+      }
+      if (!manifiesto || texto.split(manifiesto).length !== 2) {
+        fail(`${entry}: falta el manifiesto exacto y ordenado de módulos`);
+      }
+      const cabeceras = modulos.map(header);
+      const completas = cabeceras.every((marca) => texto.split(marca).length === 2);
+      const sinCompletas = cabeceras.every((marca) => texto.split(marca).length === 1);
+      if (!completas && !sinCompletas) fail(`${entry}: faltan o se repiten cabeceras completas de módulos`);
+      if (completas) {
+        let ultima = -1;
+        for (const marca of cabeceras) {
+          const posicion = texto.indexOf(marca);
+          if (posicion <= ultima) fail(`${entry}: las cabeceras de módulos no siguen el orden anunciado`);
+          ultima = posicion;
+        }
       }
       if (/(^|\n)[ \t]*(?:import|export)[ \t{]/.test(texto)) {
         fail(`${entry}: quedan sentencias import/export, así que no es un script clásico`);
@@ -431,6 +447,9 @@ if (!failures) {
       const gzipAnunciado = Number(runtime.match(/gzip = (\d+)/)?.[1]);
       if (!gzipAnunciado || Math.abs(gzipAnunciado - bundleGzip) > bundleGzip * 0.02) {
         fail(`lua/runtime.lua anuncia ${gzipAnunciado} bytes con gzip y node:zlib mide ${bundleGzip}`);
+      }
+      if (bundleGzip > TOPE_GZIP_BYTES) {
+        fail(`el bundle gzip mide ${bundleGzip} bytes (tope ${TOPE_GZIP_BYTES})`);
       }
       console.log(`  ✓ bundle: ${modulos.length} módulos en ${entry} (${(bundleBytes / 1024).toFixed(1)} KiB, ${bundleGzip} con gzip de node:zlib)`);
     }
@@ -460,8 +479,8 @@ if (!failures) {
       }
     })(pkgDir, "");
     const bytes = paquetes.reduce((t, f) => t + fs.statSync(path.join(pkgDir, f)).size, 0);
-    // Tope del bundle: 212 KB crudos (actualmente 211761 bytes y 55173 con node:zlib nivel 9),
-    // con el minificador por defecto. `SEIS_TONOS_MINIFY=0` (~249 KB) es sólo para leer.
+    // Topes del bundle: 212000 bytes crudos y 55173 con node:zlib nivel 9
+    // (actualmente 211993 y 55143). `SEIS_TONOS_MINIFY=0` es sólo para leer.
     const TOPE_BYTES = 212_000;
     // Tope de archivos: el paquete se sirve entero en UN archivo, que es lo que se
     // ganó al enlazar: antes eran 18 peticiones. Si alguien vuelve a partirlo en

@@ -8,7 +8,8 @@
  * `app/*.js`) y el navegador resolvía los `import` a pedazos: 18 peticiones para
  * arrancar. Ahora es un script clásico con una IIFE por módulo en orden de
  * dependencias, servido en una petición. Los cuerpos se recortan y los bindings
- * privados se compactan sin tocar propiedades, exports ni cabeceras de módulo.
+ * privados se compactan sin tocar propiedades ni exports; las cabeceras completas
+ * se verifican antes de sustituirse por el manifiesto compacto de IDs.
  *
  * Los programas de la página siguen llegando traducidos; `parser.ts` e
  * `interp.ts` también se incluyen para compilar e interpretar los chunks que
@@ -28,7 +29,7 @@ import { gzipSync } from "node:zlib";
 import { stripTypeScriptTypes } from "node:module";
 import { transpile, EmitError } from "../src/emit.ts";
 import { tokenizeJs } from "../src/jsLexer.ts";
-import { bundle, BundleError, header } from "./bundle.mjs";
+import { bundle, BundleError, compactManifest, header } from "./bundle.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const clientDir = path.join(root, "client");
@@ -240,6 +241,7 @@ function banner(modulos) {
 let enlazado;
 let sinRecortar = 0;
 let renombrarLocales;
+let minificarEnlazado;
 try {
   // El recorte se pasa al enlazado como `recorta` para que lo aplique **cuerpo a
   // cuerpo y después de analizar cada módulo**: las cabeceras (`/* rt/lexer.js */`) son
@@ -253,6 +255,7 @@ try {
   const minificador = await import("./minify.mjs");
   const { minificar } = minificador;
   renombrarLocales = minificador.renombrarLocales;
+  minificarEnlazado = minificador.minificarEnlazado;
   if (!minificar("const value = enabled ? .85 : 0;").includes("? .85")) {
     die("el minificador fusionó el condicional con un decimal que empieza por punto");
   }
@@ -374,9 +377,21 @@ try {
   if (err instanceof BundleError) die(`el enlazado se niega: ${err.message}`);
   throw err;
 }
-let { code } = enlazado;
-if (process.env.SEIS_TONOS_MINIFY !== "0") code = renombrarLocales(code);
 const { order } = enlazado;
+let { code } = enlazado;
+for (const id of order) {
+  if (code.split(header(id)).length !== 2) die(`el bundle no lleva exactamente una cabecera para ${id}`);
+}
+if (process.env.SEIS_TONOS_MINIFY !== "0") {
+  code = renombrarLocales(code);
+  code = minificarEnlazado(
+    code,
+    order.map((id) => ({ original: header(id) })),
+    compactManifest(order),
+  );
+} else {
+  code = `${compactManifest(order)}\n${code}`;
+}
 if (enlazado.sobrantes.length) {
   die(`el enlazado deja módulos fuera del bundle: ${enlazado.sobrantes.join(", ")} (ninguno los importa)`);
 }
@@ -389,8 +404,19 @@ try {
 } catch (err) {
   die(`el bundle no compila como script clásico: ${err.message}`);
 }
-for (const id of order) {
-  if (!code.includes(header(id))) die(`el bundle no lleva la cabecera de ${id}`);
+if (code.split(compactManifest(order)).length !== 2) die("el bundle no conserva el manifiesto ordenado de módulos");
+if (process.env.SEIS_TONOS_MINIFY === "0") {
+  let ultimaCabecera = -1;
+  for (const id of order) {
+    const marca = header(id);
+    const posicion = code.indexOf(marca);
+    if (code.split(marca).length !== 2 || posicion <= ultimaCabecera) {
+      die(`el bundle no conserva una cabecera única y ordenada para ${id}`);
+    }
+    ultimaCabecera = posicion;
+  }
+} else if (order.some((id) => code.includes(header(id)))) {
+  die("la compactación dejó cabeceras completas en el bundle");
 }
 if (/^[ \t]*(?:import|export)\s/m.test(code)) {
   die("el bundle todavía tiene sentencias import/export en alguna línea");
@@ -495,12 +521,12 @@ const destino = path.join(outDir, "page.js");
 /**
  * El paquete sale **recortado** por defecto: `scripts/minify.mjs` usa su lexer y
  * el binder de TypeScript, no reemplazos de texto. Conserva propiedades y
- * cabeceras, y queda bajo el tope de 212 KB (`TOPE_BYTES` en `scripts/check-lua.mjs`).
+ * compacta las cabeceras por ID después de comprobar las originales.
  *
  * `SEIS_TONOS_MINIFY=0` lo devuelve legible, que es lo que quieres cuando tienes
  * que leer lo que se mandó al navegador. En los dos casos es UN archivo: se
- * recortan los cuerpos antes de enlazar y se renombran sólo bindings privados
- * después, conservando las cabeceras que comprueba `check-lua`.
+ * recortan los cuerpos antes de enlazar, y después se compacta el bundle entero
+ * conservando una marca única por módulo que comprueba `check-lua`.
  */
 fs.writeFileSync(destino, code);
 const bytes = Buffer.byteLength(code);

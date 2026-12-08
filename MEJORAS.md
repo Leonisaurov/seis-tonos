@@ -10,19 +10,21 @@ conservan la evidencia original para que se pueda comprobar cada cambio.
 | Comprobación | Resultado |
 | --- | --- |
 | `npm run check` (Lua 5.4 oficial) | verde; incluye fuzz diferencial de 100 programas |
-| `test:lua` | 255/276, 21 omitidas declaradas |
-| `test:js` | 273/273, 3 rechazos declarados |
+| `test:lua` | 277/286, 9 omitidas con motivo documentado |
+| `test:js` | 279/279, 7 rechazos declarados |
 | `test:vfs` | fuentes sync/async, HTTP bajo demanda, consola, userdata y claves de entorno propias; verde |
 | `test:lua-runner` | 18/18, incluye sustitución de raíz, fallos de cierre y límites de enlaces |
 | `test:fuzz-lua` | 100/100, 12–13 por 8 familias; Lua 5.4/walk-AST/emisor idénticos |
 | `test:jsrt` | 153 casos, 150 verdes + 3 límites |
-| `test:j2l` | 39/39, 14 rechazos comprobados; nombres no Lua rechazados y propiedades Unicode permitidas |
+| `test:j2l` | 40/40, 14 rechazos comprobados; 1 ULP explícito en `Math.pow` |
+| `fuzz:j2l:smoke` | seed 1234, 40 programas, 0 divergencias nuevas; 1 ULP documentado |
 | `test:dom` | 26/26, verde |
 | `test:page` | Chromium/CDP, 13/13 |
 | `test:async-page` | Chromium/CDP, 16/16 (red local, CORS, eventos, cancelación) |
 | `typecheck` | 0 errores |
-| `check-lua` | 3 páginas, 1 `<script>`, 67 WAV, bundle 211 761 bytes / 55 173 bytes gzip (`node:zlib`) |
-| Git | cambios en el árbol de trabajo sin commit |
+| `check-audio` | 67 WAV: artefactos, afinación y ratios de envolvente vocal; verde |
+| `check-lua` | 3 páginas, 1 `<script>`, bundle 211 993 bytes / 55 143 bytes gzip (`node:zlib`) |
+| Git | `HEAD=0383708`, 1 commit local sobre `origin/main`; cambios actuales sin commit |
 
 La tabla refleja la verificación actual; el inventario priorizado de abajo conserva
 el contexto histórico de la auditoría inicial y no es una lista vigente de pendientes.
@@ -537,7 +539,29 @@ Todo lo de esta lista se hizo en el mismo árbol, verificado con `npm run check`
 - `npm run test:fuzz-lua` compara 100 programas reproducibles en Lua 5.4, el walk-AST y el emisor
   (12–13 por familia: aritmética, control, tablas, closures, coroutines, metamethods, `<close>` y UTF-8;
   semilla `0x5E1570A5`); forma parte de `npm run check` y CI.
-- Validación: `npm run check`, `npm run typecheck`, `npm run site:js`, `test:page` (13/13) y
-  `test:async-page` (16/16 en Chromium/CDP) pasaron. El paquete mide 211 761 bytes (55 173 bytes
-  gzip medidos con `node:zlib`), bajo `TOPE_BYTES = 212 000`; el build mantiene la advertencia experimental habitual de Node
-  al importar TypeScript directamente.
+- Validación de aquel conjunto: `npm run check`, `npm run typecheck`, `npm run site:js`, `test:page`
+  (13/13) y `test:async-page` (16/16 en Chromium/CDP) pasaron. Las cifras actuales se registran
+  en la tabla superior y en la sección siguiente.
+
+## Cierre de brechas Lua, bundle y audio (2026-12-08)
+
+- El walk-AST propaga yields de `__index` normal y de búsqueda de métodos, `__newindex`, operadores,
+  comparaciones y concatenación mediante las rutas generadoras existentes. Se añadieron casos
+  diferenciales y smoke tests para `BrowserInterpreter`.
+- `compile()` valida etiquetas visibles y saltos que entrarían en el ámbito de un local, también
+  dentro de funciones anidadas y chunks recibidos por `load`. La suite diferencial creció a 286
+  casos: 277 pasaron y 9 siguen reservados con motivos documentados; el traductor compara 279 casos
+  y conserva 7 rechazos declarados.
+- El enlazado verifica cabeceras completas por módulo antes de compactar. El paquete final conserva
+  el manifiesto compacto de los 21 IDs en orden y `minificarEnlazado` comprueba la huella de tokens;
+  `check-lua` valida el manifiesto y aplica topes de 212 000 bytes raw y 55 173 bytes gzip (`node:zlib`).
+  Medición actual: 211 993 / 55 143 bytes.
+- `check-audio.py` valida ataque, sustain, release y cola en los seis contornos vocales. Los WAV
+  medidos dan ratios ataque/sustain 0,57–0,61, release 0,08–0,09 y cola 0,0013–0,0015. Es una
+  medida objetiva de envolvente, no una evaluación de naturalidad perceptual.
+- Las capacidades siguen siendo explícitas: no se añadieron `process`, `os.execute`, módulos C,
+  filesystem fuera de la VFS ni `Worker`; el objetivo es portar Lua de forma segura al host, no
+  convertir el traductor en una sandbox ni exponer Node completo.
+- `test:j2l` mantiene comparación exacta salvo el caso explícito `2.5 ** 2.5`, que difiere un ULP
+  entre V8 y la libm de Lua 5.4; `fuzz:j2l:smoke` reconoce solo una salida numérica única de una
+  potencia no entera con diferencia exacta de 1 ULP. El smoke de CI da 0 divergencias nuevas.

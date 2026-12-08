@@ -36,6 +36,7 @@
     "check-qin": "node scripts/check-qin.mjs",
     "check-audio": "python3 scripts/check-audio.py",
     "fuzz:j2l": "node scripts/fuzz-j2l.mjs --prueba",
+    "fuzz:j2l:smoke": "node scripts/fuzz-j2l.mjs --prueba --sin-minimizar --jobs=1",
     "minify": "node scripts/minify.mjs public/lua/page.js",
     "typecheck": "tsc -p tsconfig.json",
     "audit": "node scripts/audit.mjs"

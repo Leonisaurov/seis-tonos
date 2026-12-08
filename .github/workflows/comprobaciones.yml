@@ -69,21 +69,24 @@ jobs:
           LUA_BIN: /usr/bin/lua5.4
         run: node scripts/test-jsrt.mjs
 
-      # El Lua que emite src/jsToLua.ts, ejecutado sobre el prelude `J`. Corta la
-      # comprobación: 35/35, doce rechazos declarados (`rechazo: /texto/`, se
-      # exige que el analizador se niegue con ese mensaje) y 23 programas cuya
-      # salida es idéntica byte a byte entre Node y Lua 5.4. Un caso que se cae
-      # es semántica rota, no trabajo en curso.
+      # El Lua que emite src/jsToLua.ts, ejecutado sobre el prelude `J`: el corpus
+      # estricto comprueba 40/40 casos y 14 rechazos; solo una potencia no entera
+      # permite explícitamente una diferencia de redondeo de hasta 1 ULP.
       - name: traductor JS → Lua sobre el prelude
         env:
           LUA_BIN: /usr/bin/lua5.4
         run: node scripts/test-j2l.mjs
 
+      - name: smoke fuzz JS → Lua
+        env:
+          LUA_BIN: /usr/bin/lua5.4
+        run: npm run fuzz:j2l:smoke
+
       # lua/runtime.lua y public/lua/ están ignorados: sin traducir, la página
       # en vivo no existe y check-lua no tiene segundo modo que comprobar.
-      # Los WAV se generan con un sintetizador. Se miden artefactos de onda y el
-      # fundamental de los seis contornos; esto no evalúa naturalidad perceptual.
-      - name: onda y afinación de los 67 WAV
+      # Los WAV se generan con un sintetizador. Se miden artefactos, pitch y
+      # envolvente de los seis contornos; esto no evalúa naturalidad perceptual.
+      - name: onda, afinación y envolvente de los 67 WAV
         run: python3 scripts/check-audio.py
 
       - name: traducir los programas de la página

@@ -38,7 +38,22 @@ línea 2]], [==[con ]] dentro]==])`),
   t("goto etiqueta sin uso junto a destino", `if true then goto fin end ::quieta:: print("no") ::fin:: print("ok")`),
   t("goto que salta local a etiqueta final en bucle", `for i=1,1 do if true then goto fin end local x=1 ::fin:: end print("ok")`),
   t("goto que entra en local en chunk raíz", `goto fin local x=1 ::fin:: print("no")`, {
-    skip: true,
+    refuse: /el salto a 'fin' cruza un local de la región/,
+  }),
+  t("goto a etiqueta final del chunk sale del ámbito local", `goto fin local x=1 ::fin::`),
+  t("goto desde repeat a etiqueta final del chunk", `repeat goto fin until true; local x=1; ::fin::`),
+  t("goto terminal en repeat sigue dentro del ámbito para until", `repeat goto fin local x=1 ::fin:: until x==nil`, {
+    refuse: /el salto a 'fin' cruza un local de la región/,
+  }),
+  t("etiqueta duplicada en un bloque", `::a:: ::a::`, {
+    refuse: /label 'a' already defined/,
+  }),
+  t("etiqueta duplicada en bloque anidado", `::a:: do ::a:: end`, {
+    refuse: /label 'a' already defined/,
+  }),
+  t("etiquetas repetidas en bloques hermanos", `do ::a:: end do ::a:: end print("ok")`),
+  t("la misma etiqueta se permite en una función anidada", `::a:: local f=function() ::a:: end print("ok")`),
+  t("goto que entra en local de función anidada", `local f=function() goto fin local x=1 ::fin:: return x end print(f)`, {
     refuse: /el salto a 'fin' cruza un local de la región/,
   }),
   t("goto varias etiquetas objetivo", `local n=0 if n==0 then goto medio end ::inicio:: n=n+1 if n<3 then goto fin end goto salida ::medio:: n=1 goto inicio ::fin:: n=n+1 goto inicio ::salida:: print(n)`),
@@ -48,10 +63,11 @@ línea 2]], [==[con ]] dentro]==])`),
   t("goto con local y closure por reentrada", `local fs={} local n=0 if true then goto inicio end ::inicio:: local x=n+1 fs[n+1]=function() return x end n=x if n<2 then goto inicio end goto fin ::fin:: print(fs[1](),fs[2]())`, { skip: true }),
   t("goto cierra local al salir de su ámbito", `local n=0 local function cl(v) return setmetatable({}, {__close=function() print("cierra",v) end}) end if true then goto inicio end ::inicio:: local x <close> = cl(n+1) n=n+1 if n<2 then goto inicio end goto fin ::fin:: print(n)`, { skip: true }),
   t("goto conserva yield de cierre", `local co=coroutine.create(function() local n=0 if true then goto inicio end ::inicio:: local x <close> = setmetatable({}, {__close=function() coroutine.yield("cierra") end}) n=n+1 if n<2 then goto inicio end goto fin ::fin:: return n end) print(coroutine.resume(co)) print(coroutine.resume(co)) print(coroutine.resume(co))`),
-  t("coroutine yield desde __index", `local t = setmetatable({}, {__index=function(_, k) local r=coroutine.yield("index", k); return "ret:"..r end}) local co=coroutine.create(function() return t.value end) print(coroutine.resume(co)) print(coroutine.resume(co, "ok"))`, { skip: true }),
-  t("coroutine yield desde __newindex", `local t = setmetatable({}, {__newindex=function(self, k, v) local r=coroutine.yield("newindex", k, v); rawset(self, k, r) end}) local co=coroutine.create(function() t.x=7 return rawget(t, "x") end) print(coroutine.resume(co)) print(coroutine.resume(co, 42))`, { skip: true }),
-  t("coroutine yield desde operadores", `local mt={__add=function() coroutine.yield("add"); return 42 end, __len=function() coroutine.yield("len"); return 17 end} local a=setmetatable({}, mt) local co=coroutine.create(function() local n=a+a local l=#a return n,l end) print(coroutine.resume(co)) print(coroutine.resume(co)) print(coroutine.resume(co))`, { skip: true }),
-  t("coroutine yield desde operadores restantes", `local mt={__concat=function() coroutine.yield("concat"); return "c" end, __unm=function() coroutine.yield("unm"); return 2 end, __bnot=function() coroutine.yield("bnot"); return 3 end, __eq=function() coroutine.yield("eq"); return true end, __lt=function() coroutine.yield("lt"); return true end, __le=function() coroutine.yield("le"); return true end} local a=setmetatable({}, mt) local b=setmetatable({}, mt) local co=coroutine.create(function() return a..b, -a, ~a, a==b, a<b, a<=b end) for i=1,7 do print(coroutine.resume(co)) end`, { skip: true }),
+  t("coroutine yield desde __index", `local t = setmetatable({}, {__index=function(_, k) local r=coroutine.yield("index", k); return "ret:"..r end}) local co=coroutine.create(function() return t.value end) print(coroutine.resume(co)) print(coroutine.resume(co, "ok"))`),
+  t("coroutine yield desde método __index", `local t = setmetatable({}, {__index=function(_, k) local r=coroutine.yield("index", k); return function() return "ret:"..r end end}) local co=coroutine.create(function() return t:value() end) print(coroutine.resume(co)) print(coroutine.resume(co, "ok"))`),
+  t("coroutine yield desde __newindex", `local t = setmetatable({}, {__newindex=function(self, k, v) local r=coroutine.yield("newindex", k, v); rawset(self, k, r) end}) local co=coroutine.create(function() t.x=7 return rawget(t, "x") end) print(coroutine.resume(co)) print(coroutine.resume(co, 42))`),
+  t("coroutine yield desde operadores", `local mt={__add=function() coroutine.yield("add"); return 42 end, __len=function() coroutine.yield("len"); return 17 end} local a=setmetatable({}, mt) local co=coroutine.create(function() local n=a+a local l=#a return n,l end) print(coroutine.resume(co)) print(coroutine.resume(co)) print(coroutine.resume(co))`),
+  t("coroutine yield desde operadores restantes", `local mt={__concat=function() coroutine.yield("concat"); return "c" end, __unm=function() coroutine.yield("unm"); return 2 end, __bnot=function() coroutine.yield("bnot"); return 3 end, __eq=function() coroutine.yield("eq"); return true end, __lt=function() coroutine.yield("lt"); return true end, __le=function() coroutine.yield("le"); return true end} local a=setmetatable({}, mt) local b=setmetatable({}, mt) local co=coroutine.create(function() return a..b, -a, ~a, a==b, a<b, a<=b end) for i=1,7 do print(coroutine.resume(co)) end`),
   t("coroutine yield desde __call", `local f=setmetatable({}, {__call=function(_, x) local r=coroutine.yield("call", x); return r end}) local co=coroutine.create(function() return f(7) end) print(coroutine.resume(co)) print(coroutine.resume(co, 42))`),
   // El cierre de un local de un bloque externo depende también de que salgan
   // primero los bloques interiores; lo verifica el emisor con Lua oficial.
@@ -202,11 +218,11 @@ línea 2]], [==[con ]] dentro]==])`),
   // Nombres de argumento: el binario califica las funciones de la biblioteca.
   t("argumentos malos de coroutine", `print(pcall(coroutine.status, nil)) print(pcall(coroutine.close, nil)) print(pcall(coroutine.resume, nil)) print(pcall(coroutine.create, nil)) print(pcall(coroutine.wrap, nil)) print(pcall(coroutine.isyieldable, 3)) print(pcall(coroutine.resume, coroutine.create(function() end), 1))`),
   t("close de hilos imposibles", `print(pcall(coroutine.close, "hola")) print(pcall(coroutine.close)) local co co = coroutine.create(function() print(pcall(coroutine.close, co)) end) print(coroutine.resume(co)) print(coroutine.close(co)) print(coroutine.close(co))`),
-  // El walk-AST mantiene estos casos fuera de su límite de ejecución; el emisor
-  // debe poder analizar la procedencia de los metamétodos sin rechazarlos.
-  t("procedencia cedente en __index", `local function prod() coroutine.yield(1) return 2 end local mt = {__index = prod} local co = coroutine.create(function() return mt.x end) print(coroutine.resume(co))`, {
-    skip: true,
-  }),
+  // La función asignada a `__index` puede ceder, aunque se encuentre a través
+  // de una tabla intermedia; el walk-AST también contrasta esa ruta.
+  t("procedencia cedente en __index", `local function prod() coroutine.yield(1) return 2 end local mt = {__index = prod} local co = coroutine.create(function() return mt.x end) print(coroutine.resume(co))`),
+  // El emisor no conoce la función que llega como parámetro: este caso solo
+  // comprueba que no rechace el chunk por una procedencia incierta.
   t("procedencia incierta en __index", `local function hace(m, f) m.__index = f end local co = coroutine.create(function() coroutine.yield(1) end) print(type(co))`, {
     skip: true,
   }),
@@ -353,6 +369,7 @@ local ok=pcall(function() for p,c in utf8.codes(s) do end end)
 print(ok)`),
   t("load", `local f=assert(load("return 6*7")) print(f())`),
   t("load error de sintaxis", `local f,e=load("return +") print(f, type(e))`),
+  t("load rechaza goto que entra en local", `local f,e=load("goto fin local x=1 ::fin:: return x") print(f==nil, type(e))`),
   t("load conserva el entorno global", `x=40 local f=assert(load("x=x+2; return x")) print(f(),x)`),
   t("load con entorno propio", `local env={x=40} local f=assert(load("x=x+2; return x", "=entorno", "t", env)) print(f(),env.x,x)`),
   t("load recibe piezas de una función lectora", `local partes={"return ","6*7"} local i=0 local f=assert(load(function() i=i+1 return partes[i] end)) print(f(),i)`),
@@ -373,6 +390,7 @@ print(ok)`),
   t("string con ceros", `local s="a\\0b" print(#s, string.byte(s,2))`),
 
   // ------------------------------------------------------------ el propio sitio
+  // Placeholder de la comprobación de HTML, no un programa Lua de la página.
   t("sitio: render sin script", `local I = nil`, { skip: true }),
 
   // ------------------------------------------- tonumber no se equivoca
@@ -389,24 +407,22 @@ print(ok)`),
   t("tonumber con base fuera de rango", `print(pcall(tonumber, "1", 1), pcall(tonumber, "1", 37))`, { compareError: false }),
   t("tonumber con base y sin cadena", `print(pcall(tonumber, 4, 10))`, { compareError: false }),
 
-  // El salto que entra en el ámbito de un local no lo acepta ni Lua: lo que
-  // hace el traductor es negarse con la línea, no emitir un bloque JS que
-  // escondería el local. Va marcado `skip` porque la referencia ni compila.
+  // Lua y el intérprete rechazan saltar al ámbito de un local; el emisor además
+  // declara el rechazo para no generar JS que esconda el local.
   t("goto que cruza un local (rechazo esperado)", `for i=1,3 do if i==2 then goto sal end local y = i ::sal:: print(y) end`, {
-    skip: true,
     refuse: /el salto a 'sal' cruza un local de la región/,
   }),
 
-  // ------------------------------------------- sólo el traductor a JavaScript
+  // ------------------------------------------- límites del walk-AST
   /*
-    Estos casos van marcados con `skip`, así que `test-lua.mjs` los ignora: el
-    walk-AST no llega a esas profundidades porque la pila de generadores de JS
-    se agota sobre ~340 niveles. El código traducido usa la pila nativa del
-    motor y sí llega, que es una de las razones para traducer.
+    Los casos que siguen marcados con `skip` se reservan al traductor porque
+    superan la profundidad/presupuesto del walk-AST o prueban una diferencia de
+    compilación. Los casos pequeños de lectura `<const>`, `repeat`, tablas y
+    metamétodos sí se comparan también en `test-lua.mjs`.
   */
   t("recursión honda (compilado)", `local function f(k) if k==0 then return 0 end return 1+f(k-1) end print(f(1200))`, { skip: true }),
   t("bucle de tres millones (compilado)", `local s = 0 for i = 1, 3000000 do s = s + i end print(s)`, { skip: true }),
-  t("<const> se lee (compilado)", `local x <const> = 1 print(x + 1, x * 2)`, { skip: true }),
+  t("<const> se lee (compilado)", `local x <const> = 1 print(x + 1, x * 2)`),
   // Escribir un <const> es error de *compilación* en Lua 5.4, así que la
   // referencia ni llega a correr: se compara con lo que debe decir el código
   // traducido, que lo comprueba al ejecutar la sentencia.
@@ -414,11 +430,11 @@ print(ok)`),
     skip: true,
     expectJs: /false\s+\S*:1: attempt to modify a const variable 'x'/,
   }),
-  t("repeat desugurado (compilado)", `local i = 0 repeat local j = i i = i + 1 until j >= 3 print(i, j)`, { skip: true }),
-  t("cadenas como tabla (compilado)", `local t = {} for i = 1, 200 do t[i] = string.rep("a", 3) end print(#t, #t[200])`, { skip: true }),
+  t("repeat desugurado (compilado)", `local i = 0 repeat local j = i i = i + 1 until j >= 3 print(i, j)`),
+  t("cadenas como tabla (compilado)", `local t = {} for i = 1, 200 do t[i] = string.rep("a", 3) end print(#t, #t[200])`),
   t("mutuos (compilado)", `local par, impar function par(n) if n == 0 then return true end return impar(n-1) end function impar(n) if n == 0 then return false end return par(n-1) end print(par(501), impar(501))`, { skip: true }),
-  t("tabla con metamétodo __index (compilado)", `local base = {x=1} local t = setmetatable({}, {__index=base}) print(t.x, t.y)`, { skip: true }),
-  t("pila propia de Lua (compilado)", `local t = {} for i = 1, 4000 do t[i] = i end local s = 0 for _, v in ipairs(t) do s = s + v end print(s)`, { skip: true }),
+  t("tabla con metamétodo __index (compilado)", `local base = {x=1} local t = setmetatable({}, {__index=base}) print(t.x, t.y)`),
+  t("pila propia de Lua (compilado)", `local t = {} for i = 1, 4000 do t[i] = i end local s = 0 for _, v in ipairs(t) do s = s + v end print(s)`),
 
   // ------------------------------------------------- <close> sobre corrutinas
   /*

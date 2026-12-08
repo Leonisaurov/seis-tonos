@@ -30,8 +30,27 @@ import path from "node:path";
 
 export class BundleError extends Error {}
 
-/** Cabecera compacta de cada módulo; `scripts/check-lua.mjs` comprueba su presencia. */
+/** Cabecera completa que permite validar cada módulo antes de compactar el bundle. */
 export const header = (id) => `/* ${id} */`;
+
+const compactIds = [
+  "rt/lexer.js", "rt/luaValues.js", "rt/luaNum.js", "rt/luaOps.js", "rt/luaAux.js",
+  "rt/luaPattern.js", "rt/luaString.js", "rt/luaTable.js", "rt/luaExit.js", "rt/luaLibs.js",
+  "rt/stdlib.js", "rt/luaHost.js", "rt/parser.js", "rt/interp.js", "rt/domLib.js", "rt/boot.js",
+  "app/barrido.js", "app/partitura.js", "app/ritmo.js", "app/teclas.js", "page.js",
+];
+const compactHeaders = new Map(compactIds.map((id, i) => [id, `/*${String.fromCharCode(97 + i)}*/`]));
+
+export function compactHeader(id) {
+  const marker = compactHeaders.get(id);
+  if (!marker) throw new BundleError(`no hay una cabecera compacta para el módulo ${id}`);
+  return marker;
+}
+
+export function compactManifest(ids) {
+  if (new Set(ids).size !== ids.length) throw new BundleError("el manifiesto repite un ID de módulo");
+  return `/*${ids.map((id) => compactHeader(id).slice(2, -2)).join("")}*/`;
+}
 
 /** `rt/luaHost.js` → `mod_rt_luaHost`: el nombre de su objeto dentro del bundle. */
 export const holder = (id) => "mod_" + id.replace(/\.js$/, "").replace(/[^A-Za-z0-9]+/g, "_");
