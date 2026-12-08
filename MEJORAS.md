@@ -23,8 +23,8 @@ conservan la evidencia original para que se pueda comprobar cada cambio.
 | `test:async-page` | Chromium/CDP, 16/16 (red local, CORS, eventos, cancelación) |
 | `typecheck` | 0 errores |
 | `check-audio` | 67 WAV: artefactos, afinación y ratios de envolvente vocal; verde |
-| `check-lua` | 3 páginas, 1 `<script>`, bundle 211 993 bytes / 55 143 bytes gzip (`node:zlib`) |
-| Git | `HEAD=0383708`, 1 commit local sobre `origin/main`; cambios actuales sin commit |
+| `check-lua` | 3 páginas, 1 `<script>`, bundle 211 993 bytes / 55 048 bytes gzip (`node:zlib`) |
+| Git | `HEAD=9a0a559`, 2 commits locales sobre `origin/main`; plan ajeno sin seguimiento excluido |
 
 La tabla refleja la verificación actual; el inventario priorizado de abajo conserva
 el contexto histórico de la auditoría inicial y no es una lista vigente de pendientes.
@@ -555,7 +555,7 @@ Todo lo de esta lista se hizo en el mismo árbol, verificado con `npm run check`
 - El enlazado verifica cabeceras completas por módulo antes de compactar. El paquete final conserva
   el manifiesto compacto de los 21 IDs en orden y `minificarEnlazado` comprueba la huella de tokens;
   `check-lua` valida el manifiesto y aplica topes de 212 000 bytes raw y 55 173 bytes gzip (`node:zlib`).
-  Medición actual: 211 993 / 55 143 bytes.
+  Medición actual: 211 993 / 55 048 bytes.
 - `check-audio.py` valida ataque, sustain, release y cola en los seis contornos vocales. Los WAV
   medidos dan ratios ataque/sustain 0,57–0,61, release 0,08–0,09 y cola 0,0013–0,0015. Es una
   medida objetiva de envolvente, no una evaluación de naturalidad perceptual.

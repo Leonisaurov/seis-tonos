@@ -102,7 +102,7 @@ una está declarada en el caso, no contada a ojo.
   zonas y notas del guqin). **Si añades un sitio más dependiente de JS, actualiza esa lista
   o `check-lua` falla.**
 - El paquete es **un archivo** (21 módulos enlazados); topes `212_000` bytes crudos y `55_173`
-  gzip con `node:zlib` en `check-lua.mjs` (medición actual: 211 993 / 55 143). El build verifica
+  gzip con `node:zlib` en `check-lua.mjs` (medición actual: 211 993 / 55 048). El build verifica
   las cabeceras completas antes de compactar, conserva un manifiesto de IDs ordenados y compara
   huellas de tokens; el minificador también compara ejecución en `vm`. No elevar los topes como
   sustituto de optimizar.

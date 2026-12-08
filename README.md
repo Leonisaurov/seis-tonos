@@ -181,7 +181,7 @@ las cabeceras completas antes de compactar; el paquete conserva un manifiesto de
 IDs en orden, `check-lua` lo contrasta y el build verifica la huella de tokens. Se niega si
 un `import` no resuelve, si se exporta algo que no existe, si aparece una forma
 que no maneja (`import * as`, `export default`) o si hay círculos: no enlaza a
-medias. El paquete medido es 211 993 bytes crudos / 55 143 bytes gzip (`node:zlib`);
+medias. El paquete medido es 211 993 bytes crudos / 55 048 bytes gzip (`node:zlib`);
 los topes son 212 000 y 55 173 bytes.
 
 ## Empezar
