@@ -85,6 +85,7 @@ interface LuaManagedTask {
   s: ManagedTaskStatus;
   v: LuaValue[];
   e: LuaValue;
+  cancelRequested: boolean;
   src: string;
   line: number;
   budget: number;
@@ -417,7 +418,7 @@ export class LuaHost {
     if (!isFunction(fn)) throw new LuaError("task.spawn expects a function");
     const thread = new LuaThread(++this.tableSeq, fn, this.current);
     const task: LuaManagedTask = {
-      k: "task", h: this, t: thread, a: args, s: "running", v: [], e: null,
+      k: "task", h: this, t: thread, a: args, s: "running", v: [], e: null, cancelRequested: false,
       src: this.currentSource, line: this.currentLine, budget, w: null, onError, onComplete,
     };
     this.managedTasks.set(thread, task);
@@ -450,58 +451,12 @@ export class LuaHost {
 
   cancelTask(handle: LuaUserdata): boolean {
     const task = this.taskState(handle);
-    if (!task || task.s === "completed" || task.s === "failed" || task.s === "cancelled") {
+    if (!task || task.cancelRequested || task.s === "completed" || task.s === "failed" || task.s === "cancelled" || this.current === task.t) {
       return false;
     }
-    task.s = "cancelled";
+    task.cancelRequested = true;
     this.releaseTaskWait(task);
-    const thread = task.t;
-    const gen = thread.gen;
-    let cleanupError: unknown = null;
-    const previous = this.current;
-    const previousLine = this.currentLine;
-    const previousSource = this.currentSource;
-    this.beginRun(task.budget);
-    this.current = thread;
-    this.currentLine = task.line;
-    this.currentSource = task.src;
-    try {
-      if (gen) {
-        thread.status = "running";
-        let result = gen.return([]);
-        let attempts = 0;
-        while (!result.done && attempts++ < 1024) {
-          try {
-            result = gen.throw(luaCCallError("attempt to yield across a C-call boundary"));
-          } catch (err) {
-            cleanupError = err;
-            break;
-          }
-        }
-        if (!result.done && cleanupError === null) {
-          cleanupError = luaCCallError("attempt to yield across a C-call boundary");
-        }
-      }
-      if (thread.closing.length) {
-        cleanupError = this.drenar(thread, null) ?? cleanupError;
-      }
-    } catch (err) {
-      cleanupError = err;
-    } finally {
-      thread.status = "dead";
-      thread.gen = null;
-      thread.muere = false;
-      thread.error = cleanupError === null ? null : this.errorValue(cleanupError);
-      this.current = previous;
-      this.currentLine = previousLine;
-      this.currentSource = previousSource;
-    }
-    if (cleanupError !== null) {
-      task.s = "failed";
-      task.e = this.errorValue(cleanupError);
-      this.reportTaskFailure(task);
-    }
-    this.finishManagedTask(task);
+    this.resumeManagedTask(task, [], undefined, false, true);
     return true;
   }
 
@@ -543,11 +498,22 @@ export class LuaHost {
     else this.resumeManagedTask(task, [], future.e, true);
   }
 
+  private suspendTask(task: LuaManagedTask, signal: LuaAwaitSignal): boolean {
+    if (signal.t !== task || task.s !== "running") return false;
+    task.s = "waiting";
+    task.w = signal;
+    task.t.status = "suspended";
+    if (signal.f.s === "pending") signal.f.w.add(signal);
+    else queueMicrotask(() => this.resumeAwaitSignal(signal));
+    return true;
+  }
+
   private resumeManagedTask(
     task: LuaManagedTask,
     values: LuaValue[] = [],
     error?: unknown,
     rejected = false,
+    closing = false,
   ): void {
     if (task.s !== "running" && task.s !== "waiting") return;
     task.s = "running";
@@ -567,6 +533,8 @@ export class LuaHost {
         thread.started = true;
         thread.gen = this.apply(thread.fn, task.a);
         result = thread.gen.next();
+      } else if (closing) {
+        result = thread.gen!.return([]);
       } else if (rejected) {
         result = thread.gen!.throw(this.taskError(error));
       } else {
@@ -576,22 +544,15 @@ export class LuaHost {
         const signal = result.value.length === 1
           ? this.awaitSignal(result.value[0] ?? null)
           : undefined;
-        if (signal?.t === task && task.s === "running") {
-          task.s = "waiting";
-          task.w = signal;
-          thread.status = "suspended";
-          if (signal.f.s === "pending") signal.f.w.add(signal);
-          else queueMicrotask(() => this.resumeAwaitSignal(signal));
-          return;
-        }
+        if (signal && this.suspendTask(task, signal)) return;
         result = thread.gen!.throw(new LuaError("attempt to yield from a managed task outside task.await"));
       }
-      task.v = [...result.value];
+      task.v = task.cancelRequested ? [] : [...result.value];
       thread.status = "dead";
       thread.gen = null;
       thread.muere = false;
       thread.error = null;
-      task.s = "completed";
+      task.s = task.cancelRequested ? "cancelled" : "completed";
     } catch (err) {
       let value = this.errorValue(err);
       if (thread.closing.length) value = this.drenar(thread, value) ?? value;
@@ -608,7 +569,7 @@ export class LuaHost {
       this.currentSource = previousSource;
     }
     if (task.s === "failed") this.reportTaskFailure(task);
-    if (task.s === "completed" || task.s === "failed") this.finishManagedTask(task);
+    if (task.s === "completed" || task.s === "failed" || task.s === "cancelled") this.finishManagedTask(task);
   }
 
   private reportTaskFailure(task: LuaManagedTask): void {

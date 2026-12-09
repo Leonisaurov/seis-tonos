@@ -753,6 +753,115 @@ await prueba("cancelar web.fetch aborta la petición pendiente", async (doc, win
   porQue: "una tarea y una cancelación controladas",
 });
 
+await prueba("task.cancel espera al cierre suspendido", async (doc, win) => {
+  let resolveBody;
+  let resolveClose;
+  const { H } = await correr(`closed=0
+    resumed=false
+    task_handle=task.spawn(function()
+      local resource <close> = setmetatable({}, {__close=function()
+        task.await(web.fetch("/closing"))
+        closed=closed+1
+      end})
+      task.await(web.fetch("/body"))
+      resumed=true
+    end)`, doc, win, {
+    web: {
+      fetcher: (url) => new Promise((resolve) => {
+        if (url.pathname === "/body") resolveBody = resolve;
+        else if (url.pathname === "/closing") resolveClose = resolve;
+      }),
+    },
+  });
+  await esperarMicrotareas();
+  const handle = H.globals.rawget("task_handle");
+  if (H.taskStatus(handle)[0] !== "waiting") throw new Error("la tarea no esperaba el Future del cuerpo");
+  if (!H.cancelTask(handle)) throw new Error("task.cancel no aceptó la cancelación");
+  if (H.taskStatus(handle)[0] !== "waiting") throw new Error(`el cierre no quedó suspendido: ${H.taskStatus(handle)[0]}`);
+  await esperarMicrotareas();
+  if (!resolveClose) throw new Error("el fetch del cierre no se inició");
+  resolveClose(respuestaWeb("https://ejemplo.test/closing", 200, "cerrado"));
+  await esperarMicrotareas();
+  if (H.taskStatus(handle)[0] !== "cancelled") throw new Error(`estado tras el cierre: ${H.taskStatus(handle)[0]}`);
+  if (H.globals.rawget("closed") !== 1n) throw new Error(`cierres ejecutados: ${H.globals.rawget("closed")}`);
+  if (H.globals.rawget("resumed") !== false) throw new Error("la tarea continuó tras cancelarse");
+  resolveBody(respuestaWeb("https://ejemplo.test/body", 200, "tardío"));
+  await esperarMicrotareas();
+  if (H.globals.rawget("resumed") !== false) throw new Error("el Future tardío reanudó el cuerpo cancelado");
+  return "el cierre asíncrono acaba antes del estado cancelado; el Future tardío no reanuda el cuerpo";
+}, {
+  pasos: 500,
+  porQue: "cancelar una espera, suspender en __close y reanudar solo el cierre",
+});
+
+await prueba("task.cancel termina cierre pre-resuelto y llama onComplete una vez", async (doc, win) => {
+  const { H } = await correr(`callback=function()
+    local resource <close> = setmetatable({}, {__close=function()
+      task.await(closeFuture)
+      closed=closed+1
+    end})
+    task.await(bodyFuture)
+    resumed=true
+  end`, doc, win);
+  let resolveBody;
+  H.globals.rawset("bodyFuture", H.createFuture(new Promise((resolve) => { resolveBody = resolve; })));
+  H.globals.rawset("closeFuture", H.createFuture(Promise.resolve([42n])));
+  H.globals.rawset("closed", 0n);
+  H.globals.rawset("resumed", false);
+  await esperarMicrotareas();
+  let completions = 0;
+  const handle = H.dispatchCallback(H.globals.rawget("callback"), [], 4000, undefined, () => completions++);
+  if (!handle || H.taskStatus(handle)[0] !== "waiting") throw new Error("callback no esperó el Future del cuerpo");
+  if (!H.cancelTask(handle) || H.taskStatus(handle)[0] !== "waiting" || completions !== 0) {
+    throw new Error("el cierre pre-resuelto no quedó ordenado antes de onComplete");
+  }
+  await esperarMicrotareas();
+  if (H.taskStatus(handle)[0] !== "cancelled" || H.globals.rawget("closed") !== 1n || completions !== 1) {
+    throw new Error(`cierre/completación: ${H.taskStatus(handle)[0]}, ${H.globals.rawget("closed")}, ${completions}`);
+  }
+  resolveBody([42n]);
+  await esperarMicrotareas();
+  if (H.globals.rawget("resumed") !== false || completions !== 1) throw new Error("el body tardío reanudó o duplicó onComplete");
+  return "el cierre ya resuelto se procesa una vez y onComplete espera a la limpieza";
+}, {
+  pasos: 400,
+  porQue: "cierre awaitable ya cumplido, callback final y Future del cuerpo tardío",
+});
+
+await prueba("task.cancel informa el rechazo de un cierre suspendido", async (doc, win) => {
+  let resolveBody;
+  const { H } = await correr(`closed=0
+    resumed=false
+    task_handle=task.spawn(function()
+      local resource <close> = setmetatable({}, {__close=function()
+        task.await(web.fetch("/closing-fails"))
+        closed=closed+1
+      end})
+      task.await(web.fetch("/body-fails"))
+      resumed=true
+    end)`, doc, win, {
+    web: {
+      fetcher: (url) => url.pathname === "/body-fails"
+        ? new Promise((resolve) => { resolveBody = resolve; })
+        : Promise.reject(new Error("fallo del cierre")),
+    },
+  });
+  await esperarMicrotareas();
+  const handle = H.globals.rawget("task_handle");
+  if (!H.cancelTask(handle)) throw new Error("task.cancel no aceptó la cancelación");
+  await esperarMicrotareas();
+  if (H.taskStatus(handle)[0] !== "failed") throw new Error(`estado tras fallar __close: ${H.taskStatus(handle)[0]}`);
+  const [, error] = H.taskResult(handle);
+  if (typeof error !== "string" || !fromBytes(error).includes("fallo del cierre")) throw new Error("task.result no expuso el rechazo de __close");
+  resolveBody(respuestaWeb("https://ejemplo.test/body-fails", 200, "tardío"));
+  await esperarMicrotareas();
+  if (H.globals.rawget("resumed") !== false) throw new Error("la tarea continuó tras fallar el cierre");
+  return "el rechazo de __close se informa y el cuerpo no se reanuda";
+}, {
+  pasos: 500,
+  porQue: "cancelar una espera y rechazar la espera del cierre",
+});
+
 await prueba("dom.on conserva callbacks sync y admite await con errores", async (doc, win) => {
   let resolveEvent;
   const { H, salida } = await correr(`dom.on(dom.body(),"click",function(ev) print("sync",ev.type) end)

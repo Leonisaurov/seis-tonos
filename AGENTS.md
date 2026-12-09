@@ -64,17 +64,17 @@ una está declarada en el caso, no contada a ojo.
 
 | Comando | Qué hace | Estado esperado |
 | --- | --- | --- |
-| `npm run test:lua` | intérprete (walk-AST) contra Lua 5.4 oficial | 286 casos: 277 ✓, **9 skip** con motivo documentado |
-| `npm run test:js` | los mismos casos traducidos a JS | **279/279**, y **7 rechazos declarados** con `refuse` |
+| `npm run test:lua` | intérprete (walk-AST) contra Lua 5.4 oficial | 287 casos: 281 ✓, **6 skip** con motivo documentado |
+| `npm run test:js` | los mismos casos traducidos a JS | **280/280**, y **7 rechazos declarados** con `refuse` |
 | `npm run test:lua-runner` | ejecutor Node: archivos, args, carga dinámica, `require` y VFS por rutas | **18/18** |
 | `npm run test:fuzz-lua` | corpus Lua 5.4 contra walk-AST y emisor | **100/100**, 12–13 por 8 familias; seed `0x5E1570A5` |
 | `npm run test:vfs` | fuentes sync/async, HTTP bajo demanda, consola y userdata en ambos motores | verde |
 | `npm run test:jsrt` | prelude `lua/jsrt.lua` (`J`) en Node vs Lua | 153 casos: **150 ✓ + 3 límites documentados** |
 | `npm run test:j2l` | JS → Lua contra **Node** y el **binario** de Lua | **40/40** (14 rechazos, 1 caso con tolerancia de 1 ULP declarada) |
 | `npm run fuzz:j2l:smoke` | fuzz JS → Lua acotado y determinista | **40 programas**, 0 divergencias nuevas; 1 ULP de `Math.pow` documentado |
-| `npm run test:dom` | DOM de juguete, Futures, eventos y timers awaitables | **26/26** |
+| `npm run test:dom` | DOM de juguete, Futures, eventos, timers y cierres awaitables/cancelables | **29/29** |
 | `npm run check:rapida` | HTML en los dos modos, presupuestos, CI | verde |
-| `npm run test:page` | Chromium real por CDP + sitio servido | **13 pruebas** |
+| `npm run test:page` | Chromium real por CDP + sitio servido; incluye `load`, `goto`, `<close>` y cancelación tardía | **13 pruebas** |
 | `npm run test:async-page` | Chromium/CDP + API local en otro origen: `fetch`, CORS, eventos y abort | **16 pruebas** |
 | `npm run check-audio` | clics, bucles, nivel, pitch y envolvente de los seis tonos | **67 WAV**, verde |
 | `node scripts/audit.mjs` | 3 páginas × 4 anchos (1280/820/390/320) × 2 temas | 0 desbordes/contrastes |
@@ -102,7 +102,8 @@ una está declarada en el caso, no contada a ojo.
   zonas y notas del guqin). **Si añades un sitio más dependiente de JS, actualiza esa lista
   o `check-lua` falla.**
 - El paquete es **un archivo** (21 módulos enlazados); topes `212_000` bytes crudos y `55_173`
-  gzip con `node:zlib` en `check-lua.mjs` (medición actual: 211 993 / 55 048). El build verifica
+  gzip con `node:zlib` nivel 9 en build y `check-lua.mjs` (medición actual: 211 300 / 55 089).
+  Ambos caminos deben coincidir exactamente. El build verifica
   las cabeceras completas antes de compactar, conserva un manifiesto de IDs ordenados y compara
   huellas de tokens; el minificador también compara ejecución en `vm`. No elevar los topes como
   sustituto de optimizar.
@@ -224,7 +225,9 @@ una está declarada en el caso, no contada a ojo.
   HTTP y la precarga convierten UTF-8. Los callbacks obtienen presupuesto nuevo; un error suyo se
   informa en `warnings`/`stderr` sin una segunda llamada. `task.spawn` devuelve un handle userdata;
   `task.await` sólo suspende tareas gestionadas, inyecta rechazos para `pcall` y renueva el presupuesto
-  al reanudar. `task.status`, `task.result` y `task.cancel` exponen estado, retorno/error y cancelación.
+  al reanudar. Cancelar un cuerpo que entra en un `<close>` awaitable deja la tarea `waiting` hasta
+  terminar limpieza; el rechazo queda en `task.result`. `task.status`, `task.result` y `task.cancel`
+  exponen estado, retorno/error y cancelación.
   `web.fetch` produce una respuesta userdata con `:text()`/`:bytes()`; HTTP no exitoso sigue siendo
   respuesta, CORS/red rechazan, credenciales se omiten, redirects se rechazan por defecto y cancelar
   aborta el request si el host ofrece `AbortController`. `web = false` deshabilita la capacidad;
@@ -234,7 +237,9 @@ una está declarada en el caso, no contada a ojo.
   disponible para precargar. En chunks interpretados dinámicamente por el navegador, el AST busca
   `task.await` y las closures propagan el marcador a aliases/helpers taskables que capturan; es
   conservador y una referencia AST o un helper capturado puede promover sin que se invoque la espera.
-  No se propaga por globals, tablas ni código desconocido. `scripts/lua.mjs` acepta `--env=CLAVE`
+  No se propaga por globals, tablas ni código desconocido. `check-client.mjs` ejecuta `load` con
+  closures, `goto` reentrante y cierres `<close>` (también uno que cede), además de `task.await`.
+  El Worker no se añade sin una carga CPU-bound real; no es una frontera de seguridad. `scripts/lua.mjs` acepta `--env=CLAVE`
   repetible antes del programa: solo esas variables llegan a `LuaHost.env` (`os.getenv`), vacío y
   sin prototipo por defecto; no expone `process` y el permiso lo comparte todo el código Lua. La VFS
   del runner restringe rutas con descriptores y `O_NOFOLLOW`, no sigue symlinks y fija la raíz antes

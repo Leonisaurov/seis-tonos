@@ -24,7 +24,6 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import vm from "node:vm";
-import { spawnSync } from "node:child_process";
 import { gzipSync } from "node:zlib";
 import { stripTypeScriptTypes } from "node:module";
 import { transpile, EmitError } from "../src/emit.ts";
@@ -501,15 +500,8 @@ if (/^[ \t]*(?:import|export)\s/m.test(code)) {
   if (malo) die(`el bundle falla al enlazar: ${malo.name}: ${malo.message}`);
 }
 
-/**
- * Lo que pesa el bundle comprimido. Se mide con `gzip -9 -n` si el sistema lo
- * tiene (es lo que verá la red en un alojamiento normal); si no, con node:zlib,
- * que da unos centenares de bytes más. El número va en `lua/runtime.lua` y en el
- * pie de la página, así que se dice cómo se obtuvo.
- */
+/** Medición reproducible del bundle comprimido, también usada por `check-lua`. */
 function pesoGzip(buf) {
-  const g = spawnSync("gzip", ["-9", "-n", "-c"], { input: buf, maxBuffer: 1 << 24 });
-  if (g.status === 0 && g.stdout && g.stdout.length) return { bytes: g.stdout.length, quien: "gzip -9" };
   return { bytes: gzipSync(buf, { level: 9 }).length, quien: "node:zlib nivel 9" };
 }
 

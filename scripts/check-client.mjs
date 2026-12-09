@@ -27,6 +27,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { openPage, evaluate } from "./cdp.mjs";
+import { cases } from "./lua-cases.mjs";
 
 // El guqin tocable vive ahora en `guqin.html` y la portada no tiene instrumento:
 // las pruebas de interacción van a la página del cantonés, que conserva el suyo.
@@ -63,7 +64,7 @@ const prueba = (nombre, ok, detalle, gasto) => {
 // Si una mejora legítima se pasa, se sube aquí y se dice en el commit.
 const TOPES = {
   arranque: 550, // medido 103: cargar los tres programas y sus dom.ready
-  cargaDinamica: 250, // medido 46: carga VFS y reanudación de un callback con task.await
+  cargaDinamica: 1300, // medido 276: carga VFS, regresiones Lua dinámicas y cancelación tardía
   barrido: 900, // medido 175: pulsar, cruzar siete cuerdas, soltar y quitar las marcas
   reproducir: 800, // medido 159: doce muestras de una pieza de cinco notas
   teclas: 500, // medido 97: dos teclas con su escritura en el letrero y en localStorage
@@ -147,13 +148,43 @@ prueba(
   ),
 );
 
+const regresionesCargaDinamica = [
+  ["goto con local y closure por reentrada", "1\t2\n"],
+  ["goto cierra local al salir de su ámbito", "cierra\t1\n2\ncierra\t2\n"],
+  ["goto cierra primero el bloque interior", "interior\nexterior\ninterior\n2\nexterior\n"],
+  ["goto conserva yield de cierre", "true\tcierra\ntrue\tcierra\ntrue\t2\n"],
+  ["closure conserva local sombreada", "1\t2\n"],
+].map(([name, expected]) => {
+  const test = cases.find((candidate) => candidate.name === name);
+  if (!test) throw new Error(`falta el caso diferencial «${name}»`);
+  return { name, source: test.source, expected };
+});
+
 const antesCargaDinamica = await pasosLua();
 const cargaDinamica = await evaluate(
   cdp,
   `(() => {
     const H = window.__lua.host;
+    const regresiones = ${JSON.stringify(regresionesCargaDinamica)};
     const [loaded] = H.loadChunk('local env={base=40}; assert(assert(load("return base + 2", "=browser", "t", env))() == 42); local file=assert(io.open("dynamic.lua", "w")); file:write("return 42"); file:close(); assert(assert(loadfile("dynamic.lua"))() == 42); local envfile=assert(io.open("env.lua", "w")); envfile:write("return base+2"); envfile:close(); assert(assert(loadfile("env.lua", "t", env))() == 42); assert(dofile("dynamic.lua") == 42); local module=assert(io.open("module.lua", "w")); module:write("return {value=42}"); module:close(); assert(require("module").value == 42); return "ok"', "=browser-load");
     if (loaded !== "ok") return Promise.resolve("load/loadfile/dofile/require falló");
+    for (const test of regresiones) {
+      const inicio = H.out.length;
+      const wrapper = "local run = assert(load(" + JSON.stringify(test.source) + ", " + JSON.stringify("=" + test.name) + ', "t")); return run()';
+      H.loadChunk(wrapper, "=browser-load-regression");
+      const actual = H.out.slice(inicio).join("");
+      if (actual !== test.expected) return Promise.resolve(test.name + ": salida " + JSON.stringify(actual) + ", esperada " + JSON.stringify(test.expected));
+    }
+    let fulfillCancelled;
+    let fulfillCancelledClose;
+    H.globals.rawset("cancelFuture", H.createFuture(new Promise(resolve => { fulfillCancelled = resolve; })));
+    H.globals.rawset("dynamicCloseFuture", H.createFuture(new Promise(resolve => { fulfillCancelledClose = resolve; })));
+    H.globals.rawset("dynamicCancelledClosed", 0n);
+    H.globals.rawset("dynamicCancelledResumed", false);
+    const [cancelCallback] = H.loadChunk('local source = "return function() local resource <close> = setmetatable({}, {__close=function() task.await(dynamicCloseFuture); dynamicCancelledClosed=dynamicCancelledClosed+1 end}); task.await(cancelFuture); dynamicCancelledResumed=true end"; return assert(load(source, "=browser-cancel-dynamic", "t"))()', "=browser-cancel-loader");
+    const cancelledHandle = H.dispatchCallback(cancelCallback, []);
+    if (!cancelledHandle || H.taskStatus(cancelledHandle)[0] !== "waiting") return Promise.resolve("callback dinámico cancelable no esperó el Future");
+    if (!H.cancelTask(cancelledHandle) || H.taskStatus(cancelledHandle)[0] !== "waiting" || H.globals.rawget("dynamicCancelledClosed") !== 0n) return Promise.resolve("cancelar el callback dinámico no esperó el cierre");
     const [syncCallback] = H.loadChunk('return function() return "task.await" end', "=browser-sync");
     if (syncCallback.taskable || H.dispatchCallback(syncCallback, []) !== null) return Promise.resolve("callback síncrono se clasificó como tarea");
     const [shadowCallback] = H.loadChunk("return function() local task={await=function() return 42 end}; return task.await() end", "=browser-shadow");
@@ -176,11 +207,14 @@ const cargaDinamica = await evaluate(
       const check = () => {
         const states = tasks.map(handle => H.taskStatus(handle)[0]);
         if (states.every(status => status === "completed")) {
-          resolve(tasks.every(handle => H.taskResult(handle)[0] === 42n) ? "ok" : "resultado incorrecto");
+          const cancelled = H.taskStatus(cancelledHandle)[0] === "cancelled" && H.globals.rawget("dynamicCancelledClosed") === 1n && H.globals.rawget("dynamicCancelledResumed") === false;
+          resolve(cancelled && tasks.every(handle => H.taskResult(handle)[0] === 42n) ? "ok" : "cancelación tardía reanudó el callback o resultado incorrecto");
         } else if (states.includes("failed")) resolve("falló una tarea dinámica");
         else if (performance.now() - start > 1500) resolve("timeout: " + states.join(","));
         else setTimeout(check, 0);
       };
+      fulfillCancelledClose([42n]);
+      fulfillCancelled([42n]);
       fulfill([42n]);
       check();
     });
@@ -188,14 +222,14 @@ const cargaDinamica = await evaluate(
 );
 const gastoCargaDinamica = (await pasosLua()) - antesCargaDinamica;
 prueba(
-  "carga dinámica, aliases y helpers awaitables en el navegador",
+  "load dinámico: closures, goto, <close> y task.await en el navegador",
   cargaDinamica === "ok",
   `callback dinámico: ${cargaDinamica}`,
   presupuesto(
     "carga dinámica",
     gastoCargaDinamica,
     TOPES.cargaDinamica,
-    "parsear un callback pequeño, suspenderlo y reanudarlo al resolver su future",
+    "interpretar regresiones Lua 5.4, reanudar y cancelar callbacks task.await",
   ),
 );
 

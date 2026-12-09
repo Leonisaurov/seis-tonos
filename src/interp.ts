@@ -58,9 +58,6 @@ export class Interpreter extends LuaHost {
     return true;
   }
 
-  /** Índice de la sentencia en curso dentro de su bloque: lo usan las
-   *  `<close>` para saber qué cierra un `goto` hacia atrás. */
-  private pcActual = 0;
 
   // ------------------------------------------------------ ayuda del walk
 
@@ -114,8 +111,7 @@ export class Interpreter extends LuaHost {
     let pc = 0;
     while (pc < stats.length) {
       this.setActiveScope(sc);
-      this.pcActual = pc;
-      const sig = yield* this.exec(stats[pc], sc);
+      const sig = yield* this.exec(stats[pc], sc, pc);
       if (sig) {
         if (sig.k === "goto") {
           const target = findLabel(stats, sig.label);
@@ -154,7 +150,7 @@ export class Interpreter extends LuaHost {
     let result: Signal = null;
     let fallo: unknown = null;
     try {
-      result = yield* this.runStatsIn(stats, sc);
+      result = yield* this.runStats(stats, sc);
     } catch (e) {
       fallo = this.atError(e);
     } finally {
@@ -174,30 +170,8 @@ export class Interpreter extends LuaHost {
     return result;
   }
 
-  *runStatsIn(stats: Stat[], sc: Scope): Gen<Signal> {
-    let pc = 0;
-    while (pc < stats.length) {
-      this.setActiveScope(sc);
-      this.pcActual = pc;
-      const sig = yield* this.exec(stats[pc], sc);
-      if (sig) {
-        if (sig.k === "goto") {
-          const target = findLabel(stats, sig.label);
-          if (target >= 0) {
-            yield* this.cerrarSalto(sc, target);
-            pc = target;
-            continue;
-          }
-          return sig;
-        }
-        return sig;
-      }
-      pc++;
-    }
-    return null;
-  }
 
-  *exec(s: Stat, sc: Scope): Gen<Signal> {
+  *exec(s: Stat, sc: Scope, pc: number): Gen<Signal> {
     this.tick();
     if ("line" in s && s.line) this.setCurrentLine(s.line);
     switch (s.k) {
@@ -212,7 +186,7 @@ export class Interpreter extends LuaHost {
                 `variable '${s.names[i]}' got a non-closable value`,
               );
             }
-            sc.toClose.push({ name: s.names[i], value, pc: this.pcActual });
+            sc.toClose.push({ name: s.names[i], value, pc });
             // En Lua una `<close>` es de sólo lectura: el compilador rechaza
             // asignarle (`attempt to assign to const variable`). Aquí se pilla
             // al ejecutar la sentencia, como con `<const>`.
@@ -503,11 +477,11 @@ export class Interpreter extends LuaHost {
       const cell = sc.upvalueCell(name);
       if (!cell) return;
       const slot = { cell };
-      closure.upvalueBindings.set(name, slot);
+      closure.upvalues.set(name, slot);
       upvalues.push({ name, slot });
     };
     for (const name of libres) if (sc.isLocal(name)) capture(name);
-    if (libres.some((name) => !sc.isLocal(name)) && !closure.upvalueBindings.has("_ENV")) {
+    if (libres.some((name) => !sc.isLocal(name)) && !closure.upvalues.has("_ENV")) {
       capture("_ENV");
     }
     const capturesTaskable = libres.some((name) => (sc.get(name) as LuaFunction | null)?.taskable);

@@ -93,6 +93,11 @@ conserva `package.preload`/`package.loaded`; no carga módulos nativos. La carga
 es un sandbox: comparte globales y capacidades del host, y el código se ejecuta en el hilo
 principal. No ejecutes fuentes no confiables. El inverso rechaza `async`, `function*`,
 `import`, regex o `this` fuera de método, siempre con la línea y una salida sugerida.
+La prueba Chromium carga chunks con `load` y ejecuta los mismos fixtures de cierres, `goto`
+con locales reentrados y cesión de `<close>` cuyas salidas valida `test:lua` frente a Lua 5.4;
+también cancela un callback cargado que espera un Future y comprueba que una resolución tardía
+no lo reanude. Un `Worker` no sería una frontera
+de seguridad; solo se consideraría para una carga CPU-bound real que bloquee la interfaz.
 El host acepta capas combinables y aisladas del disco real: `files` para memoria inicial; `vfs`
 para lectura/escritura síncrona; `loader(path)` para una fuente síncrona de solo lectura;
 `asyncLoader(path)` para una fuente asíncrona; y `remote: { baseUrl, fetcher? }` para HTTP(S) bajo
@@ -135,9 +140,11 @@ end)
 
 `task.status(handle)` informa `running`, `waiting`, `completed`, `failed` o `cancelled` (y el error
 si falló); `task.result(handle)` devuelve los valores de retorno o `nil, error`, y
-`task.cancel(handle)` cancela una tarea pendiente. Los rechazos se inyectan como errores Lua, por
-lo que `pcall` puede capturarlos y los cierres `<close>` se ejecutan al fallar o cancelar. Los
-presupuestos de tiempo/pasos se renuevan al reanudar; `host.steps` permanece acumulado.
+`task.cancel(handle)` solicita cancelar una tarea pendiente. Si un cierre `<close>` espera con
+`task.await`, la tarea sigue `waiting` hasta terminar la limpieza; si el cierre falla, `task.result`
+expone el error. Los rechazos se inyectan como errores Lua, por lo que `pcall` puede capturarlos y
+los cierres se ejecutan al fallar o cancelar. Los presupuestos de tiempo/pasos se renuevan al
+reanudar; `host.steps` permanece acumulado.
 
 `web.fetch(url, options)` devuelve un Future de respuesta opaca. La respuesta expone `status`,
 `ok`, `url`, `:text()` y `:bytes()`. Un HTTP 404/503 es una respuesta normal; errores de red y CORS
@@ -181,7 +188,7 @@ las cabeceras completas antes de compactar; el paquete conserva un manifiesto de
 IDs en orden, `check-lua` lo contrasta y el build verifica la huella de tokens. Se niega si
 un `import` no resuelve, si se exporta algo que no existe, si aparece una forma
 que no maneja (`import * as`, `export default`) o si hay círculos: no enlaza a
-medias. El paquete medido es 211 993 bytes crudos / 55 048 bytes gzip (`node:zlib`);
+medias. El paquete medido es 211 300 bytes crudos / 55 089 bytes gzip (`node:zlib`, nivel 9);
 los topes son 212 000 y 55 173 bytes.
 
 ## Empezar
@@ -243,17 +250,17 @@ npm run site:js    # con el Lua traducido
 ## Probar
 
 ```bash
-npm run test:lua   # 286 casos contra Lua 5.4: 277 correctos y 9 omitidos documentados
+npm run test:lua   # 287 casos contra Lua 5.4: 281 correctos y 6 omitidos documentados
 npm run test:lua-runner # ejecutor Node: entorno opt-in, argumentos, E/S, carga dinámica y VFS por rutas (18/18)
 npm run test:fuzz-lua   # 100 programas Lua, salida idéntica en Lua 5.4, walk-AST y emisor
-npm run test:js    # 279 traducciones idénticas y 7 rechazos declarados
+npm run test:js    # 280 traducciones idénticas y 7 rechazos declarados
 npm run test:vfs   # fuentes sync/async, HTTP bajo demanda, consola y userdata
-npm run test:dom   # DOM de juguete, callbacks/timers awaitables y los client/*.lua
+npm run test:dom   # DOM, cierres cancelables y callbacks/timers (29/29)
 npm run test:jsrt  # el prelude `J`: los mismos programas, en Node y en Lua
 npm run test:j2l   # 40 casos JS → Lua (14 rechazos + una tolerancia explícita de 1 ULP)
 npm run fuzz:j2l   # fuzzador diferencial JS → Lua completo (semilla, delta-debugging)
 npm run fuzz:j2l:smoke # 40 casos acotados de CI; sin minimizar
-npm run test:page  # Chromium real, con gestos que el navegador acepta
+npm run test:page  # Chromium: gestos, load/goto/<close> y cancelación de callbacks
 npm run test:async-page # CDP real: red local, CORS, callbacks awaitables y cancelación
 npm run audit      # maquetación y contraste: 3 páginas × 4 anchos × 2 temas
 npm run check-audio  # 67 WAV: artefactos, afinación y envolvente de los seis tonos

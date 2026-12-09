@@ -288,9 +288,9 @@ function normNumKey(k: number | bigint): number | bigint {
 
 export class Scope {
   vars = new Map<string, LuaValue>();
-  localOrder: string[] = [];
-  upvalueBindings = new Map<string, LuaUpvalueSlot>();
-  private localCells = new Map<string, LuaUpvalueCell>();
+  localNames: string[] = [];
+  upvalues = new Map<string, LuaUpvalueSlot>();
+  private cells = new Map<string, LuaUpvalueCell>();
   parent: Scope | null;
   /** Argumentos extra de una función vararg, vistos por `...`. */
   varargs: LuaValue[] | null = null;
@@ -316,7 +316,7 @@ export class Scope {
     let s: Scope | null = this;
     while (s) {
       if (s.vars.has(name)) return true;
-      if (s.upvalueBindings.has(name)) return true;
+      if (s.upvalues.has(name)) return true;
       s = s.parent;
     }
     const globals = this.environment();
@@ -327,7 +327,7 @@ export class Scope {
     let s: Scope | null = this;
     while (s) {
       if (s.vars.has(name)) return s.vars.get(name)!;
-      const upvalue = s.upvalueBindings.get(name);
+      const upvalue = s.upvalues.get(name);
       if (upvalue) return upvalue.cell.value;
       s = s.parent;
     }
@@ -349,7 +349,7 @@ export class Scope {
     let s: Scope | null = this;
     while (s) {
       if (s.vars.has(name)) return true;
-      if (s.upvalueBindings.has(name)) return true;
+      if (s.upvalues.has(name)) return true;
       s = s.parent;
     }
     return false;
@@ -362,7 +362,7 @@ export class Scope {
         s.vars.set(name, value);
         return;
       }
-      const upvalue = s.upvalueBindings.get(name);
+      const upvalue = s.upvalues.get(name);
       if (upvalue) {
         upvalue.cell.value = value;
         return;
@@ -386,7 +386,12 @@ export class Scope {
   }
 
   declare(name: string, value: LuaValue) {
-    if (!this.vars.has(name)) this.localOrder.push(name);
+    const cell = this.cells.get(name);
+    if (cell) {
+      Object.defineProperty(cell, "value", { value: cell.value, writable: true });
+      this.cells.delete(name);
+    }
+    if (!this.vars.has(name)) this.localNames.push(name);
     this.vars.set(name, value);
   }
 
@@ -401,7 +406,7 @@ export class Scope {
     if (chain[chain.length - 1] !== functionScope) return [];
     const locals: { name: string; get(): LuaValue; set(value: LuaValue): void }[] = [];
     for (const active of chain.reverse()) {
-      for (const name of active.localOrder) {
+      for (const name of active.localNames) {
         if (!active.vars.has(name)) continue;
         locals.push({
           name,
@@ -418,18 +423,19 @@ export class Scope {
     let s: Scope | null = this;
     while (s) {
       if (s.vars.has(name)) {
-        let cell = s.localCells.get(name);
+        let cell = s.cells.get(name);
         if (!cell) {
           cell = { identity: {} } as LuaUpvalueCell;
           Object.defineProperty(cell, "value", {
             get: () => s!.vars.get(name) ?? null,
             set: (value: LuaValue) => s!.vars.set(name, value),
+            configurable: true,
           });
-          s.localCells.set(name, cell);
+          s.cells.set(name, cell);
         }
         return cell;
       }
-      const upvalue = s.upvalueBindings.get(name);
+      const upvalue = s.upvalues.get(name);
       if (upvalue) return upvalue.cell;
       s = s.parent;
     }
@@ -443,7 +449,7 @@ export class Scope {
         const env = s.vars.get("_ENV")!;
         return env instanceof LuaTable ? env : null;
       }
-      const upvalue = s.upvalueBindings.get("_ENV");
+      const upvalue = s.upvalues.get("_ENV");
       if (upvalue) {
         const env = upvalue.cell.value;
         return env instanceof LuaTable ? env : null;

@@ -1,6 +1,6 @@
 # Auditoría de mejoras — Seis tonos
 
-Documento de trabajo iniciado el 2026-12-05; estado y pruebas actualizados el 2026-12-08. Originalmente era un inventario de solo
+Documento de trabajo iniciado el 2026-12-05; estado y pruebas actualizados el 2026-12-09. Originalmente era un inventario de solo
 lectura; **después se implementó** el hito 1 y buena parte del 2 y del 3. Al final
 hay una sección con lo hecho y lo que sigue abierto. Las secciones de abajo
 conservan la evidencia original para que se pueda comprobar cada cambio.
@@ -10,21 +10,21 @@ conservan la evidencia original para que se pueda comprobar cada cambio.
 | Comprobación | Resultado |
 | --- | --- |
 | `npm run check` (Lua 5.4 oficial) | verde; incluye fuzz diferencial de 100 programas |
-| `test:lua` | 277/286, 9 omitidas con motivo documentado |
-| `test:js` | 279/279, 7 rechazos declarados |
+| `test:lua` | 281/287, 6 omitidas con motivo documentado |
+| `test:js` | 280/280, 7 rechazos declarados |
 | `test:vfs` | fuentes sync/async, HTTP bajo demanda, consola, userdata y claves de entorno propias; verde |
 | `test:lua-runner` | 18/18, incluye sustitución de raíz, fallos de cierre y límites de enlaces |
 | `test:fuzz-lua` | 100/100, 12–13 por 8 familias; Lua 5.4/walk-AST/emisor idénticos |
 | `test:jsrt` | 153 casos, 150 verdes + 3 límites |
 | `test:j2l` | 40/40, 14 rechazos comprobados; 1 ULP explícito en `Math.pow` |
 | `fuzz:j2l:smoke` | seed 1234, 40 programas, 0 divergencias nuevas; 1 ULP documentado |
-| `test:dom` | 26/26, verde |
+| `test:dom` | 29/29, verde |
 | `test:page` | Chromium/CDP, 13/13 |
 | `test:async-page` | Chromium/CDP, 16/16 (red local, CORS, eventos, cancelación) |
 | `typecheck` | 0 errores |
 | `check-audio` | 67 WAV: artefactos, afinación y ratios de envolvente vocal; verde |
-| `check-lua` | 3 páginas, 1 `<script>`, bundle 211 993 bytes / 55 048 bytes gzip (`node:zlib`) |
-| Git | `HEAD=9a0a559`, 2 commits locales sobre `origin/main`; plan ajeno sin seguimiento excluido |
+| `check-lua` | 3 páginas, 1 `<script>`, bundle 211 300 bytes / 55 089 bytes gzip (`node:zlib`, nivel 9); margen 700 / 84 bytes |
+| Git | Cambios de este lote en la rama local de `main`, sin publicar; el plan ajeno sin seguimiento queda excluido |
 
 La tabla refleja la verificación actual; el inventario priorizado de abajo conserva
 el contexto histórico de la auditoría inicial y no es una lista vigente de pendientes.
@@ -565,3 +565,11 @@ Todo lo de esta lista se hizo en el mismo árbol, verificado con `npm run check`
 - `test:j2l` mantiene comparación exacta salvo el caso explícito `2.5 ** 2.5`, que difiere un ULP
   entre V8 y la libm de Lua 5.4; `fuzz:j2l:smoke` reconoce solo una salida numérica única de una
   potencia no entera con diferencia exacta de 1 ULP. El smoke de CI da 0 divergencias nuevas.
+
+## Intérprete dinámico web y presupuesto del paquete (2026-12-09)
+
+- `Scope.declare` ahora conserva la celda de una local capturada cuando se redeclara el mismo nombre; las closures anteriores y nuevas observan sus bindings respectivos. `interp.ts` pasa el índice de sentencia al ejecutar cada bloque y elimina el estado global mutable; `runStatsIn` se retiró porque duplicaba `runStats`. `task.cancel` reutiliza el scheduler para esperar los `<close>` awaitables; un cierre rechazado deja el estado `failed` y el error disponible en `task.result`.
+- Se reactivaron tres casos diferenciales de `goto`/`<close>` y se añadió la regresión de closures con una local sombreada. `check-client.mjs` ejecuta cinco fixtures por `load()` en Chromium y cancela un callback awaitable para comprobar cierre único y que una resolución tardía no lo reanude. Resultado: `test:lua` 281/287 (6 exclusiones documentadas), `test:js` 280/280 más 7 rechazos, `test:dom` 29/29, `test:page` 13/13 y `test:async-page` 16/16; la carga dinámica midió 278/1300 pasos.
+- El build y `check-lua` miden gzip con `node:zlib` nivel 9 y exigen igualdad exacta; se eliminó el fallback a `gzip -9` del sistema, que producía otra cifra. Bundle final: 211 300 bytes raw / 55 089 gzip (700 / 84 bytes bajo los topes, sin elevarlos).
+- Decisión de alcance: no se añade global `process`, `os.execute`, módulos C ni un Worker sin workload CPU-bound real medido. El CLI conserva `arg`, E/S estándar y `--env` optativo; el código Lua comparte capacidades y no debe tratarse como no confiable. Un Worker tampoco sería sandbox.
+- Verificación: `LUA_BIN=/usr/bin/lua5.4 tcr npm run check`, `tcr npm run typecheck`, `tcr npm run site:js`, `tcr npm run test:page` y `tcr npm run test:async-page` pasaron. Sin `LUA_BIN`, esta máquina apunta a una ruta de referencia Lua inexistente; el binario `/usr/bin/lua5.4` sí existe y las suites pasan con él. El lote queda en la rama local de `main`, sin publicar; se dejó fuera el plan preexistente `.junie/plans/lua-async-coroutines.md`.

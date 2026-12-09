@@ -442,10 +442,8 @@ if (!failures) {
       if (peticiones !== "1") fail(`lua/runtime.lua anuncia ${peticiones} peticiones del paquete, y son 1`);
       bundleBytes = Buffer.byteLength(texto);
       bundleGzip = gzipSync(Buffer.from(texto), { level: 9 }).length;
-      // `lua/runtime.lua` anuncia su medida con `gzip -9`, que no coincide al byte
-      // con node:zlib: se tolera un 2% para cazar un número inventado, no un orden.
       const gzipAnunciado = Number(runtime.match(/gzip = (\d+)/)?.[1]);
-      if (!gzipAnunciado || Math.abs(gzipAnunciado - bundleGzip) > bundleGzip * 0.02) {
+      if (!gzipAnunciado || gzipAnunciado !== bundleGzip) {
         fail(`lua/runtime.lua anuncia ${gzipAnunciado} bytes con gzip y node:zlib mide ${bundleGzip}`);
       }
       if (bundleGzip > TOPE_GZIP_BYTES) {
@@ -480,7 +478,7 @@ if (!failures) {
     })(pkgDir, "");
     const bytes = paquetes.reduce((t, f) => t + fs.statSync(path.join(pkgDir, f)).size, 0);
     // Topes del bundle: 212000 bytes crudos y 55173 con node:zlib nivel 9
-    // (actualmente 211993 y 55143). `SEIS_TONOS_MINIFY=0` es sólo para leer.
+    // (actualmente 211300 y 55089). `SEIS_TONOS_MINIFY=0` es sólo para leer.
     const TOPE_BYTES = 212_000;
     // Tope de archivos: el paquete se sirve entero en UN archivo, que es lo que se
     // ganó al enlazar: antes eran 18 peticiones. Si alguien vuelve a partirlo en
