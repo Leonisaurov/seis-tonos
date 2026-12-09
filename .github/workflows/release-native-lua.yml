@@ -1,0 +1,110 @@
+name: Release del runtime Lua WASM
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-lua-release-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: ${{ github.event.release.prerelease == false }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Validar tag y versión del paquete
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          node -e 'if (!/^v\d+\.\d+\.\d+$/.test(process.env.RELEASE_TAG ?? "")) process.exit(1)' || {
+            echo "La release requiere un tag vMAJOR.MINOR.PATCH estable"; exit 1; }
+          VERSION="$(node -p 'require("./package.json").version')"
+          [ "$RELEASE_TAG" = "v$VERSION" ] || {
+            echo "El tag $RELEASE_TAG no coincide con la versión $VERSION"; exit 1; }
+          TAG_COMMIT="$(git rev-parse "$RELEASE_TAG^{commit}")"
+          [ "$TAG_COMMIT" = "$GITHUB_SHA" ] || {
+            echo "El tag no apunta al commit del evento"; exit 1; }
+          git merge-base --is-ancestor "$TAG_COMMIT" origin/main
+
+      - name: Construir y probar el tarball autocontenido
+        run: npm run test:native-package
+
+      - name: Generar checksum SHA-256
+        run: |
+          VERSION="$(node -p 'require("./package.json").version')"
+          TARBALL="seis-tonos-native-lua-${VERSION}.tgz"
+          (cd dist && sha256sum "$TARBALL" > "${TARBALL}.sha256")
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-lua-wasm
+          path: |
+            dist/seis-tonos-native-lua-*.tgz
+            dist/seis-tonos-native-lua-*.tgz.sha256
+          retention-days: 1
+
+  upload:
+    needs: build
+    if: ${{ github.event.release.prerelease == false }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-lua-wasm
+          path: dist/
+
+      - name: Adjuntar assets sin sobreescribir contenido existente
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -eu
+          VERSION="${RELEASE_TAG#v}"
+          TARBALL="seis-tonos-native-lua-${VERSION}.tgz"
+          CHECKSUM="${TARBALL}.sha256"
+          cd dist
+          sha256sum -c "$CHECKSUM"
+          ASSETS="$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')"
+          TEMP_DIR="$(mktemp -d)"
+
+          verify_existing() {
+            NAME="$1"
+            if printf '%s\n' "$ASSETS" | grep -Fxq "$NAME"; then
+              gh release download "$RELEASE_TAG" --pattern "$NAME" --dir "$TEMP_DIR"
+              cmp -s "$NAME" "$TEMP_DIR/$NAME" || {
+                echo "El asset existente $NAME no coincide; no se sobrescribirá"; exit 1; }
+              return 1
+            fi
+            return 0
+          }
+
+          UPLOAD_TARBALL=0
+          UPLOAD_CHECKSUM=0
+          if verify_existing "$TARBALL"; then UPLOAD_TARBALL=1; fi
+          if verify_existing "$CHECKSUM"; then UPLOAD_CHECKSUM=1; fi
+          if [ "$UPLOAD_TARBALL" = 1 ]; then gh release upload "$RELEASE_TAG" "$TARBALL"; fi
+          if [ "$UPLOAD_CHECKSUM" = 1 ]; then gh release upload "$RELEASE_TAG" "$CHECKSUM"; fi
+          VERIFY_DIR="$TEMP_DIR/verify"
+          mkdir -p "$VERIFY_DIR"
+          gh release download "$RELEASE_TAG" --pattern "$TARBALL" --dir "$VERIFY_DIR"
+          gh release download "$RELEASE_TAG" --pattern "$CHECKSUM" --dir "$VERIFY_DIR"
+          cmp -s "$TARBALL" "$VERIFY_DIR/$TARBALL"
+          cmp -s "$CHECKSUM" "$VERIFY_DIR/$CHECKSUM"
+          (cd "$VERIFY_DIR" && sha256sum -c "$CHECKSUM")

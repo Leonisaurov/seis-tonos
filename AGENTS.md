@@ -4,7 +4,8 @@ Sitio estático de **tres páginas escritas en Lua** (`lua/indice.lua`, `lua/pag
 `lua/pagina-guqin.lua`). El build ejecuta ese Lua con el intérprete de `src/` y escribe
 `site/`: HTML, 67 WAV y, opcionalmente, el paquete JavaScript traducido. El modo optativo
 `site:native` añade un runtime Lua 5.4.9/WASM separado y su Worker; no modifica el paquete
-de las páginas. No hay servidor.
+de las páginas. La demo CPU-only es una página estática adicional solo en el modo nativo; no
+convierte las tres páginas Lua en una app con servidor.
 
 - `page.lua` presta el armazón (`page.head`, `page.styles`, `page.nav`, `page.doc`) a las
   otras dos; el build carga esos módulos con `dofile`, no con el `require` de ejecución.
@@ -21,6 +22,7 @@ de las páginas. No hay servidor.
 | `site/` | `scripts/build-site.mjs` | no (ignorado) |
 | `public/lua/page.js` + `lua/runtime.lua` | `scripts/build-client.mjs` | no |
 | `public/native-lua/*` | `scripts/build-native-lua.mjs` | no (opcional) |
+| `dist/native-lua-package/` + tarball | `scripts/build-native-package.mjs` | no (ignorado) |
 
 Los builds de las páginas leen `lua/` y `client/` del disco; el backend nativo es un
 generado separado. **Nunca copies los generados entre árboles**: se reconstruyen con
@@ -39,10 +41,14 @@ npm run typecheck  # tsc -p tsconfig.json (0 errores; sólo tipos)
 npm run site:js    # build-client → build-site --js
 npm run site       # variante estática sin <script>
 npm run native:build  # Lua 5.4.9/WASM + módulo C fixture; Docker/Emscripten fijado
-npm run test:native-lua  # debug build; VM, Worker y CLI Node (29 pruebas)
-npm run test:native-page # Chromium/CDP, 11 verificaciones; después de site:native
+npm run native:package  # tarball ESM Node/browser/CLI bajo dist/ (Docker al construir)
+npm run test:native-lua  # debug build; VM, Worker, CLI de proyectos y límites
+npm run test:native-package  # instala tarball offline y comprueba exports/CLI
+npm run test:native-page # Chromium/CDP, 15 verificaciones; después de site:native
+npm run test:native-package-page # Chromium/CDP sobre el tarball extraído
 npm run site:native  # release nativo + página JS + assets WASM (opcional)
-npm run publish:native # publica explícitamente el sitio con el Worker Lua/WASM
+npm run publish:native # publica el sitio WASM; ejecutar tras versionar el código
+# `release-native-lua.yml` adjunta el tarball+SHA al publicar una Release estable `v<version>`
 npm run lua:wasm -- --eval 'print(6 * 7)'  # Lua 5.4.9 en Node Worker Thread
 npm run test:vfs   # fuentes sync/async, HTTP bajo demanda, consola y userdata
 npm run test:lua-runner  # ejecutor Node, perfil --node y VFS por rutas (21/21)
@@ -77,8 +83,10 @@ una está declarada en el caso, no contada a ojo.
 | `npm run test:lua` | intérprete (walk-AST) contra Lua 5.4 oficial | 287 casos: 285 ✓, **2 skip** con motivo explícito |
 | `npm run test:js` | los mismos casos traducidos a JS | **280/280**, y **7 rechazos declarados** con `refuse` |
 | `npm run test:lua-runner` | ejecutor Node: archivos, args, carga dinámica, perfil `--node` y VFS | **21/21** |
-| `npm run test:native-lua` | Lua 5.4.9/WASM: módulos C `SIDE_MODULE`, Worker/CLI, timeout y permisos | **29 pruebas**: 12 VM + 13 Worker + 4 CLI |
-| `npm run test:native-page` | Chromium real: WASM Worker, `require` C, concurrencia, timeout, CSP, ABI inválido y traversal | **11 verificaciones**; requiere `site:native` y CDP |
+| `npm run test:native-lua` | Lua 5.4.9/WASM: proyectos Lua/C, Worker Thread, CLI anclado, límites, timeout y permisos | 13 VM + 16 Worker + suites de CLI y límites |
+| `npm run test:native-page` | Chromium real: proyectos, demo pública, Worker, `require` C, timeout, CSP y traversal | **15 verificaciones**; requiere `site:native` y CDP |
+| `npm run test:native-package` | crea e instala el tarball sin red; exports Node/browser, CLI y avisos legales | verde |
+| `npm run test:native-package-page` | tarball extraído, demo Chromium bajo CSP y URL `/seis-tonos/` | verde; requiere tarball y CDP |
 | `npm run test:fuzz-lua` | corpus Lua 5.4 contra walk-AST y emisor | **100/100**, 12–13 por 8 familias; seed `0x5E1570A5` |
 | `npm run test:vfs` | fuentes sync/async, HTTP bajo demanda, consola y userdata en ambos motores | verde |
 | `npm run test:jsrt` | prelude `lua/jsrt.lua` (`J`) en Node vs Lua | 153 casos: **150 ✓ + 3 límites documentados** |
@@ -261,9 +269,16 @@ una está declarada en el caso, no contada a ojo.
   Las páginas DOM/audio siguen en el hilo principal; no trasladarlas al Worker porque sus APIs
   dependen del documento. Existe un backend nativo optativo para Lua CPU-only mediante
   `runNativeLua()`; cada ejecución crea un Worker dedicado, limita fuente a 64 KiB, memoria WASM
-  a 256 MiB, `print`/`io.write` a 64 KiB y módulos a 16 MiB total (4 MiB por módulo y 128
-  caracteres por nombre), con timeout 5 s por defecto / 30 s máximo —incluida la inicialización—
-  y terminación del Worker. Es aislamiento de ejecución, no sandbox.
+  a 256 MiB, `print`/`io.write` a 64 KiB, 256 archivos de proyecto (4 MiB cada uno, 16 MiB
+  combinados con módulos C) y 16 módulos C (4 MiB cada uno, 128 caracteres por nombre), con timeout
+  5 s por defecto / 30 s máximo —incluida la inicialización— y terminación del Worker. Pasar
+  `files`, también vacío, habilita `/project` y restringe `package.path`; omitirlo conserva el
+  comportamiento existente. Es aislamiento de ejecución, no sandbox.
+  `scripts/lua-wasm.mjs --project-root=DIR` descubre Lua recursivo, omite `.git`/`node_modules` y
+  permite assets explícitos con `--project-file=RUTA`; abre el root por descriptor, rechaza symlinks
+  y archivos especiales, y limita la búsqueda a 8.192 entradas, 1.024 directorios y 32 niveles.
+  `npm run native:package` produce un tarball local autocontenido bajo `dist/`; es ESM, Node ≥22.18,
+  permanece `private` y no se publica a npm automáticamente. La demo estática solo entra en `site:native`.
   Medir cuadros largos (>50 ms) para localizar scripts; entre 50–250 ms, dividir/yield antes de
   mover trabajo.
   `scripts/lua.mjs` acepta `--env=CLAVE`

@@ -13,6 +13,7 @@
 
 #define OUTPUT_LIMIT 65536
 #define ERROR_LIMIT 8192
+#define INPUT_CHUNK_LIMIT (16 * 1024)
 
 static char output[OUTPUT_LIMIT + 1];
 static size_t output_length;
@@ -26,6 +27,34 @@ static int module_path_allowed(const char *path, int allow_root) {
   return strncmp(path, "/modules/", 9) == 0 &&
     strstr(path, "/..") == NULL && strstr(path, "/./") == NULL &&
     strchr(path, '\\') == NULL;
+}
+
+static int project_path_allowed(const char *path, int allow_root) {
+  if (path == NULL) return 0;
+  if (allow_root && strcmp(path, "/project") == 0) return 1;
+  if (strncmp(path, "/project/", 9) != 0) return 0;
+  const char *component = path + 9;
+  const char *cursor = component;
+  for (;;) {
+    if (*cursor == '\\') return 0;
+    if (*cursor == '/' || *cursor == '\0') {
+      const size_t length = (size_t)(cursor - component);
+      if (length == 0 || (length == 1 && component[0] == '.') ||
+          (length == 2 && component[0] == '.' && component[1] == '.')) return 0;
+      if (*cursor == '\0') break;
+      component = cursor + 1;
+    }
+    cursor++;
+  }
+  return 1;
+}
+
+static int make_directory(const char *path) {
+  if (mkdir(path, 0700) == 0) return 0;
+  if (errno != EEXIST) return errno == 0 ? EIO : errno;
+  struct stat info;
+  if (stat(path, &info) != 0) return errno == 0 ? EIO : errno;
+  return S_ISDIR(info.st_mode) ? 0 : ENOTDIR;
 }
 
 static int write_output(lua_State *state, const char *text, size_t length) {
@@ -109,8 +138,35 @@ EMSCRIPTEN_KEEPALIVE const char *get_lua_error(void) {
 
 EMSCRIPTEN_KEEPALIVE int make_module_directory(const char *path) {
   if (!module_path_allowed(path, 1)) return EACCES;
-  if (mkdir(path, 0700) == 0 || errno == EEXIST) return 0;
-  return errno == 0 ? EIO : errno;
+  return make_directory(path);
+}
+
+static int write_file_chunk(const char *path, const unsigned char *bytes, size_t length,
+                            size_t offset, size_t max_bytes) {
+  if ((bytes == NULL && length > 0) || length > INPUT_CHUNK_LIMIT || offset > max_bytes ||
+      length > max_bytes - offset) return EACCES;
+  FILE *file = offset == 0 ? fopen(path, "wb") : fopen(path, "r+b");
+  if (file == NULL) return errno == 0 ? EIO : errno;
+  if (offset > 0) {
+    if (fseek(file, 0, SEEK_END) != 0) {
+      const int error = errno == 0 ? EIO : errno;
+      fclose(file);
+      return error;
+    }
+    const long current_size = ftell(file);
+    if (current_size < 0 || (size_t)current_size != offset) {
+      fclose(file);
+      return EINVAL;
+    }
+  }
+  const size_t written = length == 0 ? 0 : fwrite(bytes, 1, length, file);
+  const int close_status = fclose(file);
+  if (written != length || close_status != 0) {
+    const int error = errno == 0 ? EIO : errno;
+    unlink(path);
+    return error;
+  }
+  return 0;
 }
 
 EMSCRIPTEN_KEEPALIVE int write_module_file(const char *path, const unsigned char *bytes, size_t length) {
@@ -129,13 +185,52 @@ EMSCRIPTEN_KEEPALIVE int write_module_file(const char *path, const unsigned char
   return 0;
 }
 
+EMSCRIPTEN_KEEPALIVE int write_module_file_chunk(const char *path, const unsigned char *bytes,
+                                                 size_t length, size_t offset) {
+  if (!module_path_allowed(path, 0)) return EACCES;
+  return write_file_chunk(path, bytes, length, offset, 4 * 1024 * 1024);
+}
+
 EMSCRIPTEN_KEEPALIVE int remove_module_file(const char *path) {
   if (!module_path_allowed(path, 0)) return EACCES;
   if (unlink(path) == 0 || errno == ENOENT) return 0;
   return errno == 0 ? EIO : errno;
 }
 
-EMSCRIPTEN_KEEPALIVE int run_lua(const char *source) {
+EMSCRIPTEN_KEEPALIVE int make_project_directory(const char *path) {
+  if (!project_path_allowed(path, 1)) return EACCES;
+  return make_directory(path);
+}
+
+EMSCRIPTEN_KEEPALIVE int write_project_file(const char *path, const unsigned char *bytes, size_t length) {
+  if (!project_path_allowed(path, 0) || (bytes == NULL && length > 0) || length > 4 * 1024 * 1024) {
+    return EACCES;
+  }
+  FILE *file = fopen(path, "wb");
+  if (file == NULL) return errno == 0 ? EIO : errno;
+  const size_t written = length == 0 ? 0 : fwrite(bytes, 1, length, file);
+  const int close_status = fclose(file);
+  if (written != length || close_status != 0) {
+    const int error = errno == 0 ? EIO : errno;
+    unlink(path);
+    return error;
+  }
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE int write_project_file_chunk(const char *path, const unsigned char *bytes,
+                                                  size_t length, size_t offset) {
+  if (!project_path_allowed(path, 0)) return EACCES;
+  return write_file_chunk(path, bytes, length, offset, 4 * 1024 * 1024);
+}
+
+EMSCRIPTEN_KEEPALIVE int remove_project_file(const char *path) {
+  if (!project_path_allowed(path, 0)) return EACCES;
+  if (unlink(path) == 0 || errno == ENOENT) return 0;
+  return errno == 0 ? EIO : errno;
+}
+
+static int run_lua_internal(const char *source, int project_enabled) {
   environ = empty_environment;
   output_length = 0;
   output[0] = '\0';
@@ -152,7 +247,22 @@ EMSCRIPTEN_KEEPALIVE int run_lua(const char *source) {
     return 1;
   }
 
+  if (chdir("/") != 0) {
+    memcpy(last_error, "cannot reset Lua working directory", sizeof("cannot reset Lua working directory"));
+    return 1;
+  }
   luaL_openlibs(state);
+  if (project_enabled) {
+    if (chdir("/project") != 0) {
+      memcpy(last_error, "cannot enter Lua project directory", sizeof("cannot enter Lua project directory"));
+      lua_close(state);
+      return 1;
+    }
+    lua_getglobal(state, "package");
+    lua_pushliteral(state, "/project/?.lua;/project/?/init.lua");
+    lua_setfield(state, -2, "path");
+    lua_pop(state, 1);
+  }
   lua_getglobal(state, "os");
   lua_pushcfunction(state, denied_execute);
   lua_setfield(state, -2, "execute");
@@ -187,4 +297,12 @@ EMSCRIPTEN_KEEPALIVE int run_lua(const char *source) {
 
   lua_close(state);
   return status;
+}
+
+EMSCRIPTEN_KEEPALIVE int run_lua(const char *source) {
+  return run_lua_internal(source, 0);
+}
+
+EMSCRIPTEN_KEEPALIVE int run_lua_project(const char *source) {
+  return run_lua_internal(source, 1);
 }

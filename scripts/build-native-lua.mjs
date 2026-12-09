@@ -155,11 +155,18 @@ async function main() {
     fs.copyFileSync(path.join(output, name), path.join(publicOutput, name));
   }
   fs.copyFileSync(path.join(root, "native", "LUA_LICENSE.txt"), path.join(publicOutput, "LUA_LICENSE.txt"));
-  for (const name of ["lua-worker.mjs", "lua-worker-client.mjs"]) {
+  for (const name of [
+    "lua-input.mjs",
+    "lua-worker.mjs",
+    "lua-worker-client.mjs",
+    "demo.html",
+    "demo.css",
+    "demo.js",
+  ]) {
     fs.copyFileSync(path.join(root, "native", name), path.join(publicOutput, name));
   }
   console.log(
-    `Lua 5.4.9/WASM ${debug ? "debug" : "release"} listo: ${["lua-web.mjs", "lua-web.wasm", "lua-node.mjs", "lua-node.wasm", "demo.so", "lua-worker.mjs", "lua-worker-client.mjs", "LUA_LICENSE.txt", "EMSCRIPTEN_LICENSE.txt", "MUSL_COPYRIGHT.txt", "LLVM_COMPILER_RT_LICENSE.txt"]
+    `Lua 5.4.9/WASM ${debug ? "debug" : "release"} listo: ${["lua-web.mjs", "lua-web.wasm", "lua-node.mjs", "lua-node.wasm", "demo.so", "lua-input.mjs", "lua-worker.mjs", "lua-worker-client.mjs", "demo.html", "demo.css", "demo.js", "LUA_LICENSE.txt", "EMSCRIPTEN_LICENSE.txt", "MUSL_COPYRIGHT.txt", "LLVM_COMPILER_RT_LICENSE.txt"]
       .map((name) => `${name} ${fs.statSync(path.join(publicOutput, name)).size} B`)
       .join(" · ")}`,
   );

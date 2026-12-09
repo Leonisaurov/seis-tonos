@@ -10,6 +10,7 @@ for (const name of [
   "lua-web.wasm",
   "lua-node.mjs",
   "lua-node.wasm",
+  "lua-input.mjs",
   "demo.so",
   "LUA_LICENSE.txt",
   "EMSCRIPTEN_LICENSE.txt",
@@ -42,8 +43,8 @@ mountModule("demo", demoBytes);
 mountModule("wrong", demoBytes);
 mountModule("broken", new Uint8Array([0, 1, 2, 3]));
 
-function run(source) {
-  const status = runtime.ccall("run_lua", "number", ["string"], [source]);
+function run(source, project = false) {
+  const status = runtime.ccall(project ? "run_lua_project" : "run_lua", "number", ["string"], [source]);
   return {
     status,
     output: runtime.ccall("get_lua_output", "string", [], []),
@@ -55,6 +56,48 @@ const module = run(
   `local demo=require("demo"); assert(demo.answer()==42); assert(demo.hostSecret()==nil); assert(demo.hostFileVisible()==false); assert(require("demo")==demo); print(demo.answer())`,
 );
 assert.deepEqual(module, { status: 0, output: "42\n", error: "" });
+
+assert.equal(runtime.ccall("make_project_directory", "number", ["string"], ["/project"]), 0);
+assert.equal(runtime.ccall("make_project_directory", "number", ["string"], ["/project/lib"]), 0);
+assert.equal(runtime.ccall("make_project_directory", "number", ["string"], ["/project/pkg"]), 0);
+assert.equal(runtime.ccall("make_project_directory", "number", ["string"], ["/project/data"]), 0);
+const projectFiles = [
+  ["/project/lib/math.lua", "return {answer=function() return 42 end}"],
+  ["/project/pkg/init.lua", 'return {value="nested"}'],
+  ["/project/demo.lua", 'return {answer=function() return "lua" end}'],
+  ["/project/data/payload.bin", new Uint8Array([0, 255, 1])],
+];
+for (const [file, contents] of projectFiles) {
+  const bytes = typeof contents === "string" ? new TextEncoder().encode(contents) : contents;
+  assert.equal(runtime.ccall("write_project_file", "number", ["string", "array", "number"], [
+    file,
+    bytes,
+    bytes.byteLength,
+  ]), 0);
+}
+assert.notEqual(runtime.ccall("make_project_directory", "number", ["string"], ["/project/../outside"]), 0);
+assert.notEqual(runtime.ccall("write_project_file", "number", ["string", "array", "number"], [
+  "/project/../outside.lua",
+  new Uint8Array(),
+  0,
+]), 0);
+const project = run(`
+  local math=require("lib.math")
+  assert(math.answer()==42)
+  assert(require("pkg").value=="nested")
+  assert(require("demo").answer()=="lua")
+  assert(package.path=="/project/?.lua;/project/?/init.lua")
+  local loaded=assert(loadfile("lib/math.lua"))
+  assert(loaded().answer()==42)
+  assert(dofile("pkg/init.lua").value=="nested")
+  local payload=assert(io.open("data/payload.bin","rb"))
+  local bytes=payload:read("*a")
+  payload:close()
+  local first,second,third=string.byte(bytes,1,3)
+  print(math.answer(),require("pkg").value,#bytes,first,second,third)
+`, true);
+assert.deepEqual(project, { status: 0, output: "42\tnested\t3\t0\t255\t1\n", error: "" });
+assert.equal(run(`print(package.path=="/project/?.lua;/project/?/init.lua")`).output, "false\n");
 if (previousSecret === undefined) delete process.env.SEIS_TONOS_PRIVATE;
 else process.env.SEIS_TONOS_PRIVATE = previousSecret;
 
@@ -100,4 +143,4 @@ const deniedExit = run(`os.exit(0)`);
 assert.notEqual(deniedExit.status, 0);
 assert.match(deniedExit.error, /os\.exit is unavailable/);
 
-console.log("Lua 5.4.9/WASM: 12 pruebas; C dynamic require, ABI negativo, Unicode, salida y capacidades pasan");
+console.log("Lua 5.4.9/WASM: 13 pruebas; módulos Lua/C, filesystem de proyecto, ABI negativo, Unicode, salida y capacidades pasan");

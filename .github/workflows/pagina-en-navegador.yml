@@ -31,6 +31,9 @@ jobs:
       - name: generar el paquete y el sitio con backend nativo
         run: npm run site:native
 
+      - name: empaquetar y probar la distribución Node y browser
+        run: node scripts/build-native-package.mjs --skip-build && node scripts/test-native-package.mjs
+
       - name: instalar Chromium
         run: |
           npx --yes @puppeteer/browsers install chrome@stable --path /tmp/chrome | tail -1
@@ -76,6 +79,23 @@ jobs:
           CDP_PORT: "9231"
         run: node scripts/test-native-page.mjs
 
+      - name: probar el tarball extraído en Chromium
+        env:
+          CDP_PORT: "9231"
+        run: node scripts/test-native-package-page.mjs
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lua-wasm-node-assets
+          path: public/native-lua/
+          retention-days: 1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lua-wasm-package
+          path: dist/seis-tonos-native-lua-*.tgz
+          retention-days: 1
+
       # La maquetación y el contraste, en los dos temas y en cuatro anchos. No es
       # una captura: mide cajas reales y busca desbordes, recortes y solapamientos.
       - name: auditar la maquetación en claro y oscuro
@@ -88,3 +108,29 @@ jobs:
         with:
           name: informe-del-navegador
           path: test-results/client.md
+
+  runtime-node:
+    needs: navegador
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: ["22.18", "24"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: lua-wasm-node-assets
+          path: public/native-lua/
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: lua-wasm-package
+          path: dist/
+
+      - name: validar Node, CLI y tarball en la versión de matriz
+        run: node scripts/test-native-worker.mjs && node scripts/test-native-cli.mjs && node scripts/test-native-limits.mjs && node scripts/test-native-package.mjs

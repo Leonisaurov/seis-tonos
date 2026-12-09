@@ -1,8 +1,6 @@
-const MAX_SOURCE_BYTES = 64 * 1024;
-const MAX_MODULES = 16;
-const MAX_MODULE_NAME_LENGTH = 128;
-const MAX_MODULE_BYTES = 4 * 1024 * 1024;
-const MAX_TOTAL_MODULE_BYTES = 16 * 1024 * 1024;
+import { validateModules, validateProjectFiles, validateSource } from "./lua-input.mjs";
+
+const INPUT_CHUNK_BYTES = 16 * 1024;
 const isNode = typeof process === "object" && Boolean(process.versions?.node);
 const nodePort = isNode ? (await import("node:worker_threads")).parentPort : null;
 const nodeUrl = isNode ? await import("node:url") : null;
@@ -18,6 +16,7 @@ const runtime = await createModule({ locateFile });
 const rootStatus = runtime.ccall("make_module_directory", "number", ["string"], ["/modules"]);
 if (rootStatus !== 0) throw new Error(`no se pudo crear /modules: ${rootStatus}`);
 const directories = new Set(["/modules"]);
+const projectDirectories = new Set();
 
 function send(value) {
   if (nodePort) nodePort.postMessage(value);
@@ -34,61 +33,55 @@ function validate(request) {
   if (typeof request.id !== "string" || request.id.length > 128) {
     throw new TypeError("id de solicitud no válido");
   }
-  if (typeof request.source !== "string" || request.source.includes("\0")) {
-    throw new TypeError("el código Lua debe ser texto sin NUL");
+  if (request.project !== undefined && typeof request.project !== "boolean") {
+    throw new TypeError("indicador de proyecto no válido");
   }
-  if (new TextEncoder().encode(request.source).byteLength > MAX_SOURCE_BYTES) {
-    throw new RangeError(`el código Lua supera ${MAX_SOURCE_BYTES} bytes`);
-  }
-  const modules = request.modules ?? [];
-  if (!Array.isArray(modules) || modules.length > MAX_MODULES) {
-    throw new RangeError(`se admiten como máximo ${MAX_MODULES} módulos C`);
-  }
-  let total = 0;
-  const names = new Set();
-  const prepared = modules.map((module) => {
-    if (!module || typeof module !== "object" || typeof module.name !== "string") {
-      throw new TypeError("módulo C no válido");
-    }
-    if (module.name.length > MAX_MODULE_NAME_LENGTH) {
-      throw new RangeError(`el nombre del módulo supera ${MAX_MODULE_NAME_LENGTH} caracteres`);
-    }
-    if (!/^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/.test(module.name)) {
-      throw new TypeError(`nombre de módulo C no válido: ${module.name}`);
-    }
-    if (names.has(module.name)) throw new TypeError(`módulo C duplicado: ${module.name}`);
-    names.add(module.name);
-    const bytes = module.bytes instanceof ArrayBuffer
-      ? new Uint8Array(module.bytes)
-      : ArrayBuffer.isView(module.bytes)
-        ? new Uint8Array(module.bytes.buffer, module.bytes.byteOffset, module.bytes.byteLength)
-        : null;
-    if (!bytes) throw new TypeError(`bytes no válidos para el módulo ${module.name}`);
-    if (bytes.byteLength > MAX_MODULE_BYTES) {
-      throw new RangeError(`el módulo ${module.name} supera ${MAX_MODULE_BYTES} bytes`);
-    }
-    total += bytes.byteLength;
-    if (total > MAX_TOTAL_MODULE_BYTES) {
-      throw new RangeError(`los módulos C superan ${MAX_TOTAL_MODULE_BYTES} bytes en total`);
-    }
-    return { name: module.name, bytes: new Uint8Array(bytes) };
-  });
-  return prepared;
+  validateSource(request.source);
+  const { files, totalBytes } = validateProjectFiles(request.files ?? []);
+  const { modules } = validateModules(request.modules ?? [], totalBytes);
+  return { files, modules, project: request.project === true || files.length > 0 };
 }
 
-function destination(name) {
+function moduleDestination(name) {
   return `/modules/${name.split(".").join("/")}.so`;
 }
 
-function makeDirectories(file) {
+function projectDestination(filePath) {
+  return `/project/${filePath}`;
+}
+
+function makeDirectories(file, root, directories, makeDirectory) {
   const pieces = file.split("/").slice(1, -1);
   let directory = "";
   for (const piece of pieces) {
     directory += `/${piece}`;
     if (directories.has(directory)) continue;
-    const status = runtime.ccall("make_module_directory", "number", ["string"], [directory]);
+    const status = runtime.ccall(makeDirectory, "number", ["string"], [directory]);
     if (status !== 0) throw new Error(`no se pudo crear ${directory}: ${status}`);
     directories.add(directory);
+  }
+  if (!directories.has(root)) {
+    const status = runtime.ccall(makeDirectory, "number", ["string"], [root]);
+    if (status !== 0) throw new Error(`no se pudo crear ${root}: ${status}`);
+    directories.add(root);
+  }
+}
+
+function writeChunks(functionName, file, bytes) {
+  let offset = 0;
+  let first = true;
+  while (first || offset < bytes.byteLength) {
+    first = false;
+    const end = Math.min(offset + INPUT_CHUNK_BYTES, bytes.byteLength);
+    const chunk = bytes.subarray(offset, end);
+    const status = runtime.ccall(
+      functionName,
+      "number",
+      ["string", "array", "number", "number"],
+      [file, chunk, chunk.byteLength, offset],
+    );
+    if (status !== 0) throw new Error(`no se pudo escribir ${file} en offset ${offset}: ${status}`);
+    offset = end;
   }
 }
 
@@ -111,27 +104,39 @@ function describeError(error) {
 listen((request) => {
   const id = request && typeof request.id === "string" ? request.id : null;
   const loaded = [];
+  const projectFiles = [];
   try {
-    const modules = validate(request);
-    for (const module of modules) {
-      const file = destination(module.name);
-      makeDirectories(file);
-      const status = runtime.ccall(
-        "write_module_file",
-        "number",
-        ["string", "array", "number"],
-        [file, module.bytes, module.bytes.byteLength],
-      );
-      if (status !== 0) throw new Error(`no se pudo escribir ${file}: ${status}`);
-      loaded.push(file);
+    const { files, modules, project } = validate(request);
+    if (project && !projectDirectories.has("/project")) {
+      const status = runtime.ccall("make_project_directory", "number", ["string"], ["/project"]);
+      if (status !== 0) throw new Error(`no se pudo crear /project: ${status}`);
+      projectDirectories.add("/project");
     }
-    const status = runtime.ccall("run_lua", "number", ["string"], [request.source]);
+    for (const projectFile of files) {
+      const file = projectDestination(projectFile.path);
+      makeDirectories(file, "/project", projectDirectories, "make_project_directory");
+      projectFiles.push(file);
+      writeChunks("write_project_file_chunk", file, projectFile.bytes);
+    }
+    for (const module of modules) {
+      const file = moduleDestination(module.name);
+      makeDirectories(file, "/modules", directories, "make_module_directory");
+      loaded.push(file);
+      writeChunks("write_module_file_chunk", file, module.bytes);
+    }
+    const runFunction = project ? "run_lua_project" : "run_lua";
+    const status = runtime.ccall(runFunction, "number", ["string"], [request.source]);
     const output = runtime.ccall("get_lua_output", "string", [], []);
     const error = runtime.ccall("get_lua_error", "string", [], []);
     send({ id, ok: status === 0, status, output, error });
   } catch (error) {
     send({ id, ok: false, status: null, output: "", error: describeError(error) });
   } finally {
+    for (const file of projectFiles) {
+      try {
+        runtime.ccall("remove_project_file", "number", ["string"], [file]);
+      } catch {}
+    }
     for (const file of loaded) {
       try {
         runtime.ccall("remove_module_file", "number", ["string"], [file]);

@@ -11,7 +11,9 @@ const previousSecret = process.env.SEIS_TONOS_PRIVATE;
 process.env.SEIS_TONOS_PRIVATE = "host-secret-must-not-leak";
 let sequence = 0;
 
-function run(source, { modules = [], timeoutMs = 5000 } = {}) {
+function run(source, options = {}) {
+  const { files = [], modules = [], timeoutMs = 5000 } = options;
+  const project = Object.hasOwn(options, "files");
   const worker = new Worker(workerUrl, { type: "module" });
   const id = `node-test-${++sequence}`;
   return new Promise((resolve, reject) => {
@@ -28,10 +30,11 @@ function run(source, { modules = [], timeoutMs = 5000 } = {}) {
         sent = true;
         clearTimeout(timer);
         timer = setTimeout(() => finish(reject, Object.assign(new Error("timeout"), { name: "TimeoutError" })), timeoutMs);
+        const projectFiles = files.map(({ path, bytes }) => ({ path, bytes: new Uint8Array(bytes) }));
         const copies = modules.map(({ name, bytes }) => ({ name, bytes: new Uint8Array(bytes) }));
         worker.postMessage(
-          { id, source, modules: copies },
-          copies.map(({ bytes }) => bytes.buffer),
+          { id, source, project, files: projectFiles, modules: copies },
+          [...projectFiles, ...copies].map(({ bytes }) => bytes.buffer),
         );
         return;
       }
@@ -51,6 +54,50 @@ assert.deepEqual(
   { ok: nativeModule.ok, status: nativeModule.status, output: nativeModule.output, error: nativeModule.error },
   { ok: true, status: 0, output: "42\n", error: "" },
 );
+
+const project = await run(`
+  local math=require("lib.math")
+  assert(math.answer()==42)
+  assert(require("pkg").value=="nested")
+  assert(require("demo").answer()=="lua")
+  assert(package.path=="/project/?.lua;/project/?/init.lua")
+  local loaded=assert(loadfile("lib/math.lua"))
+  assert(loaded().answer()==42)
+  assert(dofile("pkg/init.lua").value=="nested")
+  local payload=assert(io.open("data/payload.bin","rb"))
+  local bytes=payload:read("*a")
+  payload:close()
+  local text=assert(io.open("data/你好.txt","r"))
+  local contents=text:read("*a")
+  text:close()
+  local escaped=io.open("../../etc/passwd","r")
+  local first,second,third=string.byte(bytes,1,3)
+  print(math.answer(),require("pkg").value,#bytes,first,second,third,contents,escaped==nil)
+`, {
+  files: [
+    { path: "lib/math.lua", bytes: new TextEncoder().encode("return {answer=function() return 42 end}") },
+    { path: "pkg/init.lua", bytes: new TextEncoder().encode('return {value="nested"}') },
+    { path: "demo.lua", bytes: new TextEncoder().encode('return {answer=function() return "lua" end}') },
+    { path: "data/payload.bin", bytes: new Uint8Array([0, 255, 1]) },
+    { path: "data/你好.txt", bytes: new TextEncoder().encode("内容") },
+  ],
+  modules: [{ name: "demo", bytes: demoBytes }],
+});
+assert.deepEqual(
+  { ok: project.ok, output: project.output },
+  { ok: true, output: "42\tnested\t3\t0\t255\t1\t内容\ttrue\n" },
+  "require, loadfile, dofile, IO, UTF-8 rutas y precedencia Lua sobre C deben usar el proyecto montado",
+);
+
+const invalidProject = await run("return 42", {
+  files: [{ path: "../escape.lua", bytes: new Uint8Array() }],
+});
+assert.equal(invalidProject.ok, false);
+assert.match(invalidProject.error, /ruta de archivo/);
+
+const emptyProject = await run("print(package.path)", { files: [] });
+assert.equal(emptyProject.ok, true);
+assert.equal(emptyProject.output, "/project/?.lua;/project/?/init.lua\n");
 
 const wrongSymbol = await run(`require("wrong")`, { modules: [{ name: "wrong", bytes: demoBytes }] });
 assert.equal(wrongSymbol.ok, false);
@@ -102,4 +149,4 @@ assert.match(oversizedOutput.error, /output exceeds 65536 bytes/);
 if (previousSecret === undefined) delete process.env.SEIS_TONOS_PRIVATE;
 else process.env.SEIS_TONOS_PRIVATE = previousSecret;
 
-console.log("Lua/WASM Worker: 13 pruebas; ABI C inválido, concurrencia, timeout, aislamiento y límites pasan");
+console.log("Lua/WASM Worker: 16 pruebas; módulos Lua/C, rutas, raíz vacía, ABI inválido, concurrencia y timeout pasan");

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#10131c">
+    <meta name="description" content="Run trusted Lua 5.4.9 code in a WebAssembly Worker, with optional project files.">
+    <meta property="og:title" content="Lua 5.4.9 WebAssembly playground — Seis Tonos">
+    <meta property="og:description" content="Run Lua in a dedicated WebAssembly Worker in your browser.">
+    <meta property="og:image" content="https://leonisaurov.github.io/seis-tonos/og.png">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="canonical" href="https://leonisaurov.github.io/seis-tonos/native-lua/demo.html">
+    <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="./demo.css">
+    <title>Lua 5.4.9 WebAssembly playground — Seis Tonos</title>
+    <script type="module" src="./demo.js"></script>
+  </head>
+  <body>
+    <main class="shell">
+      <a class="back" href="https://leonisaurov.github.io/seis-tonos/">← Seis Tonos</a>
+      <header>
+        <p class="eyebrow">OPTIONAL WASM BACKEND · LUA 5.4.9</p>
+        <h1>Lua, in your browser.</h1>
+        <p class="intro">Runs in a dedicated WebAssembly Worker. Add a Lua project folder and optional data files; nothing is uploaded.</p>
+      </header>
+
+      <section class="workspace" aria-label="Lua playground">
+        <label class="field-label" for="source">Lua source</label>
+        <textarea id="source" spellcheck="false" aria-describedby="runtime-note">local total = 0
+for i = 1, 7 do
+  total = total + i
+end
+print("sum:", total)</textarea>
+
+        <div class="file-pickers">
+          <label class="picker">
+            <span>Lua project folder</span>
+            <small>Only .lua files are added automatically; .git and node_modules are skipped.</small>
+            <input id="project-files" type="file" webkitdirectory directory multiple>
+          </label>
+          <label class="picker">
+            <span>Optional data files</span>
+            <small>Select files the Lua program needs to read with io.open.</small>
+            <input id="asset-files" type="file" multiple>
+          </label>
+        </div>
+
+        <div class="controls">
+          <p id="status" role="status" aria-live="polite" data-state="idle">Ready · 5 s execution timeout</p>
+          <button id="run" type="button">Run Lua</button>
+        </div>
+
+        <h2>Output</h2>
+        <pre id="output" aria-live="polite"></pre>
+        <p id="runtime-note" class="notice">Only run code and select files you trust. This Worker is not a security sandbox; Lua can read every file you explicitly mount. Each run is limited to 64 KiB of source, 256 files, 4 MiB per file, 16 MiB total and 5 seconds.</p>
+      </section>
+
+      <footer>Lua 5.4.9 · Emscripten · WebAssembly · <a href="https://github.com/Leonisaurov/seis-tonos">source and limits</a></footer>
+    </main>
+  </body>
+</html>

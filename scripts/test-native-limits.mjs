@@ -8,10 +8,13 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const runner = path.join(root, "scripts", "lua-wasm.mjs");
+fs.mkdirSync(path.join(root, "test-results"), { recursive: true });
 const tempDir = fs.mkdtempSync(path.join(root, "test-results", "native-limits-"));
 const MAX_SOURCE_BYTES = 64 * 1024;
 const MAX_MODULES = 16;
 const MAX_MODULE_BYTES = 4 * 1024 * 1024;
+const MAX_PROJECT_FILES = 256;
+const MAX_PROJECT_PATH_BYTES = 512;
 const MAX_TOTAL_MODULE_BYTES = 16 * 1024 * 1024;
 
 let workerCreations = 0;
@@ -116,6 +119,61 @@ try {
     },
     /superan 16777216 bytes en total/,
   );
+  await rejectsBeforeWorker("lista de archivos con tipo incorrecto", "return 42", { files: {} }, /files debe ser una lista/);
+  await rejectsBeforeWorker(
+    "más archivos que el máximo",
+    "return 42",
+    { files: Array.from({ length: MAX_PROJECT_FILES + 1 }, (_, index) => ({ path: `f${index}`, bytes: new Uint8Array() })) },
+    /máximo 256 archivos/,
+  );
+  for (const filePath of ["../escape.lua", "/absolute.lua", "a\\b.lua", "a//b.lua", "a/./b.lua", "a/../b.lua", "a/"]) {
+    await rejectsBeforeWorker(`ruta hostil ${JSON.stringify(filePath)}`, "return 42", { files: [{ path: filePath, bytes: new Uint8Array() }] }, /ruta de archivo/);
+  }
+  await rejectsBeforeWorker(
+    "ruta UTF-16 mal formada",
+    "return 42",
+    { files: [{ path: "\uD800.lua", bytes: new Uint8Array() }] },
+    /UTF-8 válido/,
+  );
+  await rejectsBeforeWorker(
+    "ruta por encima del límite UTF-8",
+    "return 42",
+    { files: [{ path: `${"é".repeat(MAX_PROJECT_PATH_BYTES / 2)}a`, bytes: new Uint8Array() }] },
+    /ruta del archivo supera 512 bytes/,
+  );
+  await rejectsBeforeWorker(
+    "rutas duplicadas",
+    "return 42",
+    { files: [{ path: "same.lua", bytes: new Uint8Array() }, { path: "same.lua", bytes: new Uint8Array() }] },
+    /duplicada/,
+  );
+  await rejectsBeforeWorker(
+    "conflicto archivo-directorio",
+    "return 42",
+    { files: [{ path: "pkg", bytes: new Uint8Array() }, { path: "pkg/init.lua", bytes: new Uint8Array() }] },
+    /también es directorio/,
+  );
+  await rejectsBeforeWorker(
+    "bytes de archivo con tipo incorrecto",
+    "return 42",
+    { files: [{ path: "bad.lua", bytes: "not bytes" }] },
+    /bytes no válidos/,
+  );
+  await rejectsBeforeWorker(
+    "archivo por encima del límite individual",
+    "return 42",
+    { files: [{ path: "large.bin", bytes: new Uint8Array(MAX_MODULE_BYTES + 1) }] },
+    /supera 4194304 bytes/,
+  );
+  await rejectsBeforeWorker(
+    "archivos y módulos C superan juntos el límite agregado",
+    "return 42",
+    {
+      files: Array.from({ length: 4 }, (_, index) => ({ path: `f${index}.bin`, bytes: fourMiB })),
+      modules: [{ name: "extra", bytes: new Uint8Array([0]) }],
+    },
+    /archivos y módulos C superan 16777216 bytes en total/,
+  );
 
   const sourceAtLimit = "á".repeat(MAX_SOURCE_BYTES / 2);
   assert.equal(Buffer.byteLength(sourceAtLimit), MAX_SOURCE_BYTES);
@@ -140,6 +198,25 @@ try {
   assert.equal(moduleWithLongValidName.ok, true, "nombre de 128 caracteres y DataView deben aceptarse");
   assert.deepEqual([...lastRequest.message.modules[0].bytes], [7]);
 
+  const projectAtLimit = await runWasmLua("return 42", {
+    files: Array.from({ length: 4 }, (_, index) => ({ path: `lib/f${index}.lua`, bytes: fourMiB })),
+  });
+  assert.equal(projectAtLimit.ok, true, "16 MiB de archivos del proyecto deben aceptarse en el límite agregado");
+  assert.deepEqual(lastRequest.message.files.map(({ bytes }) => bytes.byteLength), Array(4).fill(MAX_MODULE_BYTES));
+  assert.equal(lastRequest.transferList.length, 4);
+
+  const maxProjectFileCount = await runWasmLua("return 42", {
+    files: Array.from({ length: MAX_PROJECT_FILES }, (_, index) => ({ path: `f${index}`, bytes: new Uint8Array() })),
+  });
+  assert.equal(maxProjectFileCount.ok, true, "256 archivos del proyecto deben aceptarse");
+
+  const unicodeProjectPath = "é".repeat(MAX_PROJECT_PATH_BYTES / 2);
+  const unicodeProjectFile = await runWasmLua("return 42", {
+    files: [{ path: unicodeProjectPath, bytes: new DataView(new Uint8Array([7]).buffer) }],
+  });
+  assert.equal(unicodeProjectFile.ok, true, "una ruta Unicode válida de 512 bytes debe aceptarse");
+  assert.deepEqual([...lastRequest.message.files[0].bytes], [7]);
+
   let nameReads = 0;
   let byteReads = 0;
   const changingModule = {
@@ -156,6 +233,23 @@ try {
   assert.equal(byteReads, 1);
   assert.equal(lastRequest.message.modules[0].name, "stable");
   assert.deepEqual([...lastRequest.message.modules[0].bytes], [9]);
+
+  let filePathReads = 0;
+  let fileByteReads = 0;
+  const changingFile = {
+    get path() {
+      return ++filePathReads === 1 ? "stable.lua" : "../escape.lua";
+    },
+    get bytes() {
+      return ++fileByteReads === 1 ? new Uint8Array([8]) : new Uint8Array(MAX_MODULE_BYTES + 1);
+    },
+  };
+  const getterFile = await runWasmLua("return 42", { files: [changingFile] });
+  assert.equal(getterFile.ok, true, "la validación debe usar una instantánea de cada archivo");
+  assert.equal(filePathReads, 1);
+  assert.equal(fileByteReads, 1);
+  assert.equal(lastRequest.message.files[0].path, "stable.lua");
+  assert.deepEqual([...lastRequest.message.files[0].bytes], [8]);
 
   function guardedCli(args, protectedFiles, timeout = 10_000) {
     const preload = `
@@ -269,7 +363,7 @@ try {
   assert.match(totalLimit.stderr, /superan 16777216 bytes en total/);
   assert.doesNotMatch(totalLimit.stderr, /FULL_FILE_READ_ATTEMPT/);
 
-  console.log("Lua/WASM límites: entradas máximas, validación previa a Worker/lectura, duplicados y tipos pasan");
+  console.log("Lua/WASM límites: manifiestos acotados, validación previa a Worker/lectura, rutas, duplicados y tipos pasan");
 } finally {
   workerThreads.Worker = originalWorker;
   syncBuiltinESMExports();

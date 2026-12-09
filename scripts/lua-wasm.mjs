@@ -10,11 +10,13 @@ import {
   MAX_TOTAL_MODULE_BYTES,
   runWasmLua,
 } from "./lua-wasm-node.mjs";
+import { openLuaProject } from "./lua-project-files.mjs";
 
 function usage() {
   process.stdout.write(
-    "Uso: node scripts/lua-wasm.mjs [--timeout=ms] [--c-module=NOMBRE=ARCHIVO.so ...] archivo.lua [argumentos...]\n" +
+    "Uso: node scripts/lua-wasm.mjs [--timeout=ms] [--project-root=DIR] [--project-file=RUTA ...] [--c-module=NOMBRE=ARCHIVO.so ...] archivo.lua [argumentos...]\n" +
       "     node scripts/lua-wasm.mjs [opciones] --eval <código Lua> [argumentos...]\n" +
+      "     --project-root carga Lua recursivo; --project-file añade un asset relativo al root.\n" +
       "     node scripts/lua-wasm.mjs --help\n",
   );
 }
@@ -54,12 +56,36 @@ function readBoundedFile(file, maxBytes, description) {
   }
 }
 
+function pathInside(root, file) {
+  const relative = path.relative(root, file);
+  if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    return null;
+  }
+  return relative.split(path.sep).join("/");
+}
+
+async function execute(source, scriptName, args, { modules, timeoutMs, project }) {
+  const options = { modules, timeoutMs };
+  if (project) options.files = project.files;
+  const result = await runWasmLua(addArgs(source, scriptName, args), options);
+  process.stdout.write(result.output);
+  if (!result.ok) {
+    process.stderr.write(`${result.error}\n`);
+    process.exitCode = 1;
+  }
+}
+
 async function main() {
   const argumentsList = process.argv.slice(2);
   const modules = [];
   const moduleNames = new Set();
+  const projectFiles = [];
   let totalModuleBytes = 0;
   let timeoutMs = 5000;
+  let projectRoot = null;
+  let evaluation = false;
+  let evalSource = "";
+  let scriptArgs = [];
   while (argumentsList[0]?.startsWith("--") || argumentsList[0] === "-e") {
     const option = argumentsList.shift();
     if (option === "--help") {
@@ -73,6 +99,18 @@ async function main() {
       if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30_000) {
         throw new RangeError("timeout debe estar entre 1 y 30000 ms");
       }
+      continue;
+    }
+    if (option.startsWith("--project-root=")) {
+      if (projectRoot !== null) throw new TypeError("--project-root solo se puede especificar una vez");
+      projectRoot = option.slice("--project-root=".length);
+      if (projectRoot.length === 0) throw new TypeError("--project-root requiere un directorio");
+      continue;
+    }
+    if (option.startsWith("--project-file=")) {
+      const file = option.slice("--project-file=".length);
+      if (file.length === 0) throw new TypeError("--project-file requiere una ruta relativa");
+      projectFiles.push(file);
       continue;
     }
     if (option.startsWith("--c-module=")) {
@@ -104,33 +142,48 @@ async function main() {
     }
     if (option === "--eval" || option === "-e") {
       if (argumentsList.length === 0) throw new TypeError("--eval requiere código Lua");
-      const source = argumentsList.shift();
-      if (Buffer.byteLength(source, "utf8") > MAX_SOURCE_BYTES) {
+      evalSource = argumentsList.shift();
+      if (Buffer.byteLength(evalSource, "utf8") > MAX_SOURCE_BYTES) {
         throw new RangeError(`el código Lua supera ${MAX_SOURCE_BYTES} bytes`);
       }
-      const result = await runWasmLua(addArgs(source, "=(command line)", argumentsList), { modules, timeoutMs });
-      process.stdout.write(result.output);
-      if (!result.ok) {
-        process.stderr.write(`${result.error}\n`);
-        process.exitCode = 1;
-      }
-      return;
+      evaluation = true;
+      scriptArgs = argumentsList;
+      break;
     }
     throw new TypeError(`opción desconocida: ${option}`);
   }
 
-  if (argumentsList.length === 0) {
+  if (projectFiles.length > 0 && projectRoot === null) {
+    throw new TypeError("--project-file requiere --project-root");
+  }
+  const scriptFile = evaluation ? null : argumentsList.shift();
+  if (!evaluation && scriptFile === undefined) {
     usage();
     process.exitCode = 2;
     return;
   }
-  const file = path.resolve(argumentsList.shift());
-  const source = readBoundedFile(file, MAX_SOURCE_BYTES, "el código Lua").toString("utf8");
-  const result = await runWasmLua(addArgs(source, file, argumentsList), { modules, timeoutMs });
-  process.stdout.write(result.output);
-  if (!result.ok) {
-    process.stderr.write(`${result.error}\n`);
-    process.exitCode = 1;
+
+  let project = null;
+  try {
+    if (projectRoot !== null) {
+      project = openLuaProject(projectRoot, { assetPaths: projectFiles, initialBytes: totalModuleBytes });
+    }
+    if (evaluation) {
+      await execute(evalSource, "=(command line)", scriptArgs, { modules, timeoutMs, project });
+      return;
+    }
+
+    const file = path.resolve(scriptFile);
+    const relative = project ? pathInside(project.rootPath, file) : null;
+    const mounted = relative ? project.files.find((entry) => entry.path === relative) : null;
+    const source = mounted
+      ? mounted.bytes.toString("utf8")
+      : relative
+        ? project.readFile(relative, MAX_SOURCE_BYTES, "el código Lua").toString("utf8")
+        : readBoundedFile(file, MAX_SOURCE_BYTES, "el código Lua").toString("utf8");
+    await execute(source, file, argumentsList, { modules, timeoutMs, project });
+  } finally {
+    project?.close();
   }
 }
 

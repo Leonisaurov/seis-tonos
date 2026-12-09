@@ -242,17 +242,22 @@ El backend `native-lua` ejecuta Lua oficial 5.4.9 compilado a WebAssembly con Em
 aislado del bundle de `page.js`. `npm run native:build` requiere Docker y descarga la fuente oficial
 verificando SHA-256; genera glue separado: `lua-web` (`ENVIRONMENT=web,worker`) y `lua-node`
 (`ENVIRONMENT=node`), enlazados desde los mismos objetos y ABI. `npm run site:native` construye la
-página viva y copia solo `lua-web` más los avisos legales; el runtime Node no se publica. Los builds
-normales y `publish` no incluyen assets WASM.
+página viva y copia solo el runtime web, el Worker, la demo y sus avisos legales; el glue Node no se
+incluye en el sitio. `npm run native:package` crea un tarball local con los dos runtimes y la CLI;
+no se publica en npm automáticamente. Los builds normales y `publish` no incluyen assets WASM.
 
 En navegador se importa `native-lua/lua-worker-client.mjs` y se llama `runNativeLua(source, options)`.
 Cada ejecución crea un Worker de módulo, sin DOM ni Node; timeout por defecto 5 s (máximo 30 s,
 incluida la inicialización), salida de `print`/`io.write` máxima 64 KiB, fuente máxima 64 KiB,
 memoria WASM máxima 256 MiB, hasta 16 módulos C, 4 MiB por módulo, 16 MiB total y 128 caracteres
-por nombre. `io.output(file)` sigue escribiendo a la VFS. El timeout termina el Worker, pero **no
-es una sandbox**; solo carga C modules de
-confianza. Para cargar uno, se pasan sus bytes y un nombre validado, por ejemplo `demo`; el runtime
-usa `package.cpath=/modules/?.so`. Los módulos deben compilarse con Emscripten como
+por nombre. Para proyectos, `options.files` acepta hasta 256 rutas POSIX relativas y bytes de archivo
+(4 MiB cada una; 16 MiB agregados junto a módulos C); las rutas Unicode UTF-8 son válidas, pero no
+se admiten traversal, backslashes, duplicados ni conflictos archivo/directorio. Al pasar `files`,
+incluso vacío, `package.path` queda limitado a `/project/?.lua;/project/?/init.lua`; sin esa propiedad
+se conserva el comportamiento anterior. `io.open`, `loadfile`, `dofile` y `require` leen el proyecto.
+`io.output(file)` sigue escribiendo a la VFS. El timeout termina el Worker, pero **no es una sandbox**;
+solo carga código Lua y C modules de confianza. Para cargar uno, se pasan sus bytes y un nombre
+validado, por ejemplo `demo`; el runtime usa `package.cpath=/modules/?.so`. Los módulos deben compilarse con Emscripten como
 `SIDE_MODULE=1` contra Lua 5.4.9; los `.so` son archivos WASM, no bibliotecas ELF ni addons Node.
 El runtime WASM no expone `process`, el filesystem anfitrión ni variables del host (también se
 limpia `environ` antes de entrar a Lua); `os.getenv` devuelve `nil`, `os.execute` no lanza procesos y
@@ -260,9 +265,20 @@ limpia `environ` antes de entrar a Lua); `os.getenv` devuelve `nil`, `os.execute
 runtime.
 
 En Node, `npm run lua:wasm -- --c-module=demo=public/native-lua/demo.so --eval 'local d=require("demo"); print(d.answer())'`
-ejecuta la VM `lua-node` en un Worker Thread con timeout. La capa de entorno del runtime nativo se
-limpia antes de ejecutar Lua; para el runner habitual, `npm run lua -- --node` activa la fachada
-Node acotada descrita arriba.
+ejecuta la VM `lua-node` en un Worker Thread con timeout. `--project-root=DIR` monta todos los `.lua`
+del árbol (omite `.git` y `node_modules`); `--project-file=RUTA` añade explícitamente assets relativos
+al root. El scanner usa descriptores anclados, no sigue symlinks, rechaza FIFO/archivos especiales y
+limita el recorrido a 8.192 entradas, 1.024 directorios y 32 niveles. La capa de entorno del runtime
+nativo se limpia antes de ejecutar Lua; para el runner habitual, `npm run lua -- --node` activa la
+fachada Node acotada descrita arriba.
+
+Para integrar el runtime en otro proyecto se genera un tarball autocontenido con `npm run native:package`
+(Docker/Emscripten solo durante la creación). Expone `seis-tonos-native-lua/node`,
+`seis-tonos-native-lua/browser` y el comando `lua-wasm`; requiere Node ≥22.18 y es ESM. El tarball
+no se publica en npm. La demo opcional vive en `/native-lua/demo.html` y se incluye en
+`site:native`/`publish:native`. Al publicar una Release estable con tag `v<version>`,
+`release-native-lua.yml` prueba el tarball y adjunta el archivo y su SHA-256 sin sobreescribir
+assets existentes.
 
 Otros comandos:
 
@@ -273,7 +289,10 @@ npm run audio        # reescribe public/audio/*.wav (unos 5 min)
 npm run client       # traduce client/*.lua y enlaza public/lua/page.js
 npm run lua -- programa.lua  # ejecuta Lua traducido a JavaScript en Node
 npm run native:build # genera Lua 5.4.9/WASM y el fixture C (Docker requerido)
+npm run native:package # crea el tarball Node/browser/CLI autocontenido
 npm run test:native-lua # compila debug y prueba VM, Worker y CLI Node
+npm run test:native-package # crea, extrae y prueba exports y CLI del tarball
+npm run test:native-package-page # Chromium sobre el tarball extraído
 npm run site:native  # compila release e incorpora los assets WASM al sitio
 npm run build        # audio si falta, paquete, comprobación y site/ listo
 npm run serve        # sirve site/ sin regenerarlo
@@ -291,8 +310,10 @@ npm run site:js    # con el Lua traducido
 ```bash
 npm run test:lua   # 287 casos contra Lua 5.4: 285 correctos y 2 límites del walk-AST
 npm run test:lua-runner # runner Node y fachada --node acotada (21/21)
-npm run test:native-lua # Lua 5.4.9/WASM: módulos C válidos/rotos, salida, timeout y permisos (29 pruebas)
-npm run test:native-page # Chromium: Worker, ABI C, timeout, CSP, nombres y traversal (11 verificaciones)
+npm run test:native-lua # Lua 5.4.9/WASM: VM, proyectos Lua/C, CLI y límites adversariales
+npm run test:native-page # Chromium: Worker, proyectos, demo pública, CSP, timeout y traversal (15 verificaciones)
+npm run test:native-package # tarball limpio: assets/licencias, exports Node/browser y CLI
+npm run test:native-package-page # Chromium: demo del paquete bajo CSP/ruta Pages
 npm run test:fuzz-lua   # 100 programas Lua, salida idéntica en Lua 5.4, walk-AST y emisor
 npm run test:js    # 280 traducciones idénticas y 7 rechazos declarados
 npm run test:vfs   # fuentes sync/async, HTTP bajo demanda, consola y userdata

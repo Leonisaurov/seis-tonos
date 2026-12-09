@@ -18,8 +18,12 @@ const nativeFiles = [
   "lua-web.mjs",
   "lua-web.wasm",
   "demo.so",
+  "lua-input.mjs",
   "lua-worker.mjs",
   "lua-worker-client.mjs",
+  "demo.html",
+  "demo.css",
+  "demo.js",
   "LUA_LICENSE.txt",
   "EMSCRIPTEN_LICENSE.txt",
   "MUSL_COPYRIGHT.txt",
@@ -114,9 +118,9 @@ for (const f of ["og.png", "og-tonos.png", "og-guqin.png", "favicon.svg", "robot
 // que nunca lista una página que no existe. Sin `lastmod`: el build es
 // reproducible y una fecha de hoy cambiaría el archivo en cada ejecución.
 const SITIO = "https://leonisaurov.github.io/seis-tonos/";
-const urls = paginas
-  .map(([archivo]) => `  <url><loc>${SITIO}${archivo}</loc></url>`)
-  .join("\n");
+const sitemapEntries = paginas.map(([archivo]) => `  <url><loc>${SITIO}${archivo}</loc></url>`);
+if (withNative) sitemapEntries.push(`  <url><loc>${SITIO}native-lua/demo.html</loc></url>`);
+const urls = sitemapEntries.join("\n");
 fs.writeFileSync(
   path.join(out, "sitemap.xml"),
   `<?xml version="1.0" encoding="UTF-8"?>\n` +

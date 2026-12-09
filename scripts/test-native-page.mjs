@@ -8,7 +8,11 @@ const root = path.resolve(import.meta.dirname, "../site");
 const cdpPort = Number(process.env.CDP_PORT ?? 9231);
 for (const name of [
   "index.html",
+  "native-lua/lua-input.mjs",
   "native-lua/lua-worker-client.mjs",
+  "native-lua/demo.html",
+  "native-lua/demo.css",
+  "native-lua/demo.js",
   "native-lua/lua-web.wasm",
   "native-lua/demo.so",
   "native-lua/LUA_LICENSE.txt",
@@ -19,11 +23,17 @@ for (const name of [
   assert.ok(fs.existsSync(path.join(root, name)), `falta site/${name}; ejecuta npm run site:native`);
 }
 assert.equal(fs.existsSync(path.join(root, "native-lua/lua-node.mjs")), false, "el sitio no debe publicar glue con soporte Node");
+const demoHtml = fs.readFileSync(path.join(root, "native-lua/demo.html"), "utf8");
+assert.equal((demoHtml.match(/<script\b/gi) ?? []).length, 1);
+assert.match(demoHtml, /<script type="module" src="\.\/demo\.js"><\/script>/);
+assert.doesNotMatch(demoHtml, /<script\b[^>]*>[^<]/s, "la demo no debe tener JavaScript en línea");
+assert.match(fs.readFileSync(path.join(root, "sitemap.xml"), "utf8"), /native-lua\/demo\.html/);
 
 const mime = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
   ".so": "application/octet-stream",
   ".wasm": "application/wasm",
 };
@@ -35,7 +45,8 @@ const server = http.createServer((request, response) => {
     response.writeHead(400).end("bad path");
     return;
   }
-  const file = path.resolve(root, `.${pathname === "/" ? "/index.html" : pathname}`);
+  const sitePath = pathname.startsWith("/seis-tonos/") ? pathname.slice("/seis-tonos".length) : pathname;
+  const file = path.resolve(root, `.${sitePath === "/" ? "/index.html" : sitePath}`);
   if (!file.startsWith(root + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
     response.writeHead(404).end("not found");
     return;
@@ -77,6 +88,34 @@ try {
         stack: String(error.stack),
       } };
     }
+    const encoder = new TextEncoder();
+    const projectSource = [
+      'local answer=require("lib.answer")',
+      'assert(answer==42)',
+      'assert(require("pkg").value=="nested")',
+      'assert(require("demo").answer()=="lua")',
+      'assert(package.path=="/project/?.lua;/project/?/init.lua")',
+      'local chunk=assert(loadfile("lib/answer.lua"))',
+      'assert(chunk()==42)',
+      'assert(dofile("pkg/init.lua").value=="nested")',
+      'local data=assert(io.open("data.txt","r"))',
+      'local content=data:read("*a")',
+      'data:close()',
+      'print(answer,require("pkg").value,content)',
+    ].join("\\n");
+    const project = await runNativeLua(projectSource, {
+      files: [
+        { path: "lib/answer.lua", bytes: encoder.encode("return 42") },
+        { path: "pkg/init.lua", bytes: encoder.encode('return {value="nested"}') },
+        { path: "demo.lua", bytes: encoder.encode('return {answer=function() return "lua" end}') },
+        { path: "data.txt", bytes: encoder.encode("datos") },
+      ],
+      modules: [{ name: "demo", bytes: demoBytes }],
+    });
+    const emptyProject = await runNativeLua("print(package.path)", { files: [] });
+    let unsafePathRejected = false;
+    try { runNativeLua("return 42", { files: [{ path: "../escape.lua", bytes: new Uint8Array() }] }); }
+    catch (error) { unsafePathRejected = error instanceof TypeError && error.message.includes("ruta de archivo"); }
     const concurrent = await Promise.all([
       runNativeLua('print(6*7)'),
       runNativeLua('print("你好")'),
@@ -106,6 +145,9 @@ try {
     catch (error) { unicodeNameRejected = error.name === "TypeError"; }
     return {
       nativeModule: nativeModule.output,
+      project: project.output,
+      emptyProject: emptyProject.output,
+      unsafePathRejected,
       concurrent: concurrent.map((item) => item.output),
       timerFired,
       timeoutName,
@@ -120,6 +162,9 @@ try {
   })()`);
   assert.deepEqual(result, {
     nativeModule: "C42!\n",
+    project: "42\tnested\tdatos\n",
+    emptyProject: "/project/?.lua;/project/?/init.lua\n",
+    unsafePathRejected: true,
     concurrent: ["42\n", "你好\n"],
     timerFired: true,
     timeoutName: "TimeoutError",
@@ -131,7 +176,38 @@ try {
     longNameRejected: true,
     unicodeNameRejected: true,
   });
-  console.log("Chromium Lua/WASM Worker: 11 verificaciones pasan (C ABI inválido, límites, concurrencia, timeout, CSP y traversal)");
+
+  const demoCdp = await openPage(new URL("/seis-tonos/native-lua/demo.html", url).href, {
+    width: 1280,
+    height: 900,
+    port: cdpPort,
+  });
+  try {
+    const demoOutput = await evaluate(demoCdp, `new Promise((resolve, reject) => {
+      const source = document.querySelector("#source");
+      const output = document.querySelector("#output");
+      const status = document.querySelector("#status");
+      source.value = "print(6*7)";
+      document.querySelector("#run").click();
+      const started = Date.now();
+      const timer = setInterval(() => {
+        if (status.dataset.state === "done") {
+          clearInterval(timer);
+          resolve(output.textContent);
+        } else if (status.dataset.state === "error") {
+          clearInterval(timer);
+          reject(new Error(status.textContent));
+        } else if (Date.now() - started > 10000) {
+          clearInterval(timer);
+          reject(new Error("la demo pública no terminó"));
+        }
+      }, 25);
+    })`);
+    assert.equal(demoOutput, "42\n");
+  } finally {
+    await demoCdp.close();
+  }
+  console.log("Chromium Lua/WASM Worker: 15 verificaciones pasan (proyectos, demo pública, CSP, límites y concurrencia)");
 } finally {
   if (cdp) await cdp.close();
   await new Promise((resolve) => {

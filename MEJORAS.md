@@ -14,8 +14,10 @@ deliberadas» describe límites vigentes, no trabajo pendiente.
 | `test:js` | 280/280, 7 rechazos declarados |
 | `test:vfs` | fuentes sync/async, HTTP bajo demanda, consola, userdata y claves de entorno propias; verde |
 | `test:lua-runner` | 21/21, incluye sustitución de raíz, perfil `--node`, fallos de cierre y límites de enlaces |
-| `test:native-lua` | 29/29: Lua 5.4.9/WASM, C side module válido/roto, Worker Thread y CLI |
-| `test:native-page` | Chromium/CDP, 11/11: CSP, C ABI inválido, concurrencia, timeout, nombres y traversal |
+| `test:native-lua` | Lua 5.4.9/WASM: 13 VM, 16 Worker Thread, CLI de proyectos y límites adversariales |
+| `test:native-page` | Chromium/CDP, 15/15: proyecto multiarchivo, demo, CSP, C ABI, timeout y traversal |
+| `test:native-package` | tarball instalado offline: Node/browser exports, CLI, WASM y licencias |
+| `test:native-package-page` | Chromium sobre tarball extraído, CSP y ruta prefijada `/seis-tonos/` |
 | `test:fuzz-lua` | 100/100, 12–13 por 8 familias; Lua 5.4/walk-AST/emisor idénticos |
 | `test:jsrt` | 153 casos, 150 verdes + 3 límites |
 | `test:j2l` | 40/40, 14 rechazos comprobados; 1 ULP explícito en `Math.pow` |
@@ -26,8 +28,8 @@ deliberadas» describe límites vigentes, no trabajo pendiente.
 | `typecheck` | 0 errores |
 | `check-audio` | 67 WAV: artefactos, afinación y ratios de envolvente vocal; verde |
 | `check-lua` | 3 páginas, 1 `<script>`, bundle 194 382 bytes / 50 233 bytes gzip (`node:zlib`, nivel 9); bajo la meta de 200 000 y los topes duros |
-| Runtime nativo optativo | Lua 5.4.9/WASM: web y Node glue separados; `lua-web` 247 829 B + 881 583 B WASM; C `SIDE_MODULE` dinámico |
-| Git/publicación | base `main`/`origin/main` en `fdd1f1c`; cambios locales aún sin commit; `gh-pages` sigue publicado en `227d895` |
+| Runtime nativo optativo | Lua 5.4.9/WASM: web y Node glue separados; `lua-web` 248 114 B + 883 541 B WASM; C `SIDE_MODULE` dinámico |
+| Git/publicación | `main`/`origin/main` en `aa4e04c`; cambios locales sin commit; `gh-pages` sigue en `227d895`; sin Release remota |
 
 La tabla refleja la verificación actual; el inventario priorizado de abajo conserva
 el contexto histórico de la auditoría inicial y no es una lista vigente de pendientes.
@@ -496,9 +498,9 @@ Todo lo de esta lista se hizo en el mismo árbol, verificado con `npm run check`
 - Las pruebas táctiles del proyecto usan emulación de navegador; hardware físico no
   forma parte de los criterios de validación.
 - El runtime de las páginas DOM/audio sigue en el hilo principal. Hay un backend Worker
-  Lua/WASM optativo para preparación/ejecución CPU-only; no se atribuye mejora de rendimiento
-  a un workload de producto no medido, y el Worker no es sandbox. El playground sigue fuera de
-  alcance. Los módulos C admitidos son `SIDE_MODULE` WASM confiables, no ELF ni addons `.node`.
+  Lua/WASM optativo para ejecución CPU-only y un playground estático separado; no se atribuye
+  mejora de rendimiento a un workload de producto no medido, y el Worker no es sandbox. Los
+  módulos C admitidos son `SIDE_MODULE` WASM confiables, no ELF ni addons `.node`.
 - Los scripts de `scripts/investigacion/` son sondas manuales para mediciones y decisiones
   de diseño, no parte del build ni de CI. Las verificaciones automatizadas vigentes son
   `check-qin`, `check-client` y `audit`.
@@ -602,3 +604,11 @@ Todo lo de esta lista se hizo en el mismo árbol, verificado con `npm run check`
 - El build y `check-lua` miden gzip con `node:zlib` nivel 9 y exigen igualdad exacta; se eliminó el fallback a `gzip -9` del sistema, que producía otra cifra. El mangle seguro de declaraciones locales de función y clase conserva los nombres de los exports y deja el bundle en 209 280 bytes raw / 54 675 gzip (2 020/414 bytes menos que antes del mangle; 2 720/498 bajo los topes, sin elevarlos); la meta aspiracional de 200 000 raw sigue sin alcanzarse.
 - Decisión de alcance: no se añade global `process`, `os.execute`, módulos C ni un Worker sin workload CPU-bound real medido. El CLI conserva `arg`, E/S estándar y `--env` optativo; el código Lua comparte capacidades y no debe tratarse como no confiable. Un Worker tampoco sería sandbox.
 - Verificación: `LUA_BIN=/usr/bin/lua5.4 tcr npm run check`, `tcr npm run typecheck`, `tcr npm run site:js`, `tcr npm run test:page` y `tcr npm run test:async-page` pasaron. `audit.mjs` dio 0 problemas en 24 variantes y `check-qin` verificó 98 zonas, cero marcos. `build-site.mjs` informa bytes UTF-8 reales con `Buffer.byteLength`; los tres HTML públicos y `lua/page.js` coinciden byte a byte con el build local, y un WAV responde 200 y coincide. `gh-pages` está en `227d895`; `main` está sincronizada con `origin/main` en `a7aab5b`. Sin `LUA_BIN`, la ruta Lua por defecto de esta máquina no existe; `/usr/bin/lua5.4` sí existe. Se dejaron fuera los planes locales de `.junie`.
+
+## Proyectos Lua nativos, demo y distribución (2026-12-09)
+
+- `native/lua-input.mjs` define el manifiesto común `files: [{ path, bytes }]` para Node y navegador. Valida UTF-8, rutas relativas, traversal, duplicados, conflictos archivo/directorio, hasta 256 ficheros, 4 MiB por archivo y 16 MiB agregados junto a C modules. `files: []` es modo proyecto válido y restringe `package.path`; omitir `files` preserva el API anterior.
+- `native/lua-main.c` monta `/project`, separa `package.path` de `/modules/?.so` y escribe inputs por chunks de 16 KiB. El CLI `--project-root` escanea solo `.lua`, excluye `.git`/`node_modules`, ancla aperturas con descriptores y `O_NOFOLLOW`, rechaza symlinks/FIFO, acepta assets `--project-file` y limita recorrido a 8.192 entradas, 1.024 directorios y 32 niveles.
+- `native/demo.html`/`demo.js`/`demo.css` forman una página independiente bajo `native-lua/demo.html`, se añaden al sitemap solo en el build nativo y prueban archivos de proyecto y ejecución en navegador; las tres páginas Lua y su bundle no cambian.
+- `npm run native:package` crea en `dist/` el tarball privado `seis-tonos-native-lua` con exports `./node` y `./browser`, CLI, ambos WASM, demo y licencias. La instalación no requiere Docker; la creación sí. No se publica automáticamente en npm. CI está configurada para Node 22.18/24 y para probar el tarball extraído en Node/Chromium; el workflow de Release añade tarball+SHA-256 solo a tags estables versionados, sin clobber.
+- Verificación local: `npm run test:native-lua` (13 VM, 16 Worker, CLI y límites), `npm run site:native`, `npm run test:native-page` (15/15), `npm run test:native-package`, `npm run test:native-package-page`, `npm run typecheck`, `npm run check:rapida` y `LUA_BIN=/usr/bin/lua5.4 npm run check` pasaron. No se ejecutó GitHub Actions ni se publicó `site:native`; el workflow de Release y la descarga pública requieren una Release/tag en el commit versionado.
