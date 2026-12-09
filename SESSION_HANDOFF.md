@@ -1,8 +1,13 @@
 # Continuidad de sesión
 
+## Recuperación de contexto
+
+- La sesión previa es `session-261208-010125-n42z` (`taskName`: «Identificar qué falta en este proyecto»), seleccionada por `projectDir` y recencia desde `~/.junie/sessions/index.jsonl`; se excluyó la actual `session-261209-051054-rzgg`. Junie guarda el transcript en `~/.junie/sessions/<id>/transcript.md`, el stream pesado en `events.jsonl` y puede tener `session_metadata.json`; este último no existe para la sesión encontrada. Se leyeron solo tramos relevantes del transcript; no se abrió `events.jsonl` ni se reanudó la sesión.
+- Último mensaje real: «Prosigue, se interrumpió debido a un problema de servidor», continuación de «Adelante con todos los pendientes, de la forma que mejor consideres».
+
 ## Misión
 
-Continuar el trabajo de la sesión agotada y no limitarse a resumirlo: cerrar los cambios pendientes del runtime Lua y la CI, publicar el lote en GitHub Pages (N11) y comprobar el resultado. La petición recuperada fue avanzar con los pendientes y publicar sin volver a pedir contexto.
+Completar los pendientes del runtime Lua, la CI, el margen del bundle y la publicación; no quedarse en resumir el historial. Publicar `gh-pages` y verificarlo era una de las tareas pendientes.
 
 ## Estado actual
 
