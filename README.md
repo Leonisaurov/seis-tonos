@@ -65,13 +65,14 @@ scripts/           generación y comprobaciones
 site/              el entregable: HTML, WAV y el paquete traducido
 public/audio/      los 67 WAV
 public/lua/        el paquete traducido, enlazado en un solo archivo (generado)
+public/native-lua/ Lua 5.4.9/WASM y Worker opcionales (generados)
 ```
 
 No hay servidor propio: **no hace falta**. `scripts/build-site.mjs` renderiza la página
 ejecutando el Lua —leyendo `lua/` del disco— y deja en `site/` exactamente lo que se
-sirve. Lo que se produce en cada build es `lua/runtime.lua` y `public/lua/page.js`, que
-genera `npm run client`; los dos están ignorados y se reconstruyen. No hay una copia
-intermedia del texto de `lua/`: los scripts lo leen del disco.
+sirve. `lua/runtime.lua` y `public/lua/page.js` se generan con `npm run client`; el backend
+nativo opcional se genera aparte con `npm run native:build`. Todo está ignorado y se
+reconstruye desde sus fuentes; no hay una copia intermedia del texto de `lua/`.
 
 Y hay **dos traductores**, no uno. `src/emit.ts` va de Lua a JavaScript (es el
 que produce el paquete de la página); `src/jsToLua.ts` va de JavaScript a Lua, sobre
@@ -88,16 +89,18 @@ se propaga por funciones llamadoras y marca callbacks para el scheduler web;
 En el navegador, `load`, `loadfile` y `dofile` parsean e interpretan chunks de texto en el
 mismo host Lua; no generan ni evalúan JavaScript. `loadfile`, `dofile` y `require` sólo leen
 las fuentes síncronas configuradas (`files`, `vfs`, `loader`) o archivos creados en la VFS;
-no acceden al disco del navegador ni hacen `fetch`. `require("a.b")` busca `a/b.lua` y
-conserva `package.preload`/`package.loaded`; no carga módulos nativos. La carga dinámica no
-es un sandbox: comparte globales y capacidades del host, y el código se ejecuta en el hilo
-principal. No ejecutes fuentes no confiables. El inverso rechaza `async`, `function*`,
+no acceden al disco del navegador ni hacen `fetch`. `require("a.b")` sigue los templates de
+`package.path` (por defecto `./?.lua;./?/init.lua`) y `package.searchpath` permite consultar
+una ruta y sus errores; conserva `package.preload`/`package.loaded`. No carga módulos C, módulos
+de `node_modules` ni módulos integrados de Node. La carga dinámica no es un sandbox: comparte
+globales y capacidades del host, y el código se ejecuta en el hilo principal. No ejecutes fuentes
+no confiables. El inverso rechaza `async`, `function*`,
 `import`, regex o `this` fuera de método, siempre con la línea y una salida sugerida.
 La prueba Chromium carga chunks con `load` y ejecuta los mismos fixtures de cierres, `goto`
 con locales reentrados y cesión de `<close>` cuyas salidas valida `test:lua` frente a Lua 5.4;
 también cancela un callback cargado que espera un Future y comprueba que una resolución tardía
-no lo reanude. Un `Worker` no sería una frontera
-de seguridad; solo se consideraría para una carga CPU-bound real que bloquee la interfaz.
+no lo reanude. El runtime de las páginas sigue en el hilo principal: el Worker optativo descrito
+más abajo no tiene DOM/audio y no es una frontera de seguridad.
 El host acepta capas combinables y aisladas del disco real: `files` para memoria inicial; `vfs`
 para lectura/escritura síncrona; `loader(path)` para una fuente síncrona de solo lectura;
 `asyncLoader(path)` para una fuente asíncrona; y `remote: { baseUrl, fetcher? }` para HTTP(S) bajo
@@ -119,8 +122,8 @@ convierten UTF-8 automáticamente. La fuente `remote` respeta CORS, omite creden
 redirects y confina la petición al origen y prefijo configurados; `web.fetch` es la capacidad web
 general y no hereda ese confinamiento salvo que `allow` lo imponga. Ese es el alcance de «casi
 nativo»: ejecutar Lua con capacidades explícitas del host, no exponer Node completo. `os.remove` y
-`os.rename` operan sobre el espacio virtual; `os.execute`, el acceso al entorno real y los módulos
-C no están disponibles. `math.random`/`randomseed` reproducen el generador de Lua 5.4
+`os.rename` operan sobre el espacio virtual; `os.execute` no lanza procesos (es un stub), no se
+expone el entorno real ni hay soporte para módulos C en este intérprete TS. `math.random`/`randomseed` reproducen el generador de Lua 5.4
 para semillas explícitas; `collectgarbage` conserva el estado y modo lógico, pero no controla el
 recolector del motor JavaScript.
 
@@ -188,8 +191,10 @@ las cabeceras completas antes de compactar; el paquete conserva un manifiesto de
 IDs en orden, `check-lua` lo contrasta y el build verifica la huella de tokens. Se niega si
 un `import` no resuelve, si se exporta algo que no existe, si aparece una forma
 que no maneja (`import * as`, `export default`) o si hay círculos: no enlaza a
-medias. El paquete medido es 209 280 bytes crudos / 54 675 bytes gzip (`node:zlib`, nivel 9);
-los topes son 212 000 y 55 173 bytes.
+medias. Tras el minificador seguro, Terser `5.51.4` optimiza el bundle sin renombrar propiedades,
+nombres de funciones/clases ni bindings superiores; el build compara en `vm` la carga Lua dinámica
+antes y después. El paquete medido es 194 382 bytes crudos / 50 233 gzip (`node:zlib`, nivel 9),
+bajo la meta aspiracional de 200 000 y los topes obligatorios de 212 000 / 55 173 bytes.
 
 ## Empezar
 
@@ -212,6 +217,7 @@ usa el navegador:
 node scripts/lua.mjs programa.lua [argumentos...]
 node scripts/lua.mjs --eval 'print("hola", 6 * 7)' [argumentos...]
 node scripts/lua.mjs --env=LANG programa.lua
+node scripts/lua.mjs --node --env=LANG programa.lua
 ```
 
 El host de Node conecta `print`/`io` con la terminal. El archivo inicial se lee por la ruta
@@ -222,11 +228,41 @@ esto no es una sandbox. Requiere Linux/POSIX con
 `/proc/self/fd` o `/dev/fd` (no se habilita en Windows). También compila `load`, `loadfile`
 y `dofile` en tiempo de ejecución con el mismo traductor; `require` busca módulos Lua
 en esa VFS y en `package.preload`. `--env=CLAVE` (repetible y antes del programa) permite que
-`os.getenv` lea solo las variables nombradas; por defecto no se expone el entorno y no hay un
-objeto global `process`. El permiso se comparte con todo el código Lua ejecutado. No es un Lua nativo
-completo: no hay módulos C ni `os.execute`. En la página, `load`
+`os.getenv` lea solo las variables nombradas; por defecto no se expone el entorno ni el global
+`process`. `--node` opta por una fachada acotada: `process.argv/env/cwd/exit`, `node:path` y un
+subconjunto síncrono de `node:fs` que solo opera en la VFS. No es paridad con Node; no habilita
+`child_process`, `process.binding` ni addons `.node`. El permiso se comparte con todo el código Lua.
+`os.execute` sigue siendo un stub. En la página, `load`
 interpreta fuentes de texto y `loadfile`/`dofile`/`require` leen sólo de las fuentes VFS síncronas;
 no hay acceso al disco ni a `fetch`.
+
+### Runtime Lua 5.4/WASM opcional
+
+El backend `native-lua` ejecuta Lua oficial 5.4.9 compilado a WebAssembly con Emscripten 4.0.10,
+aislado del bundle de `page.js`. `npm run native:build` requiere Docker y descarga la fuente oficial
+verificando SHA-256; genera glue separado: `lua-web` (`ENVIRONMENT=web,worker`) y `lua-node`
+(`ENVIRONMENT=node`), enlazados desde los mismos objetos y ABI. `npm run site:native` construye la
+página viva y copia solo `lua-web` más los avisos legales; el runtime Node no se publica. Los builds
+normales y `publish` no incluyen assets WASM.
+
+En navegador se importa `native-lua/lua-worker-client.mjs` y se llama `runNativeLua(source, options)`.
+Cada ejecución crea un Worker de módulo, sin DOM ni Node; timeout por defecto 5 s (máximo 30 s,
+incluida la inicialización), salida de `print`/`io.write` máxima 64 KiB, fuente máxima 64 KiB,
+memoria WASM máxima 256 MiB, hasta 16 módulos C, 4 MiB por módulo, 16 MiB total y 128 caracteres
+por nombre. `io.output(file)` sigue escribiendo a la VFS. El timeout termina el Worker, pero **no
+es una sandbox**; solo carga C modules de
+confianza. Para cargar uno, se pasan sus bytes y un nombre validado, por ejemplo `demo`; el runtime
+usa `package.cpath=/modules/?.so`. Los módulos deben compilarse con Emscripten como
+`SIDE_MODULE=1` contra Lua 5.4.9; los `.so` son archivos WASM, no bibliotecas ELF ni addons Node.
+El runtime WASM no expone `process`, el filesystem anfitrión ni variables del host (también se
+limpia `environ` antes de entrar a Lua); `os.getenv` devuelve `nil`, `os.execute` no lanza procesos y
+`os.exit` está deshabilitado. Los avisos de Lua, Emscripten, musl y LLVM/compiler-rt viajan junto al
+runtime.
+
+En Node, `npm run lua:wasm -- --c-module=demo=public/native-lua/demo.so --eval 'local d=require("demo"); print(d.answer())'`
+ejecuta la VM `lua-node` en un Worker Thread con timeout. La capa de entorno del runtime nativo se
+limpia antes de ejecutar Lua; para el runner habitual, `npm run lua -- --node` activa la fachada
+Node acotada descrita arriba.
 
 Otros comandos:
 
@@ -236,6 +272,9 @@ npm run typecheck    # tipos de src/*.ts (tsc --noEmit)
 npm run audio        # reescribe public/audio/*.wav (unos 5 min)
 npm run client       # traduce client/*.lua y enlaza public/lua/page.js
 npm run lua -- programa.lua  # ejecuta Lua traducido a JavaScript en Node
+npm run native:build # genera Lua 5.4.9/WASM y el fixture C (Docker requerido)
+npm run test:native-lua # compila debug y prueba VM, Worker y CLI Node
+npm run site:native  # compila release e incorpora los assets WASM al sitio
 npm run build        # audio si falta, paquete, comprobación y site/ listo
 npm run serve        # sirve site/ sin regenerarlo
 ```
@@ -250,10 +289,12 @@ npm run site:js    # con el Lua traducido
 ## Probar
 
 ```bash
-npm run test:lua   # 286 casos contra Lua 5.4: 284 correctos y 2 límites del walk-AST
-npm run test:lua-runner # ejecutor Node: entorno opt-in, argumentos, E/S, carga dinámica y VFS por rutas (18/18)
+npm run test:lua   # 287 casos contra Lua 5.4: 285 correctos y 2 límites del walk-AST
+npm run test:lua-runner # runner Node y fachada --node acotada (21/21)
+npm run test:native-lua # Lua 5.4.9/WASM: módulos C válidos/rotos, salida, timeout y permisos (29 pruebas)
+npm run test:native-page # Chromium: Worker, ABI C, timeout, CSP, nombres y traversal (11 verificaciones)
 npm run test:fuzz-lua   # 100 programas Lua, salida idéntica en Lua 5.4, walk-AST y emisor
-npm run test:js    # 279 traducciones idénticas y 7 rechazos declarados
+npm run test:js    # 280 traducciones idénticas y 7 rechazos declarados
 npm run test:vfs   # fuentes sync/async, HTTP bajo demanda, consola y userdata
 npm run test:dom   # DOM, cierres cancelables y callbacks/timers (29/29)
 npm run test:jsrt  # el prelude `J`: los mismos programas, en Node y en Lua
@@ -306,6 +347,7 @@ Dos trabajos de GitHub Actions hacen todo eso en cada push: `comprobaciones.yml`
 ```bash
 npm run publish          # genera site/ con el Lua traducido y lo sube a gh-pages
 npm run publish:static   # la variante sin JavaScript
+npm run publish:native   # build explícito y publicación del Worker Lua/WASM
 ```
 
 El script usa un worktree en `.gh-pages/` (ignorado) para no tocar el árbol de

@@ -7,34 +7,38 @@
 
 ## Misión
 
-Completar los pendientes del runtime Lua, la CI, el margen del bundle y la publicación; no quedarse en resumir el historial. Publicar `gh-pages` y verificarlo era una de las tareas pendientes.
+Activar las líneas optativas de Worker, Lua nativo/WASM, módulos C y compatibilidad Node, empezando por un backend separado y verificable. El usuario autorizó elegir un fixture y preparar estas capacidades aunque no exista aún un workload de producto; el follow-up permite reescribir la arquitectura del backend, no sustituir el runtime de páginas.
 
 ## Estado actual
 
-- `main` está sincronizada con `origin/main` en `a7aab5b`; `git push --dry-run origin main` informó `Everything up-to-date`. No queda push pendiente.
-- `gh-pages` está en `227d895` (publicación desde `288b3b3`); N11 está cerrado. Las tres páginas públicas, el JS y un WAV se verificaron con respuestas 200; el HTML y `lua/page.js` coinciden byte a byte con el build local, hash `fc6974407f`.
-- El minificador renombra declaraciones locales de función y clase, pero conserva bindings exportados para no cambiar `Function.name`/`Class.name`. La prueba de build cubre export directo de función, alias de clase, recursión local e identidad de clase. Revisión adversarial: sin defectos confirmados.
-- Bundle generado: 209 280 bytes crudos / 54 675 gzip (`node:zlib`, nivel 9), bajo los límites de 212 000 / 55 173; hash `fc6974407f`. `site/` tiene tres páginas y 67 WAV.
-- `AUDITORIA.md` registra N11 como publicado; no queda bloqueo de acceso para empujar `main`.
+- `HEAD` y `origin/main` siguen en `fdd1f1c`; hay cambios locales en los documentos/código previos y nuevos archivos `native/` y `scripts/`, sin commit. No hice push.
+- `gh-pages` permanece en `227d895`; no publiqué. `site:native` se regeneró localmente con las 3 páginas, 67 WAV y assets optativos.
+- El bundle normal sigue en 194 382 bytes raw / 50 233 gzip (`node:zlib`, nivel 9), hash `e370b0f6d1`; sin cambios en su presupuesto o manifiesto.
+- `native/` compila Lua 5.4.9 con Emscripten 4.0.10 fijado por digest. Produce `lua-web` (web/Worker) y `lua-node` separados y un módulo C `SIDE_MODULE` de prueba; `site:native` publica solo el glue web y los avisos legales.
+- `runNativeLua()` crea un Worker por ejecución, con 64 KiB de fuente y `print`/`io.write`, memoria WASM de 256 MiB, módulos hasta 4 MiB cada uno/16 MiB total, nombres hasta 128 caracteres y deadline 5 s/30 s que incluye inicialización; `io.output(file)` sigue en VFS. No es sandbox; solo C modules confiables.
+- El runner habitual tiene `--node` optativo (`process.argv/env/cwd/exit`, `node:path` y un subconjunto `node:fs` en VFS); no habilita Node completo, addons `.node` ni procesos hijos. `os.execute` sigue siendo stub.
 
 ## Verificación completada
 
-- `LUA_BIN=/usr/bin/lua5.4 tcr npm run check`: pasa; Lua 284/286 con 2 skips declarados, JS 279/279 + 7 rechazos declarados, JSRT 150/153 + 3 límites documentados, DOM 29/29, runner 18/18, fuzz Lua 100/100 y `check-lua` verde.
-- `npm run typecheck` y `tcr npm run site:js`: pasan.
-- Chromium: `check-client` 13/13; `test-async-page` 16/16; auditoría 3 páginas × 4 anchos × 2 temas, 0 problemas; `check-qin`: 98 botones con WAV, 0 marcos.
-- Un primer `npm run check` sin `LUA_BIN` falló porque el path por defecto del binario Lua no existe en esta máquina; repetirlo con `/usr/bin/lua5.4` resolvió la configuración y pasó toda la cadena.
+- `LUA_BIN=/usr/bin/lua5.4 tcr npm run check`: exit code 0; Lua 285/287 (2 límites explícitos), JS 280/280 + 7 rechazos, runner 21/21, fuzz 100/100 y `check-lua` verde.
+- `tcr npm run typecheck`: exit code 0.
+- `tcr npm run test:native-lua`: exit code 0; 29 pruebas existentes (12 VM, 13 Worker Thread y 4 CLI) y la nueva suite adversarial de límites, lecturas acotadas y FIFO.
+- `tcr npm run site:native` y `tcr npm run test:native-page`: exit code 0; release reconstruido y 11/11 verificaciones en Chromium/CDP.
+- El bundle normal se mantuvo en 194 382 bytes raw / 50 233 gzip, hash `e370b0f6d1`; el sitio local final está en modo nativo y no se publicó.
+- El workflow `pagina-en-navegador.yml` ahora construye y prueba WASM/C en Node y Chromium; no se ejecutó GitHub Actions en remoto.
 
 ## Archivos y decisiones
 
-- Cambio de minificador y regresiones: `scripts/minify.mjs`, `scripts/build-client.mjs`.
-- `scripts/build-site.mjs` reporta bytes UTF-8 reales mediante `Buffer.byteLength`, no unidades UTF-16 de `String.length`; tras `site:js`, los tamaños locales coinciden con las tres páginas públicas.
-- Cobertura diferencial y documentación: `scripts/lua-cases.mjs`, `scripts/test-lua.mjs`, `AUDITORIA.md`, `AGENTS.md`, `README.md`, `MEJORAS.md`.
-- Se conserva la meta de optimización aspiracional de 200 000 bytes como no alcanzada; no elevar topes ni añadir capacidades/Worker sin evidencia.
-- Los planes `.junie/plans/lua-runtime-expansion.md` y `.junie/plans/lua-async-coroutines.md` se actualizaron para registrar su cierre y las métricas finales. Esas notas de planificación se mantienen como cambios locales y no se incluyen en commits salvo petición explícita.
+- `native/lua-main.c` contiene la VM/puente C y los límites de entorno, salida y rutas; `native/modules/demo.c` verifica el ABI C y las fronteras de host. El builder comprueba el SHA de Lua, compila PIC con `-Werror` y entrega licencias junto al runtime.
+- `native/lua-worker.mjs` + `native/lua-worker-client.mjs` soportan navegador y `worker_threads`; `scripts/lua-wasm.mjs` es el CLI nativo. `scripts/lua-node.mjs` implementa la fachada Node acotada del runner existente.
+- `package.json` expone `native:build`, `test:native-lua`, `test:native-page`, `site:native`, `lua:wasm` y `publish:native`. Este último no se ejecutó.
+- `AGENTS.md`, `README.md`, `MEJORAS.md` y este handoff documentan el alcance; los planes históricos de `.junie/plans/` se conservaron.
 
-## Siguiente acción y aceptación
+## Cierre de la continuación
 
-1. No repetir `npm run publish` salvo que cambie el sitio: N11 ya está publicado y verificado.
-2. No hay tareas funcionales ni de publicación pendientes en los dos planes revisados; conservar las notas de `.junie/plans` fuera de commits salvo petición explícita.
-
-El sitio publicado cumple los criterios de hash, tamaño, audio y tres páginas; `main` está sincronizada con su remoto.
+- [x] `scripts/lua-wasm-node.mjs` valida texto UTF-8/NUL, tipos, nombres, duplicados y límites antes de crear el Worker o copiar buffers; conserva las defensas equivalentes en el Worker.
+- [x] `scripts/lua-wasm.mjs` valida metadatos antes de leer, usa `fstat` y lecturas acotadas a `máximo + 1`, y abre en modo no bloqueante para rechazar FIFO/no-archivos regulares sin espera.
+- [x] `scripts/test-native-limits.mjs` prueba límites exactos (incluido el chunk CLI completo de 64 KiB), excesos, conteos, duplicados, tipos, getters variables y que no se lea el archivo excesivo ni el FIFO.
+- [x] Pasaron `tcr npm run test:native-lua`, `npm run typecheck`, `tcr npm run site:native` y `tcr npm run test:native-page`; la revisión adversarial aprobó y `git diff --check` no detectó problemas.
+- El trabajo sigue local: no hacer commit/push, no ejecutar `publish:native` ni modificar `gh-pages` sin petición explícita; `gh-pages` continúa en `227d895`.
+- Alcance sin cambios: WASM/C es optativo y no es sandbox; el Worker no convierte módulos C no confiables en seguros ni ofrece paridad completa con Node.

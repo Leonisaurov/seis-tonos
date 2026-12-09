@@ -7,11 +7,34 @@ import { fromBytes } from "../src/lexer.ts";
  * Renderiza las páginas del sitio con Lua y las deja como HTML estático en `site/`,
  * junto con los WAV. Sirve para publicarlas en GitHub Pages sin servidor.
  *
- * Uso: node scripts/build-site.mjs [--js]
+ * Uso: node scripts/build-site.mjs [--js] [--native]
  */
 const root = path.resolve(import.meta.dirname, "..");
 const luaDir = path.join(root, "lua");
 const out = path.join(root, "site");
+const withNative = process.argv.includes("--native");
+const nativeSource = path.join(root, "public", "native-lua");
+const nativeFiles = [
+  "lua-web.mjs",
+  "lua-web.wasm",
+  "demo.so",
+  "lua-worker.mjs",
+  "lua-worker-client.mjs",
+  "LUA_LICENSE.txt",
+  "EMSCRIPTEN_LICENSE.txt",
+  "MUSL_COPYRIGHT.txt",
+  "LLVM_COMPILER_RT_LICENSE.txt",
+];
+
+function copyTree(from, dest) {
+  fs.mkdirSync(dest, { recursive: true });
+  for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
+    const sourcePath = path.join(from, entry.name);
+    const destinationPath = path.join(dest, entry.name);
+    if (entry.isDirectory()) copyTree(sourcePath, destinationPath);
+    else fs.copyFileSync(sourcePath, destinationPath);
+  }
+}
 
 const files = {};
 for (const name of fs.readdirSync(luaDir).filter((f) => f.endsWith(".lua"))) {
@@ -26,6 +49,21 @@ const withJs = process.argv.includes("--js");
 if (withJs && !fs.existsSync(path.join(root, "public", "lua", "page.js"))) {
   console.error("✗ falta public/lua: ejecuta antes node scripts/build-client.mjs");
   process.exit(1);
+}
+if (withNative && !fs.existsSync(path.join(root, "public", "native-lua", "lua-worker-client.mjs"))) {
+  console.error("✗ falta public/native-lua: ejecuta antes node scripts/build-native-lua.mjs");
+  process.exit(1);
+}
+if (withNative && !process.argv.includes("--js")) {
+  console.error("✗ --native requiere --js para generar el sitio vivo");
+  process.exit(1);
+}
+if (withNative) {
+  const missing = nativeFiles.filter((name) => !fs.existsSync(path.join(nativeSource, name)));
+  if (missing.length) {
+    console.error(`✗ faltan assets nativos: ${missing.join(", ")}; ejecuta node scripts/build-native-lua.mjs`);
+    process.exit(1);
+  }
 }
 
 // El sitio son tres archivos planos. Cada chunk exporta `render()`; `page.lua` es
@@ -100,16 +138,16 @@ fs.writeFileSync(
 }
 
 if (withJs) {
-  const copy = (from, dest) => {
-    fs.mkdirSync(dest, { recursive: true });
-    for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
-      const a = path.join(from, entry.name);
-      const b = path.join(dest, entry.name);
-      if (entry.isDirectory()) copy(a, b);
-      else fs.copyFileSync(a, b);
-    }
-  };
-  copy(path.join(root, "public", "lua"), path.join(out, "lua"));
+  copyTree(path.join(root, "public", "lua"), path.join(out, "lua"));
+}
+if (withNative) {
+  const nativeOutput = path.join(out, "native-lua");
+  fs.mkdirSync(nativeOutput, { recursive: true });
+  for (const name of nativeFiles) {
+    fs.copyFileSync(path.join(nativeSource, name), path.join(nativeOutput, name));
+  }
+} else {
+  fs.rmSync(path.join(out, "native-lua"), { recursive: true, force: true });
 }
 
 // Se informa por página: la promesa del sitio es que el modo estático no lleva

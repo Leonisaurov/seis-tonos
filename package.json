@@ -14,9 +14,14 @@
     "serve": "node scripts/serve.mjs",
     "check": "node scripts/build-client.mjs && node scripts/test-lua.mjs && node scripts/test-js.mjs && node scripts/test-vfs.mjs && node scripts/test-jsrt.mjs && node scripts/test-j2l.mjs && node scripts/test-dom.mjs && node scripts/test-lua-runner.mjs && node scripts/fuzz-lua.mjs && node scripts/check-lua.mjs",
     "check:rapida": "node scripts/check-lua.mjs",
+    "native:build": "node scripts/build-native-lua.mjs",
+    "test:native-lua": "node scripts/build-native-lua.mjs --debug && node scripts/test-native-lua.mjs && node scripts/test-native-worker.mjs && node scripts/test-native-cli.mjs && node scripts/test-native-limits.mjs",
+    "test:native-page": "node scripts/test-native-page.mjs",
+    "site:native": "node scripts/build-native-lua.mjs && node scripts/build-client.mjs && node scripts/build-site.mjs --js --native",
     "audio": "node scripts/build-audio.mjs",
     "client": "node scripts/build-client.mjs",
     "lua": "node scripts/lua.mjs",
+    "lua:wasm": "node scripts/lua-wasm.mjs",
     "test:lua": "node scripts/test-lua.mjs",
     "test:lua-runner": "node scripts/test-lua-runner.mjs",
     "test:fuzz-lua": "node scripts/fuzz-lua.mjs",
@@ -28,6 +33,7 @@
     "site": "node scripts/build-site.mjs",
     "site:js": "node scripts/build-client.mjs && node scripts/build-site.mjs --js",
     "publish": "node scripts/publish-pages.mjs",
+    "publish:native": "npm run site:native && node scripts/publish-pages.mjs --no-build",
     "publish:static": "node scripts/publish-pages.mjs --static",
     "build": "node scripts/build-audio.mjs --si-faltan && node scripts/build-client.mjs && node scripts/check-lua.mjs && node scripts/build-site.mjs --js",
     "test:j2l": "node scripts/test-j2l.mjs",
@@ -42,6 +48,7 @@
     "audit": "node scripts/audit.mjs"
   },
   "devDependencies": {
+    "terser": "5.51.4",
     "typescript": "5.9.2"
   }
 }

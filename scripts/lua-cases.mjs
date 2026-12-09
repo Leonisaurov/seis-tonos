@@ -263,6 +263,7 @@ línea 2]], [==[con ]] dentro]==])`),
   t("math.randomseed reproducible", `local x,y=math.randomseed(1,2) print(x,y, math.random(), math.random(), math.random(0), math.random(10), math.random(-5,5))`),
   t("collectgarbage estado y modo", `print(collectgarbage("isrunning"), collectgarbage("stop"), collectgarbage("isrunning"), collectgarbage("restart"), collectgarbage("incremental"), collectgarbage("generational"), type(collectgarbage("count")), collectgarbage("step"))`),
   t("package preload y require", `local n=0 package.preload["demo.mod"] = function(name) n=n+1 return {name=name,n=n} end local a=require("demo.mod") local b=require("demo.mod") print(a==b,a.name,a.n,n,package.loaded["demo.mod"]==a)`),
+  t("package.path y searchpath", `local p=assert(package.searchpath("scripts.fixtures.dofile","?.lua")) local q=assert(package.searchpath("scripts.fixtures.dofile","?.lua",".","/")) print(p,q) package.path="missing/?.lua;./scripts/fixtures/?.lua" local a=require("dofile") local b=require("dofile") print(a,b,package.loaded.dofile==a) local missing,err=package.searchpath("missing",";one/?.lua;;two/?.lua;") print(missing,err) local special,specialError=package.searchpath("50%","?.lua") print(special,specialError)`),
   t("debug.getinfo función", `local function f(a, ...)
   return a
 end

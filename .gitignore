@@ -10,6 +10,8 @@ site/
 
 # Generado por scripts/build-client.mjs (el paquete JS de la página)
 public/lua/
+# Runtime opcional Lua 5.4/WASM y módulos C generado por scripts/build-native-lua.mjs.
+public/native-lua/
 lua/runtime.lua
 
 # worktree temporal de la rama gh-pages (scripts/publish-pages.mjs)

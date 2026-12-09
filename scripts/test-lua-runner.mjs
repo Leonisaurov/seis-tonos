@@ -43,6 +43,23 @@ const envInvalid = run("--env=", "--eval", "return 42");
 assert.equal(envInvalid.status, 2);
 assert.match(envInvalid.stderr, /Clave de entorno no válida/);
 
+const nodeProfile = run(
+  "--node",
+  "--env=SEIS_TONOS_RUNNER_ALLOWED",
+  "--eval",
+  `local p=require("node:process"); local path=require("node:path"); local fs=require("node:fs"); local contents=fs.readFileSync("README.md"); local writeOk=pcall(fs.writeFileSync,"../escape.txt","x"); print(process==p,p.env.SEIS_TONOS_RUNNER_ALLOWED,p.env.SEIS_TONOS_RUNNER_DENIED==nil,p.argv[0]~=nil,p.argv[1]=="=(command line)",p.argv[2],path.basename(path.join("scripts","fixtures","dofile.lua")),#contents>0,writeOk==false,fs.existsSync("../package.json")==false)`,
+  "argumento",
+);
+assert.equal(nodeProfile.status, 0, nodeProfile.stderr);
+assert.equal(nodeProfile.stdout, "true\tvisible\ttrue\ttrue\ttrue\targumento\tdofile.lua\ttrue\ttrue\ttrue\n");
+
+const nodeExitCode = run("--node", "--eval", "process.exitCode=9");
+assert.equal(nodeExitCode.status, 9, nodeExitCode.stderr);
+
+const nodeExit = run("--node", "--eval", `print("antes"); process.exit(7); print("después")`);
+assert.equal(nodeExit.status, 7);
+assert.equal(nodeExit.stdout, "antes\n");
+
 const args = run("--eval", `print(arg[0],arg[1],arg[2],6*7)`, "prueba", "--env=SEIS_TONOS_RUNNER_ALLOWED");
 assert.equal(args.status, 0, args.stderr);
 assert.equal(args.stdout, "--eval\tprueba\t--env=SEIS_TONOS_RUNNER_ALLOWED\t42\n");
@@ -58,6 +75,13 @@ assert.equal(io.stdout, "true\n");
 const preload = run("--eval", `package.preload.x=function() return {valor=42} end; print(require("x").valor)`);
 assert.equal(preload.status, 0, preload.stderr);
 assert.equal(preload.stdout, "42\n");
+
+const packagePath = run(
+  "--eval",
+  `package.path="scripts/fixtures/?.lua"; local path=assert(package.searchpath("dofile",package.path)); assert(require("dofile")==42); print(path); local outside=package.searchpath("package","../?.json"); print(outside==nil)`,
+);
+assert.equal(packagePath.status, 0, packagePath.stderr);
+assert.equal(packagePath.stdout, "dofile ejecutado\nscripts/fixtures/dofile.lua\ntrue\n");
 
 const load = run("--eval", `local f=assert(load("return 6*7")); print(f())`);
 assert.equal(load.status, 0, load.stderr);
@@ -252,4 +276,4 @@ try {
   fs.rmSync(postCloseRoot, { recursive: true, force: true });
 }
 
-console.log("18/18 pruebas del ejecutor Lua traducido correctas");
+console.log("21/21 pruebas del ejecutor Lua traducido correctas");

@@ -436,6 +436,30 @@ function installPackage(I: LuaHost, libs: Record<string, LuaTable>): LuaTable {
 
   const preload: LuaTable = I.newTable();
   pkg.rawset("preload", preload);
+  const searchLuaPath = (name: string, path: string, sep: string, rep: string) => {
+    const moduleName = sep === "" ? name : name.replaceAll(sep, () => rep);
+    let errors = "";
+    for (const template of path.split(";")) {
+      const file = template.replaceAll("?", () => moduleName);
+      const source = I.readFile(file);
+      if (source !== null) return { file, source, error: "" };
+      errors += `${errors ? "\n\t" : ""}no file '${file}'`;
+    }
+    return { file: null, source: null, error: errors };
+  };
+
+  pkg.rawset("searchpath", I.fn("package.searchpath", (args) => {
+    const name = checkString(args, 1, "package.searchpath", I);
+    const path = checkString(args, 2, "package.searchpath", I);
+    const sep = args.length < 3 || args[2] === null
+      ? "."
+      : checkString(args, 3, "package.searchpath", I);
+    const rep = args.length < 4 || args[3] === null
+      ? "/"
+      : checkString(args, 4, "package.searchpath", I);
+    const result = searchLuaPath(name, path, sep, rep);
+    return result.file === null ? [null, result.error] : [result.file];
+  }));
 
   const searchers = I.newTable();
   // 1: preload
@@ -449,17 +473,17 @@ function installPackage(I: LuaHost, libs: Record<string, LuaTable>): LuaTable {
   searchers.rawset(2n, I.fn("package.searcher.lua", (args) => {
     const name = args[0] ?? null;
     if (typeof name !== "string") return [`\n\tinvalid module name`];
-    const file = name.replace(/\./g, "/") + ".lua";
-    if (!I.supportsDynamicCompile) return [`\n\tno file '${file}'`];
-    const source = I.readFile(file);
-    if (source === null) return [`\n\tno file '${file}'`];
+    const path = checkString([pkg.rawget("path") ?? null], 1, "require", I);
+    const result = searchLuaPath(name, path, ".", "/");
+    if (result.file === null) return [`\n\t${result.error}`];
+    if (!I.supportsDynamicCompile) return [`\n\tno file '${result.file}'`];
     let fn: LuaFunction | null = null;
     try {
-      fn = I.compile(source, "@" + file);
+      fn = I.compile(result.source ?? "", "@" + result.file);
     } catch (err) {
       throw err;
     }
-    return [fn, file];
+    return [fn, result.file];
   }));
   // 3 y 4: bibliotecas en C, no disponibles.
   searchers.rawset(3n, I.fn("package.searcher.C", (args) => [`\n\tno C module '${I.toStr(args[0] ?? null)}'`]));

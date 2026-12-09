@@ -8,8 +8,8 @@
  * `app/*.js`) y el navegador resolvía los `import` a pedazos: 18 peticiones para
  * arrancar. Ahora es un script clásico con una IIFE por módulo en orden de
  * dependencias, servido en una petición. Los cuerpos se recortan y los bindings
- * privados se compactan sin tocar propiedades ni exports; las cabeceras completas
- * se verifican antes de sustituirse por el manifiesto compacto de IDs.
+ * privados se compactan sin tocar propiedades ni exports; Terser optimiza el
+ * bundle final preservando los nombres observables y el manifiesto de módulos.
  *
  * Los programas de la página siguen llegando traducidos; `parser.ts` e
  * `interp.ts` también se incluyen para compilar e interpretar los chunks que
@@ -26,6 +26,7 @@ import crypto from "node:crypto";
 import vm from "node:vm";
 import { gzipSync } from "node:zlib";
 import { stripTypeScriptTypes } from "node:module";
+import { minify as minifyJs } from "terser";
 import { transpile, EmitError } from "../src/emit.ts";
 import { tokenizeJs } from "../src/jsLexer.ts";
 import { bundle, BundleError, compactManifest, header } from "./bundle.mjs";
@@ -432,6 +433,34 @@ if (process.env.SEIS_TONOS_MINIFY !== "0") {
 } else {
   code = `${compactManifest(order)}\n${code}`;
 }
+let codigoAntesTerser = null;
+if (process.env.SEIS_TONOS_MINIFY !== "0") {
+  const manifiesto = compactManifest(order);
+  if (!code.startsWith(manifiesto)) die("el bundle perdió el manifiesto antes de Terser");
+  codigoAntesTerser = code;
+  const opcionesTerser = {
+    compress: { keep_fnames: true, keep_classnames: true, toplevel: false },
+    mangle: { keep_fnames: true, keep_classnames: true, toplevel: false },
+    format: { comments: false },
+  };
+  try {
+    const resultado = await minifyJs(code.slice(manifiesto.length), opcionesTerser);
+    if (!resultado.code) die("Terser no produjo código para el bundle");
+    code = `${manifiesto}${resultado.code}`;
+    const sonda = await minifyJs(
+      "function NombreFuncionVisible(){} class NombreClaseVisible{} globalThis.__nombres=[NombreFuncionVisible.name,NombreClaseVisible.name]; globalThis.NombreFuncionVisible=NombreFuncionVisible",
+      opcionesTerser,
+    );
+    if (!sonda.code) die("Terser no produjo la sonda de nombres");
+    const nombres = {};
+    new vm.Script(sonda.code, { filename: "terser-names" }).runInNewContext(nombres);
+    if (nombres.__nombres?.join("|") !== "NombreFuncionVisible|NombreClaseVisible") {
+      die("Terser cambió nombres observables de función o clase");
+    }
+  } catch (error) {
+    die(`Terser no pudo minificar el bundle: ${error?.message ?? String(error)}`);
+  }
+}
 if (enlazado.sobrantes.length) {
   die(`el enlazado deja módulos fuera del bundle: ${enlazado.sobrantes.join(", ")} (ninguno los importa)`);
 }
@@ -484,6 +513,51 @@ if (/^[ \t]*(?:import|export)\s/m.test(code)) {
   if (!info) die("el bundle no llega a ejecutar boot(): window.__lua no aparece");
   if (info.programs.join(",") !== programs.join(",")) {
     die(`boot recibió otros programas: ${info.programs.join(", ")} (se esperaban ${programs.join(", ")})`);
+  }
+  if (codigoAntesTerser) {
+    const sandboxAntes = {
+      console: { log() {}, info() {}, warn() {}, error() {} },
+      performance: { now: () => 0 },
+      queueMicrotask,
+    };
+    sandboxAntes.globalThis = sandboxAntes;
+    try {
+      vm.createContext(sandboxAntes);
+      new vm.Script(codigoAntesTerser, { filename: "bundle-before-terser" })
+        .runInContext(sandboxAntes, { timeout: 10_000 });
+    } catch (err) {
+      die(`el bundle previo a Terser falla al evaluarse: ${err.message}`);
+    }
+    const infoAntes = sandboxAntes.__lua;
+    if (!infoAntes || infoAntes.programs.join(",") !== info.programs.join(",")) {
+      die("Terser cambió el arranque o los programas registrados");
+    }
+    const smoke = `
+      local env = { base = 40 }
+      local f = assert(load("return base + 2", "=browser-load", "t", env))
+      assert(f() == 42 and env.base == 40)
+      local file = assert(io.open("dynamic.lua", "w"))
+      file:write("return 42")
+      file:close()
+      assert(loadfile("dynamic.lua")() == 42 and dofile("dynamic.lua") == 42)
+      local module = assert(io.open("module.lua", "w"))
+      module:write("return {value=42}")
+      module:close()
+      package.path = "?.lua"
+      assert(require("module").value == 42)
+      return "ok"
+    `;
+    const ejecutar = (runtime) => {
+      const resultado = runtime.host.loadChunk(smoke, "=(terser-equivalence)");
+      return JSON.stringify({
+        resultado,
+        output: runtime.host.out,
+        errors: runtime.errors.map((error) => [error.name, error.message]),
+      });
+    };
+    if (ejecutar(infoAntes) !== ejecutar(info)) {
+      die("Terser cambió la ejecución del host o la carga Lua dinámica");
+    }
   }
   try {
     const result = info.host.loadChunk(`
@@ -611,7 +685,7 @@ console.log(`  enlazado a prueba de árboles rotos: ${negaciones} casos rechazad
 console.log(`  ${order.length} módulos enlazados en un archivo: ${kiB(rtBytes)} de motor + ${kiB(appBytes)} de Lua traducido`);
 console.log(
   `  public/lua/page.js ${bytes} bytes (${kiB(bytes)}) · ${gzip} bytes (${kiB(gzip)}) con ${gzipPor}` +
-    (sinRecortar ? ` · cuerpos recortados desde ${sinRecortar} (-${(100 * (1 - bytes / sinRecortar)).toFixed(1)}%)` : " · sin recortar (SEIS_TONOS_MINIFY=0)"),
+    (sinRecortar ? ` · bundle optimizado desde ${sinRecortar} (-${(100 * (1 - bytes / sinRecortar)).toFixed(1)}%)` : " · sin recortar (SEIS_TONOS_MINIFY=0)"),
 );
 console.log(`  peticiones del paquete: ${requestsAntes} → ${peticiones} (${requestsAntes - peticiones} evitadas)`);
 console.log(`  hash ${digest} (va en lua/page.js?v=${digest})`);

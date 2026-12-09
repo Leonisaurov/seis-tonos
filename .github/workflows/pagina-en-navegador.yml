@@ -25,10 +25,11 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - name: generar el paquete y el sitio
-        run: |
-          node scripts/build-client.mjs
-          node scripts/build-site.mjs --js
+      - name: probar runtime Lua/WASM y C modules en Node
+        run: npm run test:native-lua
+
+      - name: generar el paquete y el sitio con backend nativo
+        run: npm run site:native
 
       - name: instalar Chromium
         run: |
@@ -69,6 +70,11 @@ jobs:
         env:
           CDP_PORT: "9231"
         run: node scripts/test-async-page.mjs
+
+      - name: probar Lua/WASM Worker y C modules en Chromium
+        env:
+          CDP_PORT: "9231"
+        run: node scripts/test-native-page.mjs
 
       # La maquetación y el contraste, en los dos temas y en cuatro anchos. No es
       # una captura: mide cajas reales y busca desbordes, recortes y solapamientos.

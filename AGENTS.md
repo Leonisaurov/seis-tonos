@@ -2,7 +2,9 @@
 
 Sitio estático de **tres páginas escritas en Lua** (`lua/indice.lua`, `lua/page.lua`,
 `lua/pagina-guqin.lua`). El build ejecuta ese Lua con el intérprete de `src/` y escribe
-`site/`: HTML, 67 WAV y, opcionalmente, el paquete JavaScript traducido. No hay servidor.
+`site/`: HTML, 67 WAV y, opcionalmente, el paquete JavaScript traducido. El modo optativo
+`site:native` añade un runtime Lua 5.4.9/WASM separado y su Worker; no modifica el paquete
+de las páginas. No hay servidor.
 
 - `page.lua` presta el armazón (`page.head`, `page.styles`, `page.nav`, `page.doc`) a las
   otras dos; el build carga esos módulos con `dofile`, no con el `require` de ejecución.
@@ -18,9 +20,11 @@ Sitio estático de **tres páginas escritas en Lua** (`lua/indice.lua`, `lua/pag
 | --- | --- | --- |
 | `site/` | `scripts/build-site.mjs` | no (ignorado) |
 | `public/lua/page.js` + `lua/runtime.lua` | `scripts/build-client.mjs` | no |
+| `public/native-lua/*` | `scripts/build-native-lua.mjs` | no (opcional) |
 
-Los builds leen `lua/` y `client/` del disco; no hay un tercer generado. **Nunca
-copies los generados entre árboles**: se reconstruyen con `npm run site:js`.
+Los builds de las páginas leen `lua/` y `client/` del disco; el backend nativo es un
+generado separado. **Nunca copies los generados entre árboles**: se reconstruyen con
+`npm run site:js` o, para el backend nativo, `npm run site:native`.
 
 ## Arranque y comandos
 
@@ -34,8 +38,14 @@ npm run build      # audio si falta, paquete, check-lua y site/ listo
 npm run typecheck  # tsc -p tsconfig.json (0 errores; sólo tipos)
 npm run site:js    # build-client → build-site --js
 npm run site       # variante estática sin <script>
+npm run native:build  # Lua 5.4.9/WASM + módulo C fixture; Docker/Emscripten fijado
+npm run test:native-lua  # debug build; VM, Worker y CLI Node (29 pruebas)
+npm run test:native-page # Chromium/CDP, 11 verificaciones; después de site:native
+npm run site:native  # release nativo + página JS + assets WASM (opcional)
+npm run publish:native # publica explícitamente el sitio con el Worker Lua/WASM
+npm run lua:wasm -- --eval 'print(6 * 7)'  # Lua 5.4.9 en Node Worker Thread
 npm run test:vfs   # fuentes sync/async, HTTP bajo demanda, consola y userdata
-npm run test:lua-runner  # ejecutor Node, carga dinámica y VFS por rutas (18/18)
+npm run test:lua-runner  # ejecutor Node, perfil --node y VFS por rutas (21/21)
 npm run test:fuzz-lua    # fuzz Lua 5.4 → walk-AST/emisor (100 casos, semilla fija)
 npm run fuzz:j2l:smoke   # fuzz JS → Lua (40 casos, sin minimizar; 1 ULP conocido)
 npm run check      # suites sin navegador (NO incluye check-client)
@@ -64,9 +74,11 @@ una está declarada en el caso, no contada a ojo.
 
 | Comando | Qué hace | Estado esperado |
 | --- | --- | --- |
-| `npm run test:lua` | intérprete (walk-AST) contra Lua 5.4 oficial | 286 casos: 284 ✓, **2 skip** con motivo explícito |
-| `npm run test:js` | los mismos casos traducidos a JS | **279/279**, y **7 rechazos declarados** con `refuse` |
-| `npm run test:lua-runner` | ejecutor Node: archivos, args, carga dinámica, `require` y VFS por rutas | **18/18** |
+| `npm run test:lua` | intérprete (walk-AST) contra Lua 5.4 oficial | 287 casos: 285 ✓, **2 skip** con motivo explícito |
+| `npm run test:js` | los mismos casos traducidos a JS | **280/280**, y **7 rechazos declarados** con `refuse` |
+| `npm run test:lua-runner` | ejecutor Node: archivos, args, carga dinámica, perfil `--node` y VFS | **21/21** |
+| `npm run test:native-lua` | Lua 5.4.9/WASM: módulos C `SIDE_MODULE`, Worker/CLI, timeout y permisos | **29 pruebas**: 12 VM + 13 Worker + 4 CLI |
+| `npm run test:native-page` | Chromium real: WASM Worker, `require` C, concurrencia, timeout, CSP, ABI inválido y traversal | **11 verificaciones**; requiere `site:native` y CDP |
 | `npm run test:fuzz-lua` | corpus Lua 5.4 contra walk-AST y emisor | **100/100**, 12–13 por 8 familias; seed `0x5E1570A5` |
 | `npm run test:vfs` | fuentes sync/async, HTTP bajo demanda, consola y userdata en ambos motores | verde |
 | `npm run test:jsrt` | prelude `lua/jsrt.lua` (`J`) en Node vs Lua | 153 casos: **150 ✓ + 3 límites documentados** |
@@ -102,11 +114,12 @@ una está declarada en el caso, no contada a ojo.
   zonas y notas del guqin). **Si añades un sitio más dependiente de JS, actualiza esa lista
   o `check-lua` falla.**
 - El paquete es **un archivo** (21 módulos enlazados); topes `212_000` bytes crudos y `55_173`
-  gzip con `node:zlib` nivel 9 en build y `check-lua.mjs` (medición actual: 209 280 / 54 675).
-  Ambos caminos deben coincidir exactamente. El build verifica
-  las cabeceras completas antes de compactar, conserva un manifiesto de IDs ordenados y compara
-  huellas de tokens; el minificador también compara ejecución en `vm`. No elevar los topes como
-  sustituto de optimizar.
+  gzip con `node:zlib` nivel 9 en build y `check-lua.mjs` (medición actual: 194 382 / 50 233).
+  Ambos caminos deben coincidir exactamente. El build verifica las cabeceras completas antes de
+  compactar, conserva un manifiesto de IDs ordenados y comprueba huellas de tokens; tras ese paso
+  Terser `5.51.4` optimiza sin renombrar propiedades, nombres de funciones/clases ni bindings de
+  nivel superior, y `build-client` compara la ejecución Lua dinámica antes/después en `vm`. No
+  elevar los topes como sustituto de optimizar.
 - **Cero `<iframe>`** y **98 zonas tocables** (49 × 2 maquetas) en cantonés y guqin. Cada
   zona es un `<button type="button">` con su WAV en `data-nota`; el sonido sale de
   `sound.play` (`client/barrido.lua`, `client/partitura.lua`, `client/ritmo.lua`). Sin el
@@ -193,9 +206,15 @@ una está declarada en el caso, no contada a ojo.
   `interpServer.ts` y workers están en `FORBIDDEN`.
 - El build traduce `client/*.lua` con `dynamicCompile`: `load`, `loadfile`, `dofile` y `require`
   pueden compilar texto en el host del navegador. `require` busca módulos Lua en `files`, `vfs`
-  y `loader`, además de `package.preload`; no hay acceso a disco, `fetch` síncrono ni módulos C.
+  y `loader`, además de `package.preload`; sigue `package.path` (`./?.lua;./?/init.lua`) y
+  `package.searchpath`. Este intérprete TS no carga módulos C, módulos Node/`node_modules` ni addons nativos.
+  No hay acceso a disco ni `fetch` síncrono.
   `load` rechaza bytecode; la carga dinámica comparte el host y no es una sandbox para código
-  no confiable.
+  no confiable. El backend alternativo `native/lua-worker.mjs` compila Lua 5.4.9 con Emscripten
+  a dos perfiles separados (`lua-web`: `ENVIRONMENT=web,worker`; `lua-node`: `ENVIRONMENT=node`)
+  y acepta módulos Lua C compilados como WASM `SIDE_MODULE` en `/modules/?.so`; no admite ELF
+  ni addons `.node`. El sitio copia solo `lua-web`; `publish:native` es optativo. Deben ser
+  módulos de confianza: el Worker no es sandbox.
 - `goto`: etiqueta al final → bloque etiquetado; salto hacia atrás → región en bucle
   etiquetado; varios destinos o direcciones mezcladas → máquina de estados con celdas
   para preservar locales reentrados y closures. Los `<close>` se ejecutan al dejar su
@@ -239,15 +258,26 @@ una está declarada en el caso, no contada a ojo.
   conservador y una referencia AST o un helper capturado puede promover sin que se invoque la espera.
   No se propaga por globals, tablas ni código desconocido. `check-client.mjs` ejecuta `load` con
   closures, `goto` reentrante y cierres `<close>` (también uno que cede), además de `task.await`.
-  El Worker no se añade sin una carga CPU-bound real; no es una frontera de seguridad. `scripts/lua.mjs` acepta `--env=CLAVE`
+  Las páginas DOM/audio siguen en el hilo principal; no trasladarlas al Worker porque sus APIs
+  dependen del documento. Existe un backend nativo optativo para Lua CPU-only mediante
+  `runNativeLua()`; cada ejecución crea un Worker dedicado, limita fuente a 64 KiB, memoria WASM
+  a 256 MiB, `print`/`io.write` a 64 KiB y módulos a 16 MiB total (4 MiB por módulo y 128
+  caracteres por nombre), con timeout 5 s por defecto / 30 s máximo —incluida la inicialización—
+  y terminación del Worker. Es aislamiento de ejecución, no sandbox.
+  Medir cuadros largos (>50 ms) para localizar scripts; entre 50–250 ms, dividir/yield antes de
+  mover trabajo.
+  `scripts/lua.mjs` acepta `--env=CLAVE`
   repetible antes del programa: solo esas variables llegan a `LuaHost.env` (`os.getenv`), vacío y
-  sin prototipo por defecto; no expone `process` y el permiso lo comparte todo el código Lua. La VFS
+  sin prototipo por defecto. El global `process` solo existe con `--node`; expone argv/env/cwd y
+  `node:path` + un subconjunto sync de `node:fs` confinado a la VFS. No es paridad Node: no hay
+  `child_process`, `process.binding` ni addons `.node`; el permiso se comparte con todo el código Lua. La VFS
   del runner restringe rutas con descriptores y `O_NOFOLLOW`, no sigue symlinks y fija la raíz antes
   de cualquier `await`; los hardlinks sí comparten inode y no son un límite de aislamiento. El CWD
   debe ser confiable; no es una sandbox. Requiere Linux/POSIX con `/proc/self/fd` o `/dev/fd`, y no
   se habilita en Windows.
-  `os.execute` y módulos C no están disponibles;
-  `collectgarbage` solo conserva estado/modo lógico.
+  `os.execute` sigue siendo un stub que no lanza procesos; en WASM `os.getenv` devuelve `nil` y
+  `os.exit` está deshabilitado. Los módulos C solo están implementados en el backend Lua/WASM;
+  `collectgarbage` del intérprete TS solo conserva estado/modo lógico.
 - `debug` implementa metadatos de función y frame, locales activos, upvalues compartidos/unibles,
   metatablas, traceback y hooks por hilo. Los frames compilados se instrumentan sólo si el chunk
   usa `debug`; el build fijo los desactiva. `LuaUserdata` tiene metatabla, identidad y uservalues;
@@ -300,8 +330,9 @@ una está declarada en el caso, no contada a ojo.
 - Trabaja sobre el lexer y el binder de TypeScript, no con regex. Renombra sólo parámetros y
   bindings locales, no propiedades, exports ni bindings de módulo; omite chunks con `eval` directo
   o `with`. Exige tokens idénticos tras el renombrado y **misma ejecución** en `vm`.
-- Es el default del build; `SEIS_TONOS_MINIFY=0` devuelve
-  el paquete legible (y supera el tope: es para leer, no para publicar).
+- Es la pasada segura previa al enlace. El build termina con Terser `5.51.4`, preserva nombres de
+  funciones/clases, propiedades y bindings superiores, y compara ejecución en `vm`; `SEIS_TONOS_MINIFY=0`
+  omite las pasadas minificadoras y devuelve el paquete legible (para leer, no para publicar).
 - El build es reproducible: mismo árbol ⇒ mismo `page.js` y mismo hash.
 
 ## Problemas conocidos (no volver a proponerlos)

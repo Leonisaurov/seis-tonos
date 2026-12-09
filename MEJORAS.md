@@ -10,10 +10,12 @@ deliberadas» describe límites vigentes, no trabajo pendiente.
 | Comprobación | Resultado |
 | --- | --- |
 | `npm run check` (Lua 5.4 oficial) | verde; incluye fuzz diferencial de 100 programas |
-| `test:lua` | 284/286, 2 exclusiones explícitas por profundidad y presupuesto del walk-AST |
-| `test:js` | 279/279, 7 rechazos declarados |
+| `test:lua` | 285/287, 2 exclusiones explícitas por profundidad y presupuesto del walk-AST |
+| `test:js` | 280/280, 7 rechazos declarados |
 | `test:vfs` | fuentes sync/async, HTTP bajo demanda, consola, userdata y claves de entorno propias; verde |
-| `test:lua-runner` | 18/18, incluye sustitución de raíz, fallos de cierre y límites de enlaces |
+| `test:lua-runner` | 21/21, incluye sustitución de raíz, perfil `--node`, fallos de cierre y límites de enlaces |
+| `test:native-lua` | 29/29: Lua 5.4.9/WASM, C side module válido/roto, Worker Thread y CLI |
+| `test:native-page` | Chromium/CDP, 11/11: CSP, C ABI inválido, concurrencia, timeout, nombres y traversal |
 | `test:fuzz-lua` | 100/100, 12–13 por 8 familias; Lua 5.4/walk-AST/emisor idénticos |
 | `test:jsrt` | 153 casos, 150 verdes + 3 límites |
 | `test:j2l` | 40/40, 14 rechazos comprobados; 1 ULP explícito en `Math.pow` |
@@ -23,8 +25,9 @@ deliberadas» describe límites vigentes, no trabajo pendiente.
 | `test:async-page` | Chromium/CDP, 16/16 (red local, CORS, eventos, cancelación) |
 | `typecheck` | 0 errores |
 | `check-audio` | 67 WAV: artefactos, afinación y ratios de envolvente vocal; verde |
-| `check-lua` | 3 páginas, 1 `<script>`, bundle 209 280 bytes / 54 675 bytes gzip (`node:zlib`, nivel 9); margen 2 720 / 498 bytes |
-| Git/publicación | `main` sincronizada con `origin/main` en `a7aab5b`; `gh-pages` publicado y verificado en `227d895` |
+| `check-lua` | 3 páginas, 1 `<script>`, bundle 194 382 bytes / 50 233 bytes gzip (`node:zlib`, nivel 9); bajo la meta de 200 000 y los topes duros |
+| Runtime nativo optativo | Lua 5.4.9/WASM: web y Node glue separados; `lua-web` 247 829 B + 881 583 B WASM; C `SIDE_MODULE` dinámico |
+| Git/publicación | base `main`/`origin/main` en `fdd1f1c`; cambios locales aún sin commit; `gh-pages` sigue publicado en `227d895` |
 
 La tabla refleja la verificación actual; el inventario priorizado de abajo conserva
 el contexto histórico de la auditoría inicial y no es una lista vigente de pendientes.
@@ -492,9 +495,10 @@ Todo lo de esta lista se hizo en el mismo árbol, verificado con `npm run check`
 - **B4** cerrado: `tsc` en `strict` con 0 errores.
 - Las pruebas táctiles del proyecto usan emulación de navegador; hardware físico no
   forma parte de los criterios de validación.
-- `Worker` y playground (editor/REPL integrado) quedan fuera de alcance: no hay una
-  carga CPU-bound real que justifique otro hilo y artefacto, ni una necesidad de producto
-  para un entorno de edición y ejecución; un `Worker` no sería una sandbox.
+- El runtime de las páginas DOM/audio sigue en el hilo principal. Hay un backend Worker
+  Lua/WASM optativo para preparación/ejecución CPU-only; no se atribuye mejora de rendimiento
+  a un workload de producto no medido, y el Worker no es sandbox. El playground sigue fuera de
+  alcance. Los módulos C admitidos son `SIDE_MODULE` WASM confiables, no ELF ni addons `.node`.
 - Los scripts de `scripts/investigacion/` son sondas manuales para mediciones y decisiones
   de diseño, no parte del build ni de CI. Las verificaciones automatizadas vigentes son
   `check-qin`, `check-client` y `audit`.
@@ -572,6 +576,23 @@ Todo lo de esta lista se hizo en el mismo árbol, verificado con `npm run check`
 - `test:j2l` mantiene comparación exacta salvo el caso explícito `2.5 ** 2.5`, que difiere un ULP
   entre V8 y la libm de Lua 5.4; `fuzz:j2l:smoke` reconoce solo una salida numérica única de una
   potencia no entera con diferencia exacta de 1 ULP. El smoke de CI da 0 divergencias nuevas.
+
+## Búsqueda de módulos y optimización final (2026-12-09)
+
+- `src/stdlib.ts` implementa `package.searchpath` (`sep`, `rep`, varios templates y mensajes de error) y hace que `require` respete `package.path`; las lecturas siguen pasando por `I.readFile` y la VFS. `scripts/lua-cases.mjs` contrasta el comportamiento con Lua 5.4 y `scripts/test-lua-runner.mjs` cubre carga desde el CLI y rechazo de traversal.
+- El build conserva la compactación, manifiesto y huellas existentes y aplica Terser `5.51.4` con nombres observables, propiedades y bindings superiores preservados. `build-client` compara arranque y carga Lua dinámica en VM antes/después, y comprueba `Function.name`/`Class.name`.
+- Bundle local: **194 382 bytes raw / 50 233 gzip** (nivel 9), 5 618 bytes por debajo de la meta aspiracional de 200 000; los topes obligatorios siguen en 212 000 / 55 173. Hash `e370b0f6d1`. No se empujó una nueva publicación: `gh-pages` continúa en `227d895`.
+- Verificación ejecutada: `LUA_BIN=/usr/bin/lua5.4 tcr npm run check` (Lua 285/287 con 2 skips declarados, JS 280/280 + 7 rechazos, runner 18/18 y fuzz 100/100), `tcr npm run typecheck`, `tcr npm run site:js`, Chromium `test:page` 13/13 y `test:async-page` 16/16.
+- Se usaron cinco perspectivas simuladas (alumna principiante, estudiante de Lua, docente, especialista web y sistemas) para descubrir hipótesis, no para afirmar validación con estudiantes reales. La sesión actual implementa la opción nativa como backend separado y mantiene el Worker fuera de las páginas DOM/audio.
+
+## Runtime Lua nativo optativo y perfil Node acotado (2026-12-09)
+
+- `scripts/build-native-lua.mjs` descarga Lua 5.4.9 y valida SHA-256; compila objetos PIC con warnings como errores en la imagen Emscripten 4.0.10 fijada por digest. Produce dos perfiles del mismo ABI: `lua-web` (`ENVIRONMENT=web,worker`) y `lua-node` (`ENVIRONMENT=node`), más el módulo C fixture como `SIDE_MODULE=1`.
+- `native/lua-main.c` fija `package.cpath` en `/modules/?.so`, captura `print`/`io.write` a 64 KiB, conserva `io.output(file)` sobre VFS, deja el entorno C vacío antes de Lua, niega `os.exit`, mantiene `os.execute` como stub y oculta `os.getenv`. Las funciones C que montan/eliminan módulos validan que las rutas queden dentro de `/modules`.
+- `native/lua-worker.mjs` y `native/lua-worker-client.mjs` ejecutan en un Worker nuevo por llamada; verifican mensajes, nombres (128 chars) y tamaños (64 KiB de fuente, 16 módulos, 4 MiB por módulo/16 MiB total), con deadline 5 s por defecto/30 s máximo que incluye inicialización y memoria Wasm limitada a 256 MiB. Se probó que ni el módulo C lee `SEIS_TONOS_PRIVATE` ni `/etc/passwd`. **No es una sandbox**: solo módulos confiables.
+- `scripts/lua-wasm.mjs` ejecuta la misma VM en un Worker Thread Node con deadline. El runner existente añade `--node` optativo (`process.argv/env/cwd/exit`, `node:path` y un subconjunto de `node:fs` confinado a la VFS); no es paridad con Node ni expone `child_process`, `process.binding` o addons `.node`.
+- `npm run site:native` copia al sitio solo `lua-web`, Worker, fixture y avisos legales; no publica `lua-node`. El build normal `npm run site:js` elimina `site/native-lua`, comprobado localmente. `npm run publish:native` es la vía explícita de publicación; no se ejecutó ni se hizo push.
+- Verificación local: `LUA_BIN=/usr/bin/lua5.4 tcr npm run check` (código 0), `tcr npm run typecheck`, `tcr npm run test:native-lua` (29/29), `tcr npm run site:native` y `npm run test:native-page` (11/11 en Chromium con CSP). El CLI release `lua-node` pasó también (4/4). El bundle existente sigue en 194 382/50 233 bytes, hash `e370b0f6d1`. El workflow de navegador ahora incluye estas pruebas; no se ejecutó GitHub Actions en remoto.
 
 ## Intérprete dinámico web y presupuesto del paquete (2026-12-09)
 

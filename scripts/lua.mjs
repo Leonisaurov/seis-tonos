@@ -7,12 +7,13 @@ import { fromBytes, toBytes } from "../src/lexer.ts";
 import { LuaExit } from "../src/luaExit.ts";
 import { bytesToString } from "../src/stdlib.ts";
 import { NodeDynamicLuaHost } from "./lua-compiler.mjs";
+import { installNodeCompat } from "./lua-node.mjs";
 import { creaVfs } from "./lua-vfs.mjs";
 
 function usage() {
   process.stdout.write(
-    "Uso: node scripts/lua.mjs [--env=CLAVE ...] <archivo.lua> [argumentos...]\n" +
-      "     node scripts/lua.mjs [--env=CLAVE ...] --eval <código Lua> [argumentos...]\n",
+    "Uso: node scripts/lua.mjs [--node] [--env=CLAVE ...] <archivo.lua> [argumentos...]\n" +
+      "     node scripts/lua.mjs [--node] [--env=CLAVE ...] --eval <código Lua> [argumentos...]\n",
   );
 }
 
@@ -64,8 +65,13 @@ function creaEntrada() {
 async function main() {
   const argumentos = process.argv.slice(2);
   const clavesEntorno = new Set();
-  while (argumentos[0] === "--env" || argumentos[0]?.startsWith("--env=")) {
+  let nodeCompat = false;
+  while (argumentos[0] === "--node" || argumentos[0] === "--env" || argumentos[0]?.startsWith("--env=")) {
     const opcion = argumentos.shift();
+    if (opcion === "--node") {
+      nodeCompat = true;
+      continue;
+    }
     const clave = opcion === "--env" ? "" : opcion.slice(6);
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(clave)) {
       process.stderr.write(`Clave de entorno no válida: ${clave || "(vacía)"}\n`);
@@ -106,6 +112,7 @@ async function main() {
 
   const raiz = process.cwd();
   let vfs;
+  let processCompat = null;
   try {
     vfs = creaVfs(raiz, fs, ".");
     const js = transpile(codigo, { chunkName: nombre, dynamicCompile: true });
@@ -131,8 +138,23 @@ async function main() {
     arg.rawset(0n, toBytes(argumentos[0]));
     for (let i = 0; i < argumentosLua.length; i++) arg.rawset(BigInt(i + 1), toBytes(argumentosLua[i]));
     host.globals.rawset("arg", arg);
+    if (nodeCompat) {
+      processCompat = installNodeCompat(host, {
+        scriptName: nombre.startsWith("@") ? nombre.slice(1) : nombre,
+        args: argumentosLua,
+        cwd: raiz,
+      });
+    }
     host.beginRun();
     await ejecutar(host, argumentosLua.map(toBytes));
+    const nodeExitCode = processCompat?.rawget("exitCode");
+    if (nodeExitCode !== null && nodeExitCode !== undefined) {
+      const code = typeof nodeExitCode === "bigint" ? Number(nodeExitCode) : nodeExitCode;
+      if (typeof code !== "number" || !Number.isSafeInteger(code)) {
+        throw new TypeError("process.exitCode requiere un entero seguro");
+      }
+      process.exitCode = code;
+    }
   } catch (error) {
     if (error instanceof LuaExit) {
       process.exitCode = error.code;
