@@ -9,7 +9,7 @@
 
 Activar las líneas optativas de Worker, Lua nativo/WASM, módulos C y compatibilidad Node, empezando por un backend separado y verificable. El usuario autorizó elegir un fixture y preparar estas capacidades aunque no exista aún un workload de producto; el follow-up permite reescribir la arquitectura del backend, no sustituir el runtime de páginas.
 
-## Estado actual
+## Estado al iniciar el trabajo nativo
 
 - `HEAD` y `origin/main` siguen en `fdd1f1c`; hay cambios locales en los documentos/código previos y nuevos archivos `native/` y `scripts/`, sin commit. No hice push.
 - `gh-pages` permanece en `227d895`; no publiqué. `site:native` se regeneró localmente con las 3 páginas, 67 WAV y assets optativos.
@@ -18,7 +18,7 @@ Activar las líneas optativas de Worker, Lua nativo/WASM, módulos C y compatibi
 - `runNativeLua()` crea un Worker por ejecución, con 64 KiB de fuente y `print`/`io.write`, memoria WASM de 256 MiB, módulos hasta 4 MiB cada uno/16 MiB total, nombres hasta 128 caracteres y deadline 5 s/30 s que incluye inicialización; `io.output(file)` sigue en VFS. No es sandbox; solo C modules confiables.
 - El runner habitual tiene `--node` optativo (`process.argv/env/cwd/exit`, `node:path` y un subconjunto `node:fs` en VFS); no habilita Node completo, addons `.node` ni procesos hijos. `os.execute` sigue siendo stub.
 
-## Verificación completada
+## Verificación al cierre de la primera fase
 
 - `LUA_BIN=/usr/bin/lua5.4 tcr npm run check`: exit code 0; Lua 285/287 (2 límites explícitos), JS 280/280 + 7 rechazos, runner 21/21, fuzz 100/100 y `check-lua` verde.
 - `tcr npm run typecheck`: exit code 0.
@@ -34,7 +34,7 @@ Activar las líneas optativas de Worker, Lua nativo/WASM, módulos C y compatibi
 - `package.json` expone `native:build`, `test:native-lua`, `test:native-page`, `site:native`, `lua:wasm` y `publish:native`. Este último no se ejecutó.
 - `AGENTS.md`, `README.md`, `MEJORAS.md` y este handoff documentan el alcance; los planes históricos de `.junie/plans/` se conservaron.
 
-## Cierre de la continuación
+## Cierre de la primera continuación
 
 - [x] `scripts/lua-wasm-node.mjs` valida texto UTF-8/NUL, tipos, nombres, duplicados y límites antes de crear el Worker o copiar buffers; conserva las defensas equivalentes en el Worker.
 - [x] `scripts/lua-wasm.mjs` valida metadatos antes de leer, usa `fstat` y lecturas acotadas a `máximo + 1`, y abre en modo no bloqueante para rechazar FIFO/no-archivos regulares sin espera.
@@ -52,4 +52,11 @@ Activar las líneas optativas de Worker, Lua nativo/WASM, módulos C y compatibi
 - Verificación local: `npm run test:native-lua` (13 VM, 16 Worker y CLI/límites); `npm run site:native`; `node scripts/build-native-package.mjs --skip-build && node scripts/test-native-package.mjs`; `npm run test:native-page` (15); `CDP_PORT=9231 npm run test:native-package-page`; `npm run check:rapida`; `npm run typecheck`; `LUA_BIN=/usr/bin/lua5.4 npm run check` (código 0). `git diff --check` y `node --check` pasaron.
 - `npm run check` sin `LUA_BIN` falló inicialmente porque el path por defecto `/data/home/.cache/lua/lua-5.4.7/src/lua` no existe; no fue regresión y el mismo check completo pasó con `/usr/bin/lua5.4`.
 - En esta continuación se corrigió el escaneo de proyectos para recorrer directorios incrementalmente con `opendirSync` (`bufferSize: 1`); la prueba CLI detecta `readdirSync` y supera el límite con 8.193 entradas. La segunda revisión crítica no encontró otros fallos confirmados; `npm run test:native-lua` pasó.
-- El usuario pidió commit y push a `main`; la publicación real de `site:native` y una Release versionada del tarball siguen pendientes y no se ejecutaron. `gh-pages` permanece en `227d895`; no se ha validado el workflow de Release en GitHub.
+- En ese momento seguían pendientes la publicación real de `site:native` y la Release versionada; el follow-up explícito del 2026-12-09 las completó. El cierre más reciente se documenta abajo.
+
+## Cierre de publicación y Release (2026-12-09)
+
+- `main` y `origin/main` quedaron en `a1dcb244e655a2f5eca1b4bc82bef4e3fbca32a0` (`ci: fijar runner para Lua 5.4`), posterior a `185972f`. Se fijó `comprobaciones.yml` a `ubuntu-24.04` tras fallar `ubuntu-latest` al no disponer del ejecutable `lua5.4`; `comprobaciones` (`48428120578`) y navegador/matriz Node 22.18/24 (`48428120651`) pasaron completos.
+- La demo nativa está publicada en <https://leonisaurov.github.io/seis-tonos/native-lua/demo.html>; la demo y `lua-web.wasm` respondieron HTTP 200 (`application/wasm` para WASM). `gh-pages` está en `fe2e532e019101df546b3ccc7faf4826f0b7d5d2`.
+- Release estable `v1.0.0`: <https://github.com/Leonisaurov/seis-tonos/releases/tag/v1.0.0>, apuntando al commit `a1dcb24`. El workflow `48429030262` pasó build y upload; publicó `seis-tonos-native-lua-1.0.0.tgz` y su `.sha256`. Se descargaron ambos assets, `sha256sum -c` pasó y el tarball contiene los artefactos Node/browser y WASM esperados.
+- Los workflows advierten que algunas Actions aún apuntan a Node.js 20 y se ejecutaron con Node.js 24; no afectó las pruebas, pero conviene migrarlas antes de que GitHub retire esa compatibilidad.
