@@ -15,10 +15,10 @@ observó en un Chromium real por CDP.
 | --- | --- |
 | `npm run check` | verde (Lua, JS, jsrt, j2l, DOM, HTML) |
 | `npm run typecheck` | 0 errores (`strict: true`) |
-| `check-client.mjs` (Chromium real) | **12/12** en verde |
-| `audit.mjs` (3 páginas × 2 temas × 4 anchos) | **0** problemas de maquetación |
+| `check-client.mjs` (Chromium real) | **13/13** en verde |
+| `audit.mjs` (3 páginas × 4 anchos × 2 temas) | **0** problemas de maquetación |
 | Sondas CDP puntuales (audio, iframes, foco, scroll) | ver cada hallazgo |
-| Sitio publicado (`leonisaurov.github.io/seis-tonos/`) | descargado y comparado |
+| Sitio publicado (`leonisaurov.github.io/seis-tonos/`) | `gh-pages` `227d895`; tres HTML y el JS comparados byte a byte; hash `fc6974407f` |
 
 La interacción táctil se comprobó mediante emulación del navegador; ningún hallazgo
 de esta auditoría depende de validar hardware móvil.
@@ -304,34 +304,23 @@ lean de ahí y dejen de tocar el disco) **o se quita del todo** (borrar
 
 ## 4. Proceso y robustez
 
-### N11 — El lote de mejoras está sin commitear: un commit parcial rompe el verde
+### N11 — Lote de mejoras y publicación
 
-`git status` mezcla cambios **modificados** (workflows, `check-lua.mjs`,
-`build-site.mjs`, `package.json`…) con activos **no rastreados o borrados**
-justo de lo que esos cambios ahora exigen:
+La observación original detectó el riesgo de commitear el código sin los activos
+que el build y CI exigen. El lote completo quedó registrado en commits locales de
+`main` y verificado; `npm run publish` desplegó el sitio desde `288b3b3` al commit
+`227d895` de `gh-pages`. Las tres páginas públicas cargan `fc6974407f` y coinciden
+byte a byte con los archivos locales.
 
+El push de `main` no pudo completarse: la credencial HTTPS carece del scope OAuth
+`workflow`, requerido para `.github/workflows/comprobaciones.yml`; no se empujó
+ningún avance parcial. Para completar el push, autorizar `gh` y repetirlo:
+
+```sh
+gh auth login --hostname github.com --git-protocol https --web --scopes workflow
+gh auth setup-git
+git push origin main
 ```
- M .github/workflows/comprobaciones.yml   (añade el paso de tsc)
- M scripts/check-lua.mjs                  (exige favicon y fuentes)
- M scripts/build-site.mjs                 (copia favicon, robots, sitemap)
-?? public/favicon.svg
-?? public/fonts/
-?? tsconfig.json
-D  src/luaSources.ts
-```
-
-Si se commitean los `M` **sin** los `??`, el árbol commiteado se contradice:
-`check-lua.mjs` pedirá `public/favicon.svg` y las dos WOFF2 que no existen, el
-workflow llamará a `tsc` sin `tsconfig.json`, y `build-site` copiará archivos
-ausentes. O sea, es fácil dejar un commit que **pasa en local y falla en CI**. El
-arreglo es un solo `git add` de los seis y verificar con un clon limpio. Revisar
-también `MEJORAS.md`/`AUDITORIA.md` (documentos, no código) antes de subir.
-
-Relacionado: el sitio **publicado** sigue siendo anterior a este lote. Comprobado
-hoy, `https://leonisaurov.github.io/seis-tonos/sitemap.xml` devuelve la página de
-404 de GitHub y la portada en línea **no** lleva `<link rel="canonical">`, aunque
-el árbol ya los genera. Hasta que se ejecute `npm run publish`, lo que ve el
-público no incluye las mejoras (y sí incluye el texto falso de N5).
 
 ### N12 — `serve.mjs` puede tumbar el proceso
 
@@ -353,9 +342,9 @@ basta. **Arreglo:** `try/catch` → 400.
 Para no deshacer decisiones deliberadas que esta pasada confirma:
 
 - **Un solo `<script defer>`** en vivo, cero en estático, sin JS en línea; los dos
-  modos comparados con `SOLO_CON_JS` (6 sitios). Sigue verde.
-- **Presupuestos** (204 KB de bundle, 90 WAV/12 MiB, 98 zonas, 7 marcos): se
-  respetan (163,0 KiB / 38,2 KiB gzip; 67 WAV / 8,7 MiB).
+  modos comparados con `SOLO_CON_JS` (7 sitios). Sigue verde.
+- **Presupuestos** (212 000 bytes raw / 55 173 gzip, 90 WAV/12 MiB, 98 zonas,
+  cero marcos): se respetan (204,4 KiB / 53,4 KiB gzip; 67 WAV / 8,7 MiB).
 - **`timer.frame` + una escritura de `--reloj` por cuadro**; el tablero no escribe
   una por nota.
 - **Fuentes autoalojadas**, `canonical`, `sitemap.xml`, `robots.txt`,
@@ -440,10 +429,14 @@ N1–N12 se cerraron en el mismo día, verificados con `npm run check`,
   distintas de 1200×630.
 - **N12** `serve.mjs` responde 400 a una ruta mal formada en vez de morir.
 
-### Abierto (a propósito)
+### Cerrado tras publicación (2026-12-09)
 
-- **N11** Publicar: el lote está en `main` pero `gh-pages` (y lo que ve el público)
-  sigue siendo la versión anterior. Es un `npm run publish`, no código.
+- **N11** Publicado con `npm run publish`: `gh-pages` en `227d895` (desde
+  `288b3b3`). Las tres páginas públicas cargan `fc6974407f`; el HTML y el paquete
+  JavaScript coinciden byte a byte con `site/` y `public/lua/page.js`; un WAV
+  público responde `200 audio/wav`.
+
+### Abierto (a propósito)
 - El CSS en línea sigue como estaba (B8): medido, una hoja externa retrasa el primer
   pintado en frío, así que se queda embebido.
 - **Cerrados después**: B7 (primero 7 marcos, −8 MiB y −218 ms; después se retiró el
