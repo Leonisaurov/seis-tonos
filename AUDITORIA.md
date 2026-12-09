@@ -1,13 +1,14 @@
 # Auditoría de mejoras — Seis tonos (segunda pasada)
 
-Documento de solo lectura del **2026-12-05**, sobre el árbol de trabajo actual
-(`main`, con el lote de mejoras de `MEJORAS.md` **sin commitear**). No se ha
-cambiado nada de código: esto es un inventario para decidir qué tocar.
+Informe de solo lectura iniciado el **2026-12-05** sobre el árbol de trabajo de
+ese momento (`main`, con el lote de `MEJORAS.md` sin commitear); no describe el
+estado actual. Se actualizó el **2026-12-09**: N1–N12 están cerrados y N11 ya se
+publicó y verificó.
 
 A diferencia de `MEJORAS.md` (que ya implementó A1–A4, B1–B6, B9, C1–C6 y las
-fuentes), esta pasada busca lo que **sigue roto** o lo que **nunca estuvo
-cubierto**. Cada hallazgo trae la línea exacta, la reproducción y lo que se
-observó en un Chromium real por CDP.
+fuentes), la auditoría inicial buscó lo que entonces **seguía roto** o **nunca
+estuvo cubierto**. Cada hallazgo conserva la reproducción y la observación de
+Chromium/CDP de ese momento.
 
 ## Cómo se comprobó
 
@@ -37,13 +38,13 @@ de esta auditoría depende de validar hardware móvil.
 | **N8** | Cifras desfasadas: `test:dom` 15/15→**17/17**, `test:page` 11→**12**, comentarios «dos páginas» | documentación | bajo | S |
 | **N9** | Chino mezclando simplificado y tradicional en la misma página | contenido | bajo | S |
 | **N10** | `og:image` del guqin es el gráfico de tonos y el `alt` lo admite | SEO/social | bajo | M |
-| **N11** | Los activos nuevos (`favicon.svg`, `fonts/`, `tsconfig.json`) siguen sin commitear: un commit parcial rompe CI | proceso | alto* | S |
+| **N11** | Los activos nuevos (`favicon.svg`, `fonts/`, `tsconfig.json`) debían entrar juntos; cerrado al publicar | proceso | alto* | S |
 | **N12** | `serve.mjs` puede tumbar el proceso con un `%` mal formado | robustez (dev) | bajo | S |
 
 Leyenda de esfuerzo: **S** < 1 h, **M** medio día, **L** más de un día.
 
-\* N11 es de proceso: el árbol actual está verde, pero un commit que separe los
-archivos modificados de los nuevos rompe CI.
+\* N11 fue un riesgo de proceso en la auditoría inicial: separar los archivos
+modificados de los nuevos habría roto CI. Se cerró con la publicación registrada abajo.
 
 ---
 
@@ -304,23 +305,17 @@ lean de ahí y dejen de tocar el disco) **o se quita del todo** (borrar
 
 ## 4. Proceso y robustez
 
-### N11 — Lote de mejoras y publicación
+### N11 — Lote de mejoras y publicación (cerrado)
 
-La observación original detectó el riesgo de commitear el código sin los activos
-que el build y CI exigen. El lote completo quedó registrado en commits locales de
-`main` y verificado; `npm run publish` desplegó el sitio desde `288b3b3` al commit
-`227d895` de `gh-pages`. Las tres páginas públicas cargan `fc6974407f` y coinciden
-byte a byte con los archivos locales.
+La observación original detectó el riesgo de incluir el código sin los activos
+que el build y CI exigen. El lote quedó completo; `npm run publish` desplegó el
+sitio desde `288b3b3` al commit `227d895` de `gh-pages`. Las tres páginas públicas
+cargan `fc6974407f` y coinciden byte a byte con los archivos locales.
 
-El push de `main` no pudo completarse: la credencial HTTPS carece del scope OAuth
-`workflow`, requerido para `.github/workflows/comprobaciones.yml`; no se empujó
-ningún avance parcial. Para completar el push, autorizar `gh` y repetirlo:
-
-```sh
-gh auth login --hostname github.com --git-protocol https --web --scopes workflow
-gh auth setup-git
-git push origin main
-```
+El push de `main` estuvo bloqueado inicialmente por el scope OAuth `workflow`;
+se resolvió después. `main` está sincronizada con `origin/main` en `a7aab5b` y
+`git push --dry-run origin main` informó `Everything up-to-date`. No queda una
+acción de autenticación ni publicación pendiente.
 
 ### N12 — `serve.mjs` puede tumbar el proceso
 
@@ -355,7 +350,7 @@ Para no deshacer decisiones deliberadas que esta pasada confirma:
 - La emulación del navegador es la cobertura táctil del proyecto; no se considera
   una prueba en hardware móvil un criterio pendiente de cierre.
 
-## 6. Orden sugerido
+## 6. Orden sugerido en la auditoría inicial (ya ejecutado)
 
 1. **N1 y N2** (audio doble): son los dos que un visitante nota al primer toque y
    hoy ninguna suite ve. Pocas líneas y un caso nuevo por cada uno.
@@ -365,7 +360,8 @@ Para no deshacer decisiones deliberadas que esta pasada confirma:
    con una prueba por cada uno.
 4. **N6** (auditoría de contraste real), **N10** (imagen social del guqin),
    **N9** (grafías), **N12** (servidor de desarrollo).
-5. **N11** antes de publicar: `git add` de los activos y commit del lote.
+5. **N11** se debía cerrar antes de publicar: los activos y el lote se
+   incorporaron; la publicación está verificada en la sección anterior.
 
 ---
 
@@ -436,9 +432,10 @@ N1–N12 se cerraron en el mismo día, verificados con `npm run check`,
   JavaScript coinciden byte a byte con `site/` y `public/lua/page.js`; un WAV
   público responde `200 audio/wav`.
 
-### Abierto (a propósito)
-- El CSS en línea sigue como estaba (B8): medido, una hoja externa retrasa el primer
-  pintado en frío, así que se queda embebido.
+### Decisiones deliberadas (sin trabajo pendiente)
+- El CSS permanece dentro del HTML (B8): la medición mostró que extraerlo a una
+  hoja externa retrasa el primer pintado en frío; se priorizan el FCP y evitar
+  otra petición bloqueante. Esto no implica JavaScript en línea.
 - **Cerrados después**: B7 (primero 7 marcos, −8 MiB y −218 ms; después se retiró el
   sonido sin JavaScript: **cero marcos**, 98 botones con `data-nota` y `sound.play`,
   `disabled` sin el paquete) y B4 (`tsc` en `strict`, 0 errores).

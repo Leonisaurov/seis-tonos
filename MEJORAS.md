@@ -1,9 +1,9 @@
 # Auditoría de mejoras — Seis tonos
 
-Documento de trabajo iniciado el 2026-12-05; estado y pruebas actualizados el 2026-12-09. Originalmente era un inventario de solo
-lectura; **después se implementó** el hito 1 y buena parte del 2 y del 3. Al final
-hay una sección con lo hecho y lo que sigue abierto. Las secciones de abajo
-conservan la evidencia original para que se pueda comprobar cada cambio.
+Documento iniciado el 2026-12-05 y actualizado el 2026-12-09. Empezó como un
+inventario de solo lectura; después se implementaron los hallazgos y se registró
+su verificación. Las secciones antiguas conservan evidencia histórica; «Decisiones
+deliberadas» describe límites vigentes, no trabajo pendiente.
 
 ## Estado verificado hoy
 
@@ -23,8 +23,8 @@ conservan la evidencia original para que se pueda comprobar cada cambio.
 | `test:async-page` | Chromium/CDP, 16/16 (red local, CORS, eventos, cancelación) |
 | `typecheck` | 0 errores |
 | `check-audio` | 67 WAV: artefactos, afinación y ratios de envolvente vocal; verde |
-| `check-lua` | 3 páginas, 1 `<script>`, bundle 211 300 bytes / 55 089 bytes gzip (`node:zlib`, nivel 9); margen 700 / 84 bytes |
-| Git | Cambios de este lote en la rama local de `main`, sin publicar; el plan ajeno sin seguimiento queda excluido |
+| `check-lua` | 3 páginas, 1 `<script>`, bundle 209 280 bytes / 54 675 bytes gzip (`node:zlib`, nivel 9); margen 2 720 / 498 bytes |
+| Git/publicación | `main` sincronizada con `origin/main` en `a7aab5b`; `gh-pages` publicado y verificado en `227d895` |
 
 La tabla refleja la verificación actual; el inventario priorizado de abajo conserva
 el contexto histórico de la auditoría inicial y no es una lista vigente de pendientes.
@@ -479,7 +479,7 @@ Todo lo de esta lista se hizo en el mismo árbol, verificado con `npm run check`
   `font-display: swap` y `unicode-range`), sin `preconnect` ni peticiones a Google;
   `check-lua` falla si vuelven a aparecer.
 
-### Abierto (a propósito)
+### Decisiones deliberadas (sin trabajo pendiente)
 
 - **B7** cerrado del todo: primero 7 marcos (uno por cuerda) en vez de 49 por punto
   (−8 MiB, −218 ms de DOMContentLoaded), y después se retiró el sonido sin JavaScript:
@@ -492,8 +492,15 @@ Todo lo de esta lista se hizo en el mismo árbol, verificado con `npm run check`
 - **B4** cerrado: `tsc` en `strict` con 0 errores.
 - Las pruebas táctiles del proyecto usan emulación de navegador; hardware físico no
   forma parte de los criterios de validación.
-- Los scripts de investigación (`shoot*`, `probe-*`, `measure/profile/sketch-qin`)
-  siguen sin entrada npm: son herramientas de un solo uso y no las toqué.
+- `Worker` y playground (editor/REPL integrado) quedan fuera de alcance: no hay una
+  carga CPU-bound real que justifique otro hilo y artefacto, ni una necesidad de producto
+  para un entorno de edición y ejecución; un `Worker` no sería una sandbox.
+- Los scripts de `scripts/investigacion/` son sondas manuales para mediciones y decisiones
+  de diseño, no parte del build ni de CI. Las verificaciones automatizadas vigentes son
+  `check-qin`, `check-client` y `audit`.
+- El CSS permanece dentro del HTML: la medición encontró peor FCP en frío al externalizarlo
+  (712 → 1120 ms), a cambio de menos bytes repetidos en visitas posteriores. Se prioriza
+  el primer pintado y evitar una petición bloqueante; esto no significa JavaScript en línea.
 
 ## Implementación de consola, fuentes, userdata y asincronía web (2026-12-08)
 
@@ -571,6 +578,6 @@ Todo lo de esta lista se hizo en el mismo árbol, verificado con `npm run check`
 - `Scope.declare` ahora conserva la celda de una local capturada cuando se redeclara el mismo nombre; las closures anteriores y nuevas observan sus bindings respectivos. `interp.ts` pasa el índice de sentencia al ejecutar cada bloque y elimina el estado global mutable; `runStatsIn` se retiró porque duplicaba `runStats`. `task.cancel` reutiliza el scheduler para esperar los `<close>` awaitables; un cierre rechazado deja el estado `failed` y el error disponible en `task.result`.
 - Se reactivaron tres casos diferenciales de `goto`/`<close>` y se añadió la regresión de closures con una local sombreada. `check-client.mjs` ejecuta cinco fixtures por `load()` en Chromium y cancela un callback awaitable para comprobar cierre único y que una resolución tardía no lo reanude. Resultado de aquel lote: `test:lua` 281/287 (6 exclusiones), `test:js` 280/280 más 7 rechazos, `test:dom` 29/29, `test:page` 13/13 y `test:async-page` 16/16; la carga dinámica midió 278/1300 pasos.
 - La matriz diferencial vigente es `test:lua` 284/286 y `test:js` 279/279 más 7 rechazos. Se quitaron del walk-AST las exclusiones válidas de `<const>` y recursión mutua acotada; el placeholder de HTML salió del corpus. La profundidad 1200 y el bucle de tres millones siguen siendo casos solo del emisor.
-- El build y `check-lua` miden gzip con `node:zlib` nivel 9 y exigen igualdad exacta; se eliminó el fallback a `gzip -9` del sistema, que producía otra cifra. El mangle seguro de declaraciones locales de función y clase conserva los nombres de los exports y deja el bundle en 209 280 bytes raw / 54 675 gzip (2 020/414 bytes menos que antes del mangle; 2 720/498 bajo los topes, sin elevarlos); la meta de 200 000 raw sigue sin alcanzarse.
+- El build y `check-lua` miden gzip con `node:zlib` nivel 9 y exigen igualdad exacta; se eliminó el fallback a `gzip -9` del sistema, que producía otra cifra. El mangle seguro de declaraciones locales de función y clase conserva los nombres de los exports y deja el bundle en 209 280 bytes raw / 54 675 gzip (2 020/414 bytes menos que antes del mangle; 2 720/498 bajo los topes, sin elevarlos); la meta aspiracional de 200 000 raw sigue sin alcanzarse.
 - Decisión de alcance: no se añade global `process`, `os.execute`, módulos C ni un Worker sin workload CPU-bound real medido. El CLI conserva `arg`, E/S estándar y `--env` optativo; el código Lua comparte capacidades y no debe tratarse como no confiable. Un Worker tampoco sería sandbox.
-- Verificación: `LUA_BIN=/usr/bin/lua5.4 tcr npm run check`, `tcr npm run typecheck`, `tcr npm run site:js`, `tcr npm run test:page` y `tcr npm run test:async-page` pasaron. `audit.mjs` dio 0 problemas en 24 variantes y `check-qin` verificó 98 zonas, cero marcos. `build-site.mjs` informa ahora bytes UTF-8 reales con `Buffer.byteLength`; los tres HTML públicos y `lua/page.js` coinciden byte a byte con el build local, y un WAV responde 200 y coincide. `gh-pages` está en `227d895`. El push de `main` queda pendiente: GitHub rechazó la credencial HTTPS por falta del scope OAuth `workflow`; renovar con `gh auth refresh --hostname github.com --scopes workflow`, ejecutar `gh auth setup-git` y `git push origin main`. Sin `LUA_BIN`, la ruta Lua por defecto de esta máquina no existe; `/usr/bin/lua5.4` sí existe. Se dejaron fuera los planes locales de `.junie`.
+- Verificación: `LUA_BIN=/usr/bin/lua5.4 tcr npm run check`, `tcr npm run typecheck`, `tcr npm run site:js`, `tcr npm run test:page` y `tcr npm run test:async-page` pasaron. `audit.mjs` dio 0 problemas en 24 variantes y `check-qin` verificó 98 zonas, cero marcos. `build-site.mjs` informa bytes UTF-8 reales con `Buffer.byteLength`; los tres HTML públicos y `lua/page.js` coinciden byte a byte con el build local, y un WAV responde 200 y coincide. `gh-pages` está en `227d895`; `main` está sincronizada con `origin/main` en `a7aab5b`. Sin `LUA_BIN`, la ruta Lua por defecto de esta máquina no existe; `/usr/bin/lua5.4` sí existe. Se dejaron fuera los planes locales de `.junie`.

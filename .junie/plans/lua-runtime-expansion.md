@@ -1,12 +1,19 @@
 # Plan: cerrar brechas y ampliar con seguridad el runtime Lua
 
+## Estado final — COMPLETADO (2026-12-09)
+
+- Los siete pasos de `Orden` están implementados y verificados. El paquete vigente mide 209 280 bytes crudos / 54 675 gzip: está bajo los topes de 212 000 / 55 173, aunque no alcanza las metas aspiracionales de 200 000 bytes ni 12 000 bytes de margen; no se elevan los topes ni se continúa optimizando sin una mejora segura demostrable.
+- La verificación final registrada pasa: `LUA_BIN=/usr/bin/lua5.4 tcr npm run check`, `tcr npm run typecheck`, `tcr npm run site:js`, Chromium `check-client` 13/13 y `test:async-page` 16/16, auditoría visual 0 problemas en 24 variantes y `check-qin` 98 botones / 0 marcos.
+- `main` está sincronizada con `origin/main` en `a7aab5b`; `git push --dry-run origin main` informó `Everything up-to-date`. El sitio ya publicado en `gh-pages` fue verificado; no queda publicación ni push pendiente.
+- El `Worker`, el global `process`, `os.execute`, procesos hijos y módulos C siguen aplazados/excluidos por decisión de alcance; no son tareas pendientes de este plan.
+
 ## Alcance y estado confirmado
 
 - El análisis de `task.await` para chunks dinámicos del navegador ya soporta alias y helpers locales; hay regresiones de intérprete y Chromium en el árbol (`src/interp.ts`, `scripts/test-vfs.mjs`, `scripts/check-client.mjs`). No volver a implementarlo: comprobarlo al cerrar.
 - El CLI ya ofrece `--env=CLAVE` repetible y `arg` conserva su contrato; `require` resuelve módulos Lua desde las fuentes/VFS y `package.preload`. No existe global `process`, módulos C ni ejecución real de `os.execute`. Mantener esa frontera explícita; no habilitar módulos JavaScript ni capacidades no declaradas.
 - La VFS usa descriptores y `O_NOFOLLOW` (`scripts/lua-vfs.mjs:11-20,22-40`). Se reprodujo la sustitución de la raíz del CLI y se corrigió: ahora captura `process.cwd()` como base léxica y abre el descriptor desde `.` antes de cualquier `await` (`scripts/lua.mjs:107-114`). `scripts/test-lua-runner.mjs` cubre esa carrera, componentes intermedios y enlaces finales.
 - `os.getenv` ahora comprueba propiedad propia antes de convertir el valor (`src/luaLibs.ts:282-285`); `scripts/test-vfs.mjs` verifica claves heredadas, propiedades estándar y claves propias con `host.env` reemplazado por un objeto con prototipo.
-- El paquete web es un solo archivo con topes de 212 000 bytes crudos y 55 173 gzip con `node:zlib` nivel 9; build y `check-lua` usan el mismo método y exigen igualdad exacta. Medición actual: 211 300 / 55 089 bytes (700 / 84 bytes de margen). La huella de tokens se compara en la compactación; `check-lua` valida el manifiesto y ambos presupuestos.
+- El paquete web es un solo archivo con topes de 212 000 bytes crudos y 55 173 gzip con `node:zlib` nivel 9; build y `check-lua` usan el mismo método y exigen igualdad exacta. Medición actual: 209 280 / 54 675 bytes (2 720 / 498 bytes de margen). La huella de tokens se compara en la compactación; `check-lua` valida el manifiesto y ambos presupuestos.
 - CI instala Lua 5.4 y fija `LUA_BIN=/usr/bin/lua5.4` para las suites diferenciales (`.github/workflows/comprobaciones.yml:26-54`). Se añadió `scripts/fuzz-lua.mjs`, Lua→walk-AST/emisor, a `npm run check` y CI; el fuzz JS→Lua previo sigue disponible en `scripts/fuzz-gen.mjs`.
 
 ## Objetivos y límites
@@ -14,7 +21,7 @@
 1. Cerrar la carrera de raíz y restringir la resolución de rutas Lua a CWD, incluyendo traversal y symlinks; no afirmar que el ejecutor sea una sandbox. Los hardlinks comparten inode y no se aíslan: CWD debe ser confiable. El archivo inicial es la ruta explícita que el invocador entrega al CLI.
 2. Corregir `os.getenv` para que solo lea claves propias y probar claves hostiles incluso si un host sustituye `LuaHost.env` por un objeto con prototipo.
 3. Añadir fuzz diferencial Lua→interpreter y Lua→JavaScript con generador determinista, límites fijos y Lua 5.4 obligatorio en CI; cada fallo debe informar semilla y programa para convertirlo en regresión.
-4. Recuperar margen del bundle sin quitar capacidades existentes ni relajar su equivalencia. Meta aspiracional: ≤200 000 bytes crudos; no alcanzada. El paquete actual permanece bajo los topes duros de 212 000 raw / 55 173 gzip, con 700 bytes crudos y 84 gzip de margen. No añadir funciones web no esenciales mientras el margen siga siendo menor de 12 000 bytes.
+4. Recuperar margen del bundle sin quitar capacidades existentes ni relajar su equivalencia. Meta aspiracional: ≤200 000 bytes crudos; no alcanzada. El paquete actual permanece bajo los topes duros de 212 000 raw / 55 173 gzip, con 2 720 bytes crudos y 498 gzip de margen. No añadir funciones web no esenciales mientras el margen siga siendo menor de 12 000 bytes.
 5. Corregir la documentación de alcance/mediciones. Mantener aplazado `Worker`: no existe un workload de producto CPU-bound medido que justifique otro runtime o artefacto.
 
 ## Diseño
@@ -40,11 +47,11 @@
 - `scripts/check-client.mjs` ejecuta con el `load` real del navegador cinco fixtures: closures tras reentrar por `goto`, orden de `<close>` en bloques anidados, `__close` que cede y redeclaración local capturada. Son los mismos casos de regresión que se comparan con Lua 5.4 en `test-lua`.
 - También cancela un callback cargado que espera un Future, comprueba un único `__close`, resuelve el Future después y asegura que la tarea no se reanuda.
 - `Scope.declare` separa la celda capturada anterior cuando un nombre local se redeclara; `exec` recibe el índice de sentencia del bloque en lugar de depender de estado mutable global. Se eliminó el bucle duplicado `runStatsIn` y ambos caminos usan `runStats`.
-- Cobertura vigente: `test:lua` 281/287 (6 exclusiones documentadas); `test:js` 280/280 más 7 rechazos declarados; `test:dom` 29/29; `test:page` 13/13, con `278/1300` pasos en carga dinámica.
+- Cobertura vigente al cerrar esta fase: `test:lua` 284/286 (2 exclusiones explícitas de profundidad/rendimiento); `test:js` 279/279 más 7 rechazos declarados; `test:dom` 29/29; `test:page` 13/13, con `278/1300` pasos en carga dinámica.
 
 ### Margen del paquete web
 
-- Build y checker miden con `node:zlib` nivel 9 y exigen el mismo gzip anunciado; se eliminó la alternativa `gzip -9` del sistema, que daba cifras distintas. La compactación interna de `Scope` y la eliminación del bucle duplicado recuperaron espacio sin quitar capacidades: 211 300 raw / 55 089 gzip, con 700 / 84 bytes de margen. El minificador sigue comprobando cabeceras, manifiesto ordenado, huellas de tokens y ejecución VM; no se añadió mangle general de propiedades. La meta aspiracional es ≤200 000 raw; no se elevan los topes.
+- Build y checker miden con `node:zlib` nivel 9 y exigen el mismo gzip anunciado; se eliminó la alternativa `gzip -9` del sistema, que daba cifras distintas. La compactación interna de `Scope` y la eliminación del bucle duplicado dejaron 211 300 raw / 55 089 gzip al cerrar la fase anterior. El primer mangle medido dio 208 665 / 54 607, pero se corrigió para conservar los nombres observables de funciones y clases exportadas; el resultado final es 209 280 / 54 675, con 2 720 / 498 bytes de margen. El minificador sigue comprobando cabeceras, manifiesto ordenado, huellas de tokens y ejecución VM; no se añadió mangle general de propiedades. La meta aspiracional es ≤200 000 raw; no se elevan los topes.
 
 ### Worker — aplazado
 
@@ -54,14 +61,14 @@
 
 - Regresión VFS roja/verde, hardlink identificado como límite de objeto, cierres de descriptor hijos, `os.getenv` con claves heredadas (`constructor`, `toString`, `__proto__`) y propias.
 - Fuzz fijo con Lua 5.4: 100 programas UTF-8 válidos por semilla; estado exitoso y stdout idéntico tras decodificar. CI falla por referencia ausente, timeout, límites de salida/pasos o diferencia; no compara errores ni bytes Lua arbitrarios. Reporta ocho familias y requiere ≥5 casos por familia.
-- Verificación final ejecutada: `LUA_BIN=/usr/bin/lua5.4 tcr npm run check`, `tcr npm run typecheck`, `tcr npm run site:js`, `tcr npm run test:dom` (29/29), `tcr npm run test:page` (13/13, carga dinámica 278/1300), `tcr npm run test:async-page` (16/16) y `git diff --check`.
-- Registrar bytes crudos y gzip `node:zlib` nivel 9; confirmar siempre ≤212 000/55 173. Medición final: 211 300/55 089. `README.md`, `MEJORAS.md`, `AGENTS.md`, este plan y el comentario de `scripts/check-lua.mjs` usan esas cifras.
+- Verificación final ejecutada: `LUA_BIN=/usr/bin/lua5.4 tcr npm run check`, `tcr npm run typecheck`, `tcr npm run site:js`, Chromium `check-client` (13/13), `tcr npm run test:async-page` (16/16), auditoría visual (0 problemas en 24 variantes), `check-qin` (98 botones, 0 marcos) y `git diff --check`.
+- Registrar bytes crudos y gzip `node:zlib` nivel 9; confirmar siempre ≤212 000/55 173. La medición final histórica fue 211 300/55 089; la medición vigente es 209 280/54 675. `README.md`, `MEJORAS.md`, `AGENTS.md` y el comentario de `scripts/check-lua.mjs` usan esas cifras; este plan conserva las cifras históricas donde documenta fases anteriores.
 - La crítica inicial rechazó cerrar sin cobertura dinámica en Chromium y medición gzip coherente; se añadieron ambas. Una revisión posterior confirmó el fallo al cancelar mientras `__close` espera; se corrigió, se cubrieron cierres pendientes/pre-resueltos/rechazados y `onComplete`, y la revisión final aprobó el diff sin nuevos hallazgos confirmados.
 
 ## Rollback y condición de parada
 
 - Mantener cambios funcionales, optimización de bundle, fuzz/CI y documentación en fases separadas; cada fase se valida antes de la siguiente. Guardar para cada candidata su diff, bytes crudos/gzip y resultado de equivalencia. No usar `git checkout`, `restore`, `reset` ni `clean` para revertir.
-- Si una fase falla, corregirla o deshacer solo su parche aislado con la herramienta de edición; conservar regresiones útiles y cambios preexistentes del árbol. Si no se alcanza la meta de optimización tras tres candidatas, detener solo esa fase, mantener arreglos de seguridad y el límite existente, y reportar el resultado medido.
+- Si una fase falla, corregirla o deshacer solo su parche aislado con la herramienta de edición; conservar regresiones útiles y cambios preexistentes del árbol. Se midieron dos candidatas de mangle y se descartó borrar terminadores: `minificarEnlazado` exige huellas de tokens idénticas. Sin un verificador semántico más amplio, detener la optimización aquí, mantener los topes y reportar que la meta de 200 000 raw no se alcanzó.
 - La matriz de VFS debe fallar cerrada si el sistema no ofrece los descriptores requeridos; no sustituir `O_NOFOLLOW` por comprobaciones de rutas susceptibles a TOCTOU.
 
 ## Orden
@@ -69,7 +76,7 @@
 1. [x] Someter el plan al crítico; corregir sus condiciones antes de implementar.
 2. [x] Reproducir y cerrar la carrera de raíz real con descriptor desde `.` antes de cualquier `await`.
 3. [x] Cubrir symlinks/operaciones y `os.getenv` con claves heredadas, manteniendo el confinamiento.
-4. [x] Recuperar el bundle bajo los topes sin quitar capacidades: 211 300/55 089; la meta aspiracional de 200 000 y 12 000 bytes de margen queda explícitamente sin alcanzar.
+4. [x] Recuperar el bundle bajo los topes sin quitar capacidades: 209 280/54 675; la meta aspiracional de 200 000 y 12 000 bytes de margen queda explícitamente sin alcanzar.
 5. [x] Añadir y ejecutar el fuzz diferencial acotado con Lua 5.4 y fijarlo en CI.
 6. [x] Actualizar documentación y métricas reconstruidas; mantener Worker aplazado por falta de workload.
 7. [x] Ejecutar suites completas, revisar el diff adversarialmente y corregir los hallazgos confirmados.
@@ -94,4 +101,4 @@
 - El intérprete preserva las celdas capturadas de locales redeclaradas, pasa el índice de sentencia por llamada local a `exec` y reutiliza un único bucle de ejecución de bloques. `task.cancel` ahora limpia `<close>` awaitables mediante el mismo scheduler, espera al cierre y conserva fallos en `task.result`; se cubren la resolución tardía, un cierre pre-resuelto, `onComplete` una vez y un cierre rechazado. Se reactivaron tres casos diferenciales omitidos y se añadió una regresión para closures con sombreado.
 - Validación: `LUA_BIN=/usr/bin/lua5.4 tcr npm run check` (verde), `tcr npm run typecheck`, `tcr npm run site:js`, `tcr npm run test:dom` (29/29), `tcr npm run test:page` (13/13, 278/1300) y `tcr npm run test:async-page` (16/16). La referencia Lua por defecto en este entorno no existe; `/usr/bin/lua5.4` sí.
 - Bundle: 211 300 bytes raw / 55 089 gzip; 700/84 bytes de margen bajo los topes. Se hicieron tres optimizaciones seguras, pero no se alcanza la meta aspiracional de 200 000 bytes ni un margen de 12 000; no añadir capacidad web no esencial mientras siga así.
-- Sin Worker, `process` global, procesos hijos, `os.execute` ni módulos C: no hay workload CPU-bound real medido, y el runtime comparte capacidades, no es sandbox. El cierre se mantiene local, sin push, y excluye el plan ajeno sin seguimiento.
+- Sin Worker, `process` global, procesos hijos, `os.execute` ni módulos C: no hay workload CPU-bound real medido, y el runtime comparte capacidades, no es sandbox. En ese momento el push seguía pendiente de autorización; quedó resuelto después, según el estado final de este plan. El plan de coroutines se mantiene separado.

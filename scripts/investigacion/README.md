@@ -1,18 +1,18 @@
 # Scripts de investigación
 
-Herramientas de un solo uso que se usaron para **decidir** cómo funciona el
-guqin; no forman parte del build ni de las suites. No se ejecutan en CI. Se
-guardan porque documentan por qué el sitio hace lo que hace y porque sirven para
-volver a medirlo si algo cambia.
+Sondas manuales de investigación para **decidir** cómo funciona el guqin; no
+forman parte del build ni de las suites, y no se ejecutan en CI. Se conservan
+como evidencia histórica y para repetir mediciones si cambia el navegador.
 
 Cada uno necesita un Chromium con `--remote-debugging-port=9231` (ver
 `AGENTS.md`), salvo los `probe-*` que levantan el suyo.
 
-## Los cuatro `probe-*`: por qué el guqin suena sin JavaScript
+## Los cuatro `probe-*`: investigación histórica de audio sin JavaScript
 
-El instrumento no lleva ni una línea de JS para sonar cuando el paquete no está:
-cada punto es un enlace `href` a su WAV con `target` a un `<iframe>` oculto. Eso
-se eligió midiendo, no por intuición; estos scripts son la prueba.
+Estas sondas compararon formas de reproducir WAV sin JavaScript. Esa solución
+histórica con enlaces y `<iframe>` se retiró: hoy el guqin usa 98 botones HTML y
+`sound.play` cuando el paquete está activo; sin él, los botones quedan `disabled`.
+El sitio actual no contiene `<iframe>`.
 
 | Script | Pregunta que responde |
 | --- | --- |
@@ -21,9 +21,9 @@ se eligió midiendo, no por intuición; estos scripts son la prueba.
 | `probe-wav-navigation.mjs` | ¿Suena un `iframe` que navega directo a un `.wav`? Es el mecanismo que quedó. |
 | `probe-wav-sound.mjs` | ¿Suena **de verdad** (no sólo navega)? Captura la salida de audio del navegador con `ffmpeg` y mide si aparece sonido en el clic. |
 
-Resultado que fijó el diseño: el `iframe` que navega al WAV es la única forma
-fiable de sonar sin JS; de ahí los siete marcos (uno por cuerda) que hoy genera
-`lua/qin.lua`.
+Conclusión de aquella prueba, ya superada por el diseño actual: navegar un
+`iframe` al WAV permitía reproducirlo sin JS. Las sondas explican ese diseño
+anterior, no describen el HTML vigente.
 
 ## Las dos capturas: mirar lo que no se puede medir
 
