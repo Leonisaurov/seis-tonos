@@ -14,11 +14,11 @@ jobs:
   navegador:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm
@@ -84,13 +84,13 @@ jobs:
           CDP_PORT: "9231"
         run: node scripts/test-native-package-page.mjs
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: lua-wasm-node-assets
           path: public/native-lua/
           retention-days: 1
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: lua-wasm-package
           path: dist/seis-tonos-native-lua-*.tgz
@@ -103,7 +103,7 @@ jobs:
           CDP_PORT: "9231"
         run: node scripts/audit.mjs http://127.0.0.1:8123/
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: informe-del-navegador
@@ -116,18 +116,18 @@ jobs:
       matrix:
         node-version: ["22.18", "24"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node-version }}
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: lua-wasm-node-assets
           path: public/native-lua/
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: lua-wasm-package
           path: dist/
