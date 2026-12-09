@@ -6,7 +6,7 @@ Continuar el trabajo de la sesión agotada y no limitarse a resumirlo: cerrar lo
 
 ## Estado actual
 
-- `main` contiene el lote de código y el cierre documental; quedan commits locales por empujar a `origin/main`. El push HTTPS fue rechazado porque falta el scope OAuth `workflow` (los cambios incluyen `.github/workflows/comprobaciones.yml`); SSH tampoco está configurado con una clave de host verificada.
+- `main` contiene el lote de código y el cierre documental; quedan commits locales por empujar a `origin/main`. El push HTTPS fue rechazado porque falta el scope OAuth `workflow` (los cambios incluyen `.github/workflows/comprobaciones.yml`).
 - `gh-pages` está en `227d895` (publicación desde `288b3b3`); N11 está cerrado. Las tres páginas públicas, el JS y un WAV se verificaron con respuestas 200; el HTML y `lua/page.js` coinciden byte a byte con el build local, hash `fc6974407f`.
 - El minificador renombra declaraciones locales de función y clase, pero conserva bindings exportados para no cambiar `Function.name`/`Class.name`. La prueba de build cubre export directo de función, alias de clase, recursión local e identidad de clase. Revisión adversarial: sin defectos confirmados.
 - Bundle generado: 209 280 bytes crudos / 54 675 gzip (`node:zlib`, nivel 9), bajo los límites de 212 000 / 55 173; hash `fc6974407f`. `site/` tiene tres páginas y 67 WAV.
