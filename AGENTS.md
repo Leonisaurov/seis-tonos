@@ -64,8 +64,8 @@ una está declarada en el caso, no contada a ojo.
 
 | Comando | Qué hace | Estado esperado |
 | --- | --- | --- |
-| `npm run test:lua` | intérprete (walk-AST) contra Lua 5.4 oficial | 287 casos: 281 ✓, **6 skip** con motivo documentado |
-| `npm run test:js` | los mismos casos traducidos a JS | **280/280**, y **7 rechazos declarados** con `refuse` |
+| `npm run test:lua` | intérprete (walk-AST) contra Lua 5.4 oficial | 286 casos: 284 ✓, **2 skip** con motivo explícito |
+| `npm run test:js` | los mismos casos traducidos a JS | **279/279**, y **7 rechazos declarados** con `refuse` |
 | `npm run test:lua-runner` | ejecutor Node: archivos, args, carga dinámica, `require` y VFS por rutas | **18/18** |
 | `npm run test:fuzz-lua` | corpus Lua 5.4 contra walk-AST y emisor | **100/100**, 12–13 por 8 familias; seed `0x5E1570A5` |
 | `npm run test:vfs` | fuentes sync/async, HTTP bajo demanda, consola y userdata en ambos motores | verde |
@@ -102,7 +102,7 @@ una está declarada en el caso, no contada a ojo.
   zonas y notas del guqin). **Si añades un sitio más dependiente de JS, actualiza esa lista
   o `check-lua` falla.**
 - El paquete es **un archivo** (21 módulos enlazados); topes `212_000` bytes crudos y `55_173`
-  gzip con `node:zlib` nivel 9 en build y `check-lua.mjs` (medición actual: 211 300 / 55 089).
+  gzip con `node:zlib` nivel 9 en build y `check-lua.mjs` (medición actual: 209 280 / 54 675).
   Ambos caminos deben coincidir exactamente. El build verifica
   las cabeceras completas antes de compactar, conserva un manifiesto de IDs ordenados y compara
   huellas de tokens; el minificador también compara ejecución en `vm`. No elevar los topes como

@@ -57,14 +57,14 @@ const results = [];
 let failures = 0;
 
 /**
- * `skip` reserva los casos cuya salida no es una comparación útil del walk-AST:
- * límites de profundidad/pasos, celdas reentradas, comprobaciones del emisor o
- * errores de compilación que se verifican en la suite JS. El motivo concreto
- * está junto a cada caso; `node scripts/test-js.mjs` ejecuta todos.
+ * `skip` reserva casos del traductor que no son una comparación útil del
+ * walk-AST. Cada exclusión debe indicar el motivo; `node scripts/test-js.mjs`
+ * ejecuta también esos casos compilados.
  */
 for (const c of selected) {
   if (c.skip) {
-    results.push({ name: c.name, status: "skip", detail: "exclusión documentada del walk-AST", source: c.source });
+    if (typeof c.skip !== "string") throw new Error(`la exclusión «${c.name}» debe explicar su motivo`);
+    results.push({ name: c.name, status: "skip", detail: c.skip, source: c.source });
     continue;
   }
   const ours = runOurs(c.source);

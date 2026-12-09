@@ -1,10 +1,10 @@
 /**
  * Minificador de JavaScript sobre el lexer de `src/jsLexer.ts`.
  *
- * Acorta sólo variables y parámetros locales mediante los símbolos del parser
- * de TypeScript. No cambia propiedades, nombres exportados ni bindings de
- * módulo. El resto del recorte es **demostrablemente** redundante y conserva
- * la estructura de tokens.
+ * Acorta bindings locales (incluidas declaraciones de función y clase) y
+ * parámetros mediante los símbolos del parser de TypeScript. No cambia
+ * propiedades ni nombres exportados. El resto del recorte es
+ * **demostrablemente** redundante y conserva la estructura de tokens.
  *
  * Reglas, cada una con el contraejemplo que la justifica:
  *
@@ -144,6 +144,33 @@ export function renombrarLocales(codigo) {
   const groups = new Map();
   const symbols = new Map();
   let dynamicScope = false;
+  const exportedSymbols = new Set();
+  const esModuloIife = (funcion) => {
+    const parens = funcion.parent;
+    if (!parens || !ts.isParenthesizedExpression(parens)) return false;
+    const llamada = parens.parent;
+    if (!llamada || !ts.isCallExpression(llamada) || llamada.expression !== parens) return false;
+    const declaracion = llamada.parent;
+    return !!declaracion && ts.isVariableDeclaration(declaracion) && declaracion.initializer === llamada &&
+      ts.isIdentifier(declaracion.name) && declaracion.name.text.startsWith("mod_");
+  };
+  const collectExports = (node) => {
+    if (ts.isReturnStatement(node) && node.expression && ts.isObjectLiteralExpression(node.expression)) {
+      const funcion = node.parent?.parent;
+      if (funcion && ts.isFunctionExpression(funcion) && esModuloIife(funcion)) {
+        for (const propiedad of node.expression.properties) {
+          const symbol = ts.isShorthandPropertyAssignment(propiedad)
+            ? checker.getShorthandAssignmentValueSymbol(propiedad)
+            : ts.isPropertyAssignment(propiedad) && ts.isIdentifier(propiedad.initializer)
+              ? checker.getSymbolAtLocation(propiedad.initializer)
+              : undefined;
+          if (symbol) exportedSymbols.add(symbol);
+        }
+      }
+    }
+    ts.forEachChild(node, collectExports);
+  };
+  collectExports(source);
   const enclosingFunction = (node) => {
     for (let p = node; p && p !== source; p = p.parent) {
       if (ts.isFunctionLike(p)) return p;
@@ -153,7 +180,7 @@ export function renombrarLocales(codigo) {
   const bind = (name, scope) => {
     if (ts.isIdentifier(name)) {
       const symbol = checker.getSymbolAtLocation(name);
-      if (!symbol || !scope) return;
+      if (!symbol || !scope || exportedSymbols.has(symbol)) return;
       symbols.set(symbol, { name: name.text, scope, pos: name.getStart(source) });
       let group = groups.get(scope);
       if (!group) groups.set(scope, group = new Map());
@@ -168,6 +195,10 @@ export function renombrarLocales(codigo) {
     )) dynamicScope = true;
     if (ts.isIdentifier(node)) names.add(node.text);
     if (ts.isVariableDeclaration(node) || ts.isParameter(node)) {
+      bind(node.name, enclosingFunction(node.parent));
+    } else if (ts.isFunctionDeclaration(node) && node.name) {
+      bind(node.name, enclosingFunction(node.parent));
+    } else if (ts.isClassDeclaration(node) && node.name) {
       bind(node.name, enclosingFunction(node.parent));
     }
     ts.forEachChild(node, collect);

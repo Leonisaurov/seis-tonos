@@ -188,7 +188,7 @@ las cabeceras completas antes de compactar; el paquete conserva un manifiesto de
 IDs en orden, `check-lua` lo contrasta y el build verifica la huella de tokens. Se niega si
 un `import` no resuelve, si se exporta algo que no existe, si aparece una forma
 que no maneja (`import * as`, `export default`) o si hay círculos: no enlaza a
-medias. El paquete medido es 211 300 bytes crudos / 55 089 bytes gzip (`node:zlib`, nivel 9);
+medias. El paquete medido es 209 280 bytes crudos / 54 675 bytes gzip (`node:zlib`, nivel 9);
 los topes son 212 000 y 55 173 bytes.
 
 ## Empezar
@@ -250,10 +250,10 @@ npm run site:js    # con el Lua traducido
 ## Probar
 
 ```bash
-npm run test:lua   # 287 casos contra Lua 5.4: 281 correctos y 6 omitidos documentados
+npm run test:lua   # 286 casos contra Lua 5.4: 284 correctos y 2 límites del walk-AST
 npm run test:lua-runner # ejecutor Node: entorno opt-in, argumentos, E/S, carga dinámica y VFS por rutas (18/18)
 npm run test:fuzz-lua   # 100 programas Lua, salida idéntica en Lua 5.4, walk-AST y emisor
-npm run test:js    # 280 traducciones idénticas y 7 rechazos declarados
+npm run test:js    # 279 traducciones idénticas y 7 rechazos declarados
 npm run test:vfs   # fuentes sync/async, HTTP bajo demanda, consola y userdata
 npm run test:dom   # DOM, cierres cancelables y callbacks/timers (29/29)
 npm run test:jsrt  # el prelude `J`: los mismos programas, en Node y en Lua

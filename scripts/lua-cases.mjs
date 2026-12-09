@@ -218,11 +218,9 @@ línea 2]], [==[con ]] dentro]==])`),
   // La función asignada a `__index` puede ceder, aunque se encuentre a través
   // de una tabla intermedia; el walk-AST también contrasta esa ruta.
   t("procedencia cedente en __index", `local function prod() coroutine.yield(1) return 2 end local mt = {__index = prod} local co = coroutine.create(function() return mt.x end) print(coroutine.resume(co))`),
-  // El emisor no conoce la función que llega como parámetro: este caso solo
-  // comprueba que no rechace el chunk por una procedencia incierta.
-  t("procedencia incierta en __index", `local function hace(m, f) m.__index = f end local co = coroutine.create(function() coroutine.yield(1) end) print(type(co))`, {
-    skip: true,
-  }),
+  // El emisor no conoce la función que llega como parámetro. El chunk no invoca
+  // `__index`; `test-js` comprueba que se traduzca sin rechazo por esa duda.
+  t("helper con __index por parámetro no invocado", `local function hace(m, f) m.__index = f end local co = coroutine.create(function() coroutine.yield(1) end) print(type(co))`),
   // Una metatabla sin nada cedente sigue saliendo synchronic: el analisis no la
   // marca solo por ver un metametodo.
   t("metatabla sin yield se traduce", `local base = {x = 1} local mt = {__index = base, __tostring = function() return "tabla" end} local t = setmetatable({}, mt) print(t.x, tostring(t)) local function gen() coroutine.yield("g") end local co = coroutine.create(gen) print(coroutine.resume(co))`),
@@ -386,10 +384,6 @@ print(ok)`),
   t("pairs tras rellenar hueco", `local t={} t[3]="c" t[1]="a" t[2]="b" local n=0 for k in pairs(t) do n=n+1 end print(n, #t)`),
   t("string con ceros", `local s="a\\0b" print(#s, string.byte(s,2))`),
 
-  // ------------------------------------------------------------ el propio sitio
-  // Placeholder de la comprobación de HTML, no un programa Lua de la página.
-  t("sitio: render sin script", `local I = nil`, { skip: true }),
-
   // ------------------------------------------- tonumber no se equivoca
   /*
     `tonumber` era de las que protestan: con `nil` daba un error de argumento
@@ -411,25 +405,25 @@ print(ok)`),
   }),
 
   // ------------------------------------------- límites del walk-AST
-  /*
-    Los casos que siguen marcados con `skip` se reservan al traductor porque
-    superan la profundidad/presupuesto del walk-AST o prueban una diferencia de
-    compilación. Los casos pequeños de lectura `<const>`, `repeat`, tablas y
-    metamétodos sí se comparan también en `test-lua.mjs`.
-  */
-  t("recursión honda (compilado)", `local function f(k) if k==0 then return 0 end return 1+f(k-1) end print(f(1200))`, { skip: true }),
-  t("bucle de tres millones (compilado)", `local s = 0 for i = 1, 3000000 do s = s + i end print(s)`, { skip: true }),
+  /* Los casos `skip` de esta sección son pruebas de profundidad o rendimiento
+     que se reservan al traductor; cada uno explica el motivo en sus metadatos. */
+  t("recursión honda (compilado)", `local function f(k) if k==0 then return 0 end return 1+f(k-1) end print(f(1200))`, {
+    skip: "1200 llamadas exceden el límite de pila del walk-AST; el emisor prueba esta profundidad",
+  }),
+  t("bucle de tres millones (compilado)", `local s = 0 for i = 1, 3000000 do s = s + i end print(s)`, {
+    skip: "prueba de rendimiento del emisor; el walk-AST no ejecuta tres millones de iteraciones",
+  }),
   t("<const> se lee (compilado)", `local x <const> = 1 print(x + 1, x * 2)`),
   // Escribir un <const> es error de *compilación* en Lua 5.4, así que la
   // referencia ni llega a correr: se compara con lo que debe decir el código
-  // traducido, que lo comprueba al ejecutar la sentencia.
+  // traducido. El walk-AST comprueba por separado su error de ejecución.
   t("<const> no se escribe (compilado)", `local x <const> = 1 print(pcall(function() x = 2 end))`, {
-    skip: true,
+    expect: /^false\tstdin:1: attempt to modify a const variable 'x'\n$/,
     expectJs: /false\s+\S*:1: attempt to modify a const variable 'x'/,
   }),
   t("repeat desugurado (compilado)", `local i = 0 repeat local j = i i = i + 1 until j >= 3 print(i, j)`),
   t("cadenas como tabla (compilado)", `local t = {} for i = 1, 200 do t[i] = string.rep("a", 3) end print(#t, #t[200])`),
-  t("mutuos (compilado)", `local par, impar function par(n) if n == 0 then return true end return impar(n-1) end function impar(n) if n == 0 then return false end return par(n-1) end print(par(501), impar(501))`, { skip: true }),
+  t("mutuos", `local par, impar function par(n) if n == 0 then return true end return impar(n-1) end function impar(n) if n == 0 then return false end return par(n-1) end print(par(298), impar(298))`),
   t("tabla con metamétodo __index (compilado)", `local base = {x=1} local t = setmetatable({}, {__index=base}) print(t.x, t.y)`),
   t("pila propia de Lua (compilado)", `local t = {} for i = 1, 4000 do t[i] = i end local s = 0 for _, v in ipairs(t) do s = s + v end print(s)`),
 

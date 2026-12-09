@@ -311,6 +311,47 @@ try {
     "el minificador alteró ASI entre async y function",
   );
   comparaVM(
+    "(()=>{function unaFuncionLocalConNombreMuyLargo(n){if(n===0)return 0;return n+unaFuncionLocalConNombreMuyLargo(n-1)} globalThis.__funcionLocalMangleada=unaFuncionLocalConNombreMuyLargo(4)})()",
+    "__funcionLocalMangleada",
+    10,
+    "el minificador cambió la resolución recursiva de una declaración de función local",
+  );
+  comparaVM(
+    "(()=>{class UnaClaseLocalConNombreMuyLargo{constructor(){this.valor=42} valorDeInstancia(){return this.valor}} const instancia=new UnaClaseLocalConNombreMuyLargo(); globalThis.__claseLocalMangleada=[instancia instanceof UnaClaseLocalConNombreMuyLargo,instancia.valorDeInstancia()]})()",
+    "__claseLocalMangleada",
+    [true, 42],
+    "el minificador cambió la identidad de una declaración de clase local",
+  );
+  const bundleConExports = bundle({
+    modules: new Map([
+      ["rt/luaHost.js", [
+        "export function FuncionExportadaConNombreLargo() {}",
+        "class ClaseInternaConNombreLargo {}",
+        "export { ClaseInternaConNombreLargo as ClaseExportadaConNombreLargo };",
+      ].join("\n")],
+      ["page.js", [
+        'import { FuncionExportadaConNombreLargo, ClaseExportadaConNombreLargo } from "./rt/luaHost.js";',
+        "globalThis.__nombresExportados = [FuncionExportadaConNombreLargo.name, ClaseExportadaConNombreLargo.name];",
+      ].join("\n")],
+    ]),
+    entry: "page.js",
+    banner: banner(2),
+    recorta: (cuerpo) => minificar(cuerpo),
+  });
+  const bundleExportado = minificarEnlazado(
+    renombrarLocales(bundleConExports.code),
+    bundleConExports.order.map((id) => ({ original: header(id) })),
+    compactManifest(bundleConExports.order),
+  );
+  const contextoExportado = {};
+  vm.runInNewContext(bundleExportado, contextoExportado, { timeout: 1000 });
+  if (JSON.stringify(contextoExportado.__nombresExportados) !== JSON.stringify([
+    "FuncionExportadaConNombreLargo",
+    "ClaseInternaConNombreLargo",
+  ])) {
+    die("el minificador cambió el nombre observable de una función o clase exportada");
+  }
+  comparaVM(
     "globalThis.async=10; const f=async\nx=>x; globalThis.__asyncFlecha=typeof f;",
     "__asyncFlecha",
     "number",
