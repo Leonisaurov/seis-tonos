@@ -119,7 +119,7 @@ const wavs = fs.readdirSync(path.join(out, "audio")).filter((f) => f.endsWith(".
 for (const [archivo, doc] of paginas) {
   const scripts = (doc.match(/<script/gi) || []).length;
   console.log(
-    `  ${archivo.padEnd(14)} ${String(doc.length).padStart(7)} bytes · ${scripts} <script> · ` +
+    `  ${archivo.padEnd(14)} ${String(Buffer.byteLength(doc)).padStart(7)} bytes · ${scripts} <script> · ` +
       `${(doc.match(/<audio|<iframe/g) || []).length} reproductores`,
   );
 }

@@ -27,6 +27,7 @@ Completar los pendientes del runtime Lua, la CI, el margen del bundle y la publi
 ## Archivos y decisiones
 
 - Cambio de minificador y regresiones: `scripts/minify.mjs`, `scripts/build-client.mjs`.
+- `scripts/build-site.mjs` reporta bytes UTF-8 reales mediante `Buffer.byteLength`, no unidades UTF-16 de `String.length`; tras `site:js`, los tamaños locales coinciden con las tres páginas públicas.
 - Cobertura diferencial y documentación: `scripts/lua-cases.mjs`, `scripts/test-lua.mjs`, `AUDITORIA.md`, `AGENTS.md`, `README.md`, `MEJORAS.md`.
 - Se conserva la meta de optimización aspiracional de 200 000 bytes como no alcanzada; no elevar topes ni añadir capacidades/Worker sin evidencia.
 - Hay modificaciones preexistentes en `.junie/plans/lua-runtime-expansion.md` y el archivo no rastreado `.junie/plans/lua-async-coroutines.md`. No se tocaron ni se deben incluir en el commit; el plan actualizado contiene una métrica anterior (208 665/54 607), mientras que el build verificado actual es 209 280/54 675.
