@@ -12,7 +12,7 @@
   "scripts": {
     "dev": "node scripts/build-client.mjs && node scripts/build-site.mjs --js && node scripts/serve.mjs",
     "serve": "node scripts/serve.mjs",
-    "check": "node scripts/build-client.mjs && node scripts/test-lua.mjs && node scripts/test-js.mjs && node scripts/test-vfs.mjs && node scripts/test-jsrt.mjs && node scripts/test-j2l.mjs && node scripts/test-dom.mjs && node scripts/test-lua-runner.mjs && node scripts/fuzz-lua.mjs && node scripts/check-lua.mjs",
+    "check": "node scripts/build-client.mjs && node scripts/test-lua.mjs && node scripts/test-js.mjs && node scripts/test-vfs.mjs && node scripts/test-jsrt.mjs && node scripts/test-j2l.mjs && node scripts/test-j2l-host.mjs && node scripts/test-dom.mjs && node scripts/test-lua-runner.mjs && node scripts/fuzz-lua.mjs && node scripts/check-lua.mjs",
     "check:rapida": "node scripts/check-lua.mjs",
     "native:build": "node scripts/build-native-lua.mjs",
     "native:package": "node scripts/build-native-package.mjs",
@@ -40,6 +40,7 @@
     "publish:static": "node scripts/publish-pages.mjs --static",
     "build": "node scripts/build-audio.mjs --si-faltan && node scripts/build-client.mjs && node scripts/check-lua.mjs && node scripts/build-site.mjs --js",
     "test:j2l": "node scripts/test-j2l.mjs",
+    "test:j2l-host": "node scripts/test-j2l-host.mjs",
     "test:jsrt": "node scripts/test-jsrt.mjs",
     "og": "node scripts/build-og.mjs",
     "check-qin": "node scripts/check-qin.mjs",

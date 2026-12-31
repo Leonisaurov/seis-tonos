@@ -3,7 +3,7 @@
 -- ================================================================================
 -- La coroutine guarda la continuación; la cola FIFO decide el orden de las
 -- reacciones. El traductor invoca drainMicrotasks al finalizar el script.
--- No se simulan temporizadores, red ni un event loop del navegador/Node.
+-- Host opcional: cada reacción usa la cola real del anfitrión, nunca polling.
 ;(function()
   assert(type(J) == "table", "primero carga lua/jsrt.lua")
   if J.asincrona ~= nil then return end
@@ -12,11 +12,46 @@
   local pendientesNoManejados = {}
   local cola, primero, ultimo = {}, 1, 0
   local drenando = false
+  local host, cerrado, jobsHost, finPendiente = nil, false, 0, false
+  local timers, requests = {}, {}
+  local checkpointId
+  J.nativeQueueMicrotask = rawget(_G, "queueMicrotask")
+  local function reportar(err)
+    if host and host.reportError then host.reportError(err) else error(err, 0) end
+  end
+  local function checkpointHost()
+    finPendiente = false
+    checkpointId = nil
+    jobsHost = 0
+    local pendientes = pendientesNoManejados
+    pendientesNoManejados = {}
+    for p in pairs(pendientes) do
+      if not estados[p].manejada then reportar("Unhandled promise rejection: " .. J.str(estados[p].valor)) end
+    end
+  end
+  local function pedirCheckpoint()
+    if finPendiente or cerrado then return end
+    finPendiente = true
+    checkpointId = host.afterCheckpoint(function()
+      if not cerrado then checkpointHost() end
+    end)
+  end
   local marcaEspera = {}
   local metodos = {}
   local meta = { __index = metodos, __name = "Promise" }
 
   local function enCola(f)
+    if host then
+      if cerrado then return end
+      host.enqueue(function()
+        if cerrado then return end
+        jobsHost = jobsHost + 1
+        if jobsHost > 100000 then error("presupuesto de microtareas JavaScript excedido", 0) end
+        f()
+      end)
+      pedirCheckpoint()
+      return
+    end
     ultimo = ultimo + 1
     cola[ultimo] = f
   end
@@ -40,7 +75,10 @@
     if s.tipo ~= "pending" then return end
     s.tipo = exito and "fulfilled" or "rejected"
     s.valor = valor
-    if not exito and not s.manejada then pendientesNoManejados[p] = true end
+    if not exito and not s.manejada then
+      pendientesNoManejados[p] = true
+      if host then pedirCheckpoint() end
+    end
     local rs = s.reacciones
     s.reacciones = {}
     for i = 1, #rs do reaccion(rs[i], exito, valor) end
@@ -234,9 +272,110 @@
     enCola(f)
     return nil
   end
-  _G.queueMicrotask = J.queueMicrotask
+  if J.nativeQueueMicrotask == nil then _G.queueMicrotask = J.queueMicrotask end
+
+  -- Host contract: enqueue(fn) is FIFO; afterCheckpoint(fn) runs after the
+  -- host's current microtask checkpoint; timer/clear and request are asynchronous.
+  -- request(url,options,settle) returns a cancellable handle; settle(ok,result)
+  -- is called once by the host with a buffered response or error reason.
+  function J.installAsyncHost(adapter)
+    assert(not host and not cerrado and primero > ultimo, "host async debe instalarse una sola vez antes del programa")
+    assert(type(adapter) == "table")
+    for _, key in ipairs({"enqueue", "afterCheckpoint", "timer", "clear", "request", "cancelRequest"}) do
+      assert(type(adapter[key]) == "function", "host async sin " .. key)
+    end
+    host = adapter
+  end
+  function J.asyncHostInstalled() return host ~= nil and not cerrado end
+  function J.disposeAsyncHost()
+    if not host or cerrado then return end
+    cerrado = true
+    if checkpointId ~= nil and host.cancelCheckpoint then host.cancelCheckpoint(checkpointId) end
+    for id in pairs(timers) do host.clear(id) end
+    for id in pairs(requests) do host.cancelRequest(id) end
+    timers, requests, pendientesNoManejados = {}, {}, {}
+  end
+  local function necesitaHost()
+    if not J.asyncHostInstalled() then error("host async no instalado o cerrado", 0) end
+  end
+  local function timer(repite, callback, delay, ...)
+    necesitaHost()
+    if type(callback) ~= "function" then return J._lanzaTypeError("timer callback must be a function") end
+    local args = table.pack(...)
+    local ms = J.num(delay)
+    if ms ~= ms or ms < 0 then ms = 0 end
+    if ms > 2147483647 then ms = 0 end
+    ms = math.floor(ms)
+    local id
+    id = host.timer(function()
+      if cerrado or not timers[id] then return end
+      if not repite then timers[id] = nil end
+      local ok, err = pcall(callback, table.unpack(args, 1, args.n))
+      if not ok then reportar(J.errorAJS(err)) end
+    end, ms, repite)
+    timers[id] = true
+    return id
+  end
+  local function clear(id)
+    necesitaHost()
+    if id ~= nil and timers[id] then timers[id] = nil; host.clear(id) end
+  end
+  local function response(raw)
+    local r = J.obj("status", raw.status, "ok", raw.ok, "url", raw.url, "bodyUsed", false)
+    local function consumir(decoder)
+      local p = nueva()
+      if r.bodyUsed then
+        local _, err = pcall(J._lanzaTypeError, "body has already been consumed")
+        terminar(p, false, err)
+      else
+        r.bodyUsed = true
+        local ok, value = pcall(decoder, raw.body)
+        if ok then resolve(p, value) else terminar(p, false, J.errorAJS(value)) end
+      end
+      return p
+    end
+    r.text = J.sinReceptor(function() return consumir(function(x) return x end) end)
+    r.json = J.sinReceptor(function() return consumir(J.JSON.parse) end)
+    return r
+  end
+  local function request(url, options)
+    necesitaHost()
+    local p = nueva()
+    if type(url) ~= "string" then
+      local _, err = pcall(J._lanzaTypeError, "fetch bridge requires URL string")
+      terminar(p, false, err); return p
+    end
+    local id, hecho = nil, false
+    local function settle(ok, raw)
+      if hecho or cerrado then return end
+      hecho = true
+      if id ~= nil then requests[id] = nil end
+      if ok then
+        local convertido, result = pcall(response, raw)
+        if convertido then resolve(p, result) else terminar(p, false, J.errorAJS(result)) end
+      else
+        local _, err = pcall(J._lanzaTypeError, tostring(raw))
+        terminar(p, false, err)
+      end
+    end
+    local ok, handle = pcall(host.request, J.str(url), options, settle)
+    if not ok then settle(false, handle)
+    else
+      id = handle
+      if not hecho and id ~= nil then requests[id] = true end
+    end
+    return p
+  end
+  J.host = {
+    setTimeout = J.sinReceptor(function(...) return timer(false, ...) end),
+    setInterval = J.sinReceptor(function(...) return timer(true, ...) end),
+    clearTimeout = J.sinReceptor(clear),
+    clearInterval = J.sinReceptor(clear),
+    fetch = J.sinReceptor(request),
+  }
 
   function J.drainMicrotasks()
+    if host then return end
     if drenando then error("checkpoint de microtareas reentrante", 0) end
     drenando = true
     local ok, err = pcall(function()

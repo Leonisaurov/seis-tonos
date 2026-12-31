@@ -89,6 +89,8 @@ export interface OpcionesTraduccion {
   prelude?: string | null;
   /** Extensión lua/jsrt-async.lua, necesaria sólo cuando el resultado usa promesas. */
   preludeAsync?: string | null;
+  /** Permit the explicitly installed async host adapter for timers and buffered fetch. */
+  hostAsync?: boolean;
 }
 
 export interface Resultado {
@@ -96,20 +98,23 @@ export interface Resultado {
   renombrados: Array<{ de: string; a: string }>;
   lineas: number;
   requiereAsync: boolean;
+  requiereHostAsync: boolean;
 }
 
 export function traducir(programa: JProgram, opciones: OpcionesTraduccion = {}): Resultado {
   const t = new Traductor();
+  t.permiteHostAsync = opciones.hostAsync === true;
   t.registrarMarcas(marcarAmbitos(programa.body, t.globales));
   t.prohibidoPrimeraPasada(programa.body);
   t.registrarNombres(programa.body);
   if (t.usaMicrotareas) t.linea('if type(J) ~= "table" or type(J.asincrona) ~= "function" then error("este programa requiere lua/jsrt.lua y lua/jsrt-async.lua", 0) end;');
+  if (t.usaHostAsync) t.linea('if not J.asyncHostInstalled() then error("este programa requiere instalar un host async", 0) end;');
   t.sentencias(programa.body);
   if (t.usaMicrotareas) t.linea("J.drainMicrotasks();");
   const cuerpo = t.lineas.join("\n").replace(/\n{3,}/g, "\n\n") + "\n";
   const prefijos = [opciones.prelude, t.usaMicrotareas ? opciones.preludeAsync : null].filter((p): p is string => !!p);
   const lua = [...prefijos, cuerpo].join("\n\n");
-  return { lua, renombrados: t.renombrados, lineas: lua.split("\n").length, requiereAsync: t.usaMicrotareas };
+  return { lua, renombrados: t.renombrados, lineas: lua.split("\n").length, requiereAsync: t.usaMicrotareas, requiereHostAsync: t.usaHostAsync };
 }
 
 class Traductor {
@@ -117,6 +122,8 @@ class Traductor {
   nivel = 0;
   renombrados: Array<{ de: string; a: string }> = [];
   usaMicrotareas = false;
+  usaHostAsync = false;
+  permiteHostAsync = false;
   globales = new Set<object>();
   private renombre = new Map<string, string>();
   /**
@@ -263,11 +270,16 @@ class Traductor {
       }
       if (o.k === "call") {
         const c = o.callee as JExpr;
-        if (c.k === "name" && this.marcasAmbito.get(c) === "noDeclerada" && ["setTimeout", "setInterval", "setImmediate", "requestAnimationFrame", "fetch"].includes(c.name)) {
+        if (c.k === "name" && this.marcasAmbito.get(c) === "noDeclerada" && ["setImmediate", "requestAnimationFrame"].includes(c.name)) {
           throw new TraductorError(`${c.name}: las operaciones asíncronas de host necesitan un event loop externo`, linea);
         }
       }
       if (o.k === "forof" && o.await) throw new TraductorError("`for await`: iteradores asíncronos todavía no soportados", linea);
+      if (o.k === "name" && this.globales.has(o) && ["setTimeout", "setInterval", "clearTimeout", "clearInterval", "fetch"].includes(o.name)) {
+        if (!this.permiteHostAsync) throw new TraductorError(`${o.name}: las operaciones asíncronas de host necesitan un event loop externo`, linea);
+        this.usaHostAsync = true;
+        this.usaMicrotareas = true;
+      }
       if (o.k === "name" && this.globales.has(o) && (o.name === "Promise" || o.name === "queueMicrotask")) this.usaMicrotareas = true;
       if (o.k === "obj") {
         for (const pr of o.props as Array<{ kind: string; modo?: string }>) {
@@ -541,6 +553,8 @@ class Traductor {
         : `${e.name} is not defined`;
       return `J.referencia(${this.cadenaLua(msg)})`;
     }
+    if (this.globales.has(e) && e.name === "queueMicrotask") return "J.queueMicrotask";
+        if (this.globales.has(e) && ["setTimeout", "setInterval", "clearTimeout", "clearInterval", "fetch"].includes(e.name)) return `J.host.${e.name}`;
     return this.nombreDe(e.name);
   }
 
@@ -955,7 +969,21 @@ class Traductor {
         const nombre = this.nombreDe(d.id.name);
         this.usados.add(nombre);
         const valor = d.init ? this.conNombre(d.init, d.id.name) : "nil";
-        this.linea(`local ${nombre}${s.kind === "const" ? " <const>" : ""} = ${valor};`);
+        if (this.usaHostAsync && s.kind === "const" && d.init) {
+          const contiene = (x: unknown): boolean => {
+            if (!x || typeof x !== "object") return false;
+            const node = x as Record<string, unknown>;
+            if (node.k === "name" && node.name === (d.id as { name: string }).name) return true;
+            return Object.values(node).some(contiene);
+          };
+          if (contiene(d.init)) throw new TraductorError("captura de const en su inicializador: declare el handle con let", d.init.line);
+        }
+        // Lua does not put a local in scope until its initializer ends. Host callbacks can
+        // capture their own timer handle; a JS let binding already exists at that point.
+        if (this.usaHostAsync && s.kind === "let" && d.init) {
+          this.linea(`local ${nombre};`);
+          this.linea(`${nombre} = ${valor};`);
+        } else this.linea(`local ${nombre}${s.kind === "const" ? " <const>" : ""} = ${valor};`);
         if (d.init) this.apuntaPista(d.id.name, d.init);
         continue;
       }
@@ -1344,6 +1372,8 @@ class Traductor {
         }
         if (e.name === "NaN") return "(0 / 0)";
         if (e.name === "Infinity") return "math.huge";
+        if (this.globales.has(e) && e.name === "queueMicrotask") return "J.queueMicrotask";
+        if (this.globales.has(e) && ["setTimeout", "setInterval", "clearTimeout", "clearInterval", "fetch"].includes(e.name)) return `J.host.${e.name}`;
         return this.nombreDe(e.name);
       }
       case "this":

@@ -155,6 +155,36 @@ integración de sus callbacks con los checkpoints (por ejemplo el scheduler
 de Aurora); una coroutine por sí sola no sustituye esa integración.
 El Lua emitido conserva la dependencia del prelude `J`: carga `lua/jsrt.lua` y, sólo cuando `Resultado.requiereAsync` es true, `lua/jsrt-async.lua` antes de ejecutarlo. También puedes proporcionar ambos textos a `traducir` vía `prelude` y `preludeAsync`. La extensión se separa para conservar sin cambios el prelude síncrono y su cualificación en el intérprete AST. La extensión se carga en su propio chunk también en el intérprete AST. Los casos async de `test:j2l` comparan sus salidas con las de Node y Lua oficial, además del contrato síncrono preexistente. No concatene ambos preludios al pasarlos juntos al análisis estático de `interpServer`: su coroutine.yield puede activar un rechazo conservador en metamétodos del prelude síncrono.
 
+### Host async opcional (Aurora)
+
+`traducir(parseJs(js), { hostAsync: true })` añade `requiereHostAsync` y traduce
+`setTimeout/clearTimeout/setInterval/clearInterval` y `fetch` globales.
+Para ejecutar en Aurora Lua nativo, carga en chunks separados `lua/jsrt.lua`,
+`lua/jsrt-async.lua`, `lua/jsrt-aurora-host.lua`, invoca
+`J.installAuroraAsyncHost()` y ejecuta el código convertido. Cada trabajo
+Promise se encola en la cola real de Aurora, con callbacks independientes y
+orden FIFO; los timers están a cargo del host, no un bucle Lua. Se puede
+invocar `J.disposeAsyncHost()` para cancelar timers/requests y bloquear
+continuaciones pendientes.
+
+La red usa el fetch permitido por Aurora dentro de task.spawn/task.await,
+respetando CSP, CORS, URL virtual y límites de tamaño. Este primer puente
+acepta URL string, method/body string y pares de headers u objeto de headers;
+entrega status, ok, url, bodyUsed y text()/json() como promesas de consumo
+único. HTTP no-2xx cumple, errores de transporte rechazan. No es Fetch completo:
+Aurora actual inicia task.spawn en un timer y espera el cuerpo completo, no
+expone streaming/response headers/AbortSignal ni todos los modos de Fetch.
+No se declara equivalencia de temporización de red con QuickJS. La cola FIFO de
+reacciones es real; como Aurora no expone fin de checkpoint a Lua, el adaptador
+informa rechazos no manejados y restablece su contador en un timer posterior
+(no garantiza equivalencia de eventos unhandledrejection). El host abstracto
+`J.installAsyncHost` admite un afterCheckpoint verdadero. Los handles de timer
+capturados por su propio callback deben declararse con let o en dos pasos;
+la captura de const en su propio inicializador aún se rechaza explícitamente.
+
+`npm run test:j2l-host` prueba el contrato con red simulada determinista, no una
+red externa. El camino sin host mantiene los rechazos previos de esos globals.
+
 ### Asincronía web
 
 Las promesas JavaScript no se exponen a Lua. `task.spawn(fn, ...)` inicia una tarea gestionada y
