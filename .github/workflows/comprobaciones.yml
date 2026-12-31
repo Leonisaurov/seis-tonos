@@ -82,6 +82,11 @@ jobs:
           LUA_BIN: /usr/bin/lua5.4
         run: node scripts/test-j2l-host.mjs
 
+      - name: perfil regex finito opt-in contra V8
+        env:
+          LUA_BIN: /usr/bin/lua5.4
+        run: node scripts/test-host-regex-profile.mjs
+
       - name: smoke fuzz JS → Lua
         env:
           LUA_BIN: /usr/bin/lua5.4

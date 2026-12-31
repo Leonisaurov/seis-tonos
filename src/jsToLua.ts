@@ -42,6 +42,7 @@
  *   posición, pero el mensaje interno no es idéntico al de V8.
  */
 
+import {resolveHostRegexLiteral,type HostRegexProfile} from './hostRegexProfile.ts';
 import type { JClass, JExpr, JFn, JPat, JProgram, JStat } from "./jsParser.ts";
 import { marcarAmbitos, type Marca } from "./jsScopes.ts";
 import { textoDeLlamada } from "./jsCallText.ts";
@@ -91,6 +92,8 @@ export interface OpcionesTraduccion {
   preludeAsync?: string | null;
   /** Permit the explicitly installed async host adapter for timers and buffered fetch. */
   hostAsync?: boolean;
+  /** Only the two exact literal data operations of this explicit host profile. */
+  hostRegexProfile?: HostRegexProfile;
 }
 
 export interface Resultado {
@@ -99,22 +102,25 @@ export interface Resultado {
   lineas: number;
   requiereAsync: boolean;
   requiereHostAsync: boolean;
+  requiereHostRegex: boolean;
 }
 
 export function traducir(programa: JProgram, opciones: OpcionesTraduccion = {}): Resultado {
   const t = new Traductor();
   t.permiteHostAsync = opciones.hostAsync === true;
+  t.hostRegexProfile=opciones.hostRegexProfile;
   t.registrarMarcas(marcarAmbitos(programa.body, t.globales));
   t.prohibidoPrimeraPasada(programa.body);
   t.registrarNombres(programa.body);
   if (t.usaMicrotareas) t.linea('if type(J) ~= "table" or type(J.asincrona) ~= "function" then error("este programa requiere lua/jsrt.lua y lua/jsrt-async.lua", 0) end;');
+  if(t.usaHostRegex)t.linea('if type(J) ~= "table" or type(J.regexLiteral) ~= "function" then error("este programa requiere el host regex de perfil explícito", 0) end;');
   if (t.usaHostAsync) t.linea('if not J.asyncHostInstalled() then error("este programa requiere instalar un host async", 0) end;');
   t.sentencias(programa.body);
   if (t.usaMicrotareas) t.linea("J.drainMicrotasks();");
   const cuerpo = t.lineas.join("\n").replace(/\n{3,}/g, "\n\n") + "\n";
   const prefijos = [opciones.prelude, t.usaMicrotareas ? opciones.preludeAsync : null].filter((p): p is string => !!p);
   const lua = [...prefijos, cuerpo].join("\n\n");
-  return { lua, renombrados: t.renombrados, lineas: lua.split("\n").length, requiereAsync: t.usaMicrotareas, requiereHostAsync: t.usaHostAsync };
+  return { lua, renombrados: t.renombrados, lineas: lua.split("\n").length, requiereAsync: t.usaMicrotareas, requiereHostAsync: t.usaHostAsync, requiereHostRegex:t.usaHostRegex };
 }
 
 class Traductor {
@@ -124,6 +130,8 @@ class Traductor {
   usaMicrotareas = false;
   usaHostAsync = false;
   permiteHostAsync = false;
+  hostRegexProfile?:HostRegexProfile;
+  usaHostRegex=false;
   globales = new Set<object>();
   private renombre = new Map<string, string>();
   /**
@@ -255,7 +263,7 @@ class Traductor {
         const q = nombres[o.tag as string];
         if (q) throw new TraductorError(`no se puede traducir ${q}`, linea);
       }
-      if (o.k === "regex") throw new TraductorError("una expresión regular: los patrones de Lua no son los de JavaScript", linea);
+      if(o.k==="regex"){if(!resolveHostRegexLiteral(this.hostRegexProfile,o.src,o.flags))throw new TraductorError("una expresión regular: los patrones de Lua no son los de JavaScript",linea);this.usaHostRegex=true;}
       if (o.k === "fn") {
         if (o.generator) throw new TraductorError(o.async ? "generadores async y `yield`: todavía no soportados" : "`function*`: usa coroutine en Lua", linea);
         if (o.async) this.usaMicrotareas = true;
@@ -1466,8 +1474,9 @@ class Traductor {
         }
         throw new TraductorError(`no sé traducir \`${e.tag}\``, e.line);
       }
-      case "regex":
-        throw new TraductorError("una expresión regular", e.line);
+      case "regex": {
+        const id=resolveHostRegexLiteral(this.hostRegexProfile,e.src,e.flags);if(!id)throw new TraductorError("una expresión regular fuera del perfil",e.line);return `J.regexLiteral(${this.cadenaLua(id)})`;
+      }
       default:
         throw new TraductorError(`no sé traducir la expresión \`${(e as { k: string }).k}\``, (e as { line: number }).line ?? 0);
     }
