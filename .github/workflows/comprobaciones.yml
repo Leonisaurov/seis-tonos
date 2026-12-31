@@ -92,6 +92,11 @@ jobs:
           LUA_BIN: /usr/bin/lua5.4
         run: node scripts/test-named-function-expression.mjs
 
+      - name: mapeo reversible de identificadores JS y ámbitos
+        env:
+          LUA_BIN: /usr/bin/lua5.4
+        run: node scripts/test-mapped-identifiers.mjs
+
       - name: smoke fuzz JS → Lua
         env:
           LUA_BIN: /usr/bin/lua5.4

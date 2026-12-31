@@ -50,7 +50,7 @@ interface Ambito {
 export interface NamedFunctionReference { fn:JFn; strict:boolean }
 function hasStrictDirective(body:JStat[]){for(const s of body){if(s.k!=="expr"||s.e.k!=="str")break;if(s.e.raw==='"use strict"'||s.e.raw==="'use strict'")return true;}return false;}
 /** Asigna la marca a cada nodo de nombre que la merece. */
-export function marcarAmbitos(cuerpo: JStat[], globales?: Set<object>, named?:Map<object,NamedFunctionReference>): Map<object, Marca> {
+export function marcarAmbitos(cuerpo: JStat[], globales?: Set<object>, named?:Map<object,NamedFunctionReference>,unboundWrites?:Set<object>): Map<object, Marca> {
   const marcas = new Map<object, Marca>();
   const asignados = new Set<string>();
   recolectarAsignados(cuerpo, asignados);
@@ -87,7 +87,7 @@ export function marcarAmbitos(cuerpo: JStat[], globales?: Set<object>, named?:Ma
     marcas.set(nodo, "noDeclerada");
   };
 
-  const escribir=(nombre:string,nodo:object)=>{const where=nombreEn(nombre);if(where?.ambito.privateFunction){privateWrites.add(nombre);named?.set(nodo,{fn:where.ambito.privateFunction,strict});}else if(!where)globalWrites.add(nombre);};
+  const escribir=(nombre:string,nodo:object)=>{const where=nombreEn(nombre);if(where?.ambito.privateFunction){privateWrites.add(nombre);named?.set(nodo,{fn:where.ambito.privateFunction,strict});}else if(!where){globalWrites.add(nombre);unboundWrites?.add(nodo);}};
   const nombresDePat = (pat: JPat, out: Set<string>): void => {
     switch (pat.k) {
       case "name":
