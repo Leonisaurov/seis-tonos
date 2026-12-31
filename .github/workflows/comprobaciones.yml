@@ -102,6 +102,11 @@ jobs:
           LUA_BIN: /usr/bin/lua5.4
         run: node scripts/test-starts-with-prefix.mjs
 
+      - name: cadenas opcionales contra Node y Lua real
+        env:
+          LUA_BIN: /usr/bin/lua5.4
+        run: node scripts/test-optional-chain.mjs
+
       - name: smoke fuzz JS → Lua
         env:
           LUA_BIN: /usr/bin/lua5.4

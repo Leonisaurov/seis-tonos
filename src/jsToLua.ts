@@ -462,7 +462,7 @@ class Traductor {
       case "seq":
         return e.items.map((x) => this.sentenciaExpr(x)).join(" ");
       case "upd": {
-        const x = e.e;
+        const x = e.e;if(this.hasOptionalChain(x))throw new TraductorError("actualización de cadena opcional no incluida",e.line);
         if(this.namedReferences.has(x))return `${this.actualiza(e)};`;
         // `x++` es `ToNumber(x) + 1`: sobre `undefined` da NaN, no un error. El
         // `+` crudo de Lua revienta con nil, así que lo que no se sabe número
@@ -484,7 +484,7 @@ class Traductor {
         break;
       }
       case "assign": {
-        const t = e.target;
+        const t = e.target;if(this.hasOptionalChain(t))throw new TraductorError("asignación a cadena opcional no incluida",e.line);
         if(this.namedReferences.has(t))return `${this.asignacionExpresion(e)};`;
         if (this.opLogica(e.op)) return this.asignacionLogica(t, e.op, this.expr(e.value), false, e.value);
         if (t.k === "name") {
@@ -1385,6 +1385,7 @@ class Traductor {
   // ----------------------------------------------------- expresiones
 
   expr(e: JExpr): string {
+    if((e.k==="member"||e.k==="call")&&this.hasOptionalChain(e))return this.emitOptionalChain(e);
     switch (e.k) {
       case "num":
         return String(e.v);
@@ -1461,7 +1462,7 @@ class Traductor {
       case "call":
         return this.llamada(e);
       case "new": {
-        const c = e.callee;
+        const c = e.callee;if(this.hasOptionalChain(c))throw new TraductorError("new con cadena opcional no incluido",e.line);
         if (c.k === "name" && (c.name === "Map" || c.name === "Set" || c.name === "WeakMap")) {
           return `J.${c.name === "WeakMap" ? "map" : c.name.toLowerCase()}(${this.invoc(e.args)})`;
         }
@@ -1603,13 +1604,66 @@ class Traductor {
     return this.expr(e);
   }
 
+  // A contiguous optional chain is one evaluation, not nested Lua `and/or`
+  // expressions. Parentheses break propagation but preserve a member reference
+  // if the parenthesized result is immediately called.
+  private unparen(e:JExpr):JExpr{while(e.k==="paren")e=e.e;return e;}
+  private chainSpine(e:JExpr):Array<Extract<JExpr,{k:"member"}|{k:"call"}>>{const chain:Array<Extract<JExpr,{k:"member"}|{k:"call"}>>=[];while(e.k==="member"||e.k==="call"){chain.unshift(e);e=e.k==="member"?e.obj:e.callee;}return chain;}
+  private parenthesizedOptionalReference(e:JExpr):boolean{if(e.k!=="paren")return false;const inner=this.unparen(e);return inner.k==="member"&&this.hasOptionalChain(inner);}
+  private hasOptionalChain(e:JExpr):boolean{return this.chainSpine(e).some(n=>n.optional||n.k==="call"&&this.parenthesizedOptionalReference(n.callee));}
+  private namespace(e:JExpr):string|null{const n=this.unparen(e);return n.k==="name"&&this.globales.has(n)&&["console","Math","JSON","Object","Array","Number","String"].includes(n.name)?n.name:null;}
+  private optionalReference(e:Extract<JExpr,{k:"member"}>):string{
+    if(this.hasOptionalChain(e))return this.emitOptionalChain(e,true);
+    const r=this.nueva("or"),k=this.nueva("ok"),space=this.namespace(e.obj),obj=space?`J.${space}`:this.expr(e.obj);
+    return `(function() local ${r} = ${obj}; local ${k} = ${this.expr(e.prop)}; return J.chainMethod(${r},${k}),${r},${space?"true":"false"}; end)()`;
+  }
+  private emitOptionalChain(e:JExpr,wantReference=false):string{
+    const chain=this.chainSpine(e);const start=chain.findIndex(n=>n.optional||n.k==="call"&&this.parenthesizedOptionalReference(n.callee));
+    if(start<0)throw new TraductorError("cadena opcional no reconocida",e.line??0);
+    const first=chain[start],prefix=first.k==="member"?first.obj:first.callee,inner=this.unparen(prefix),value=this.nueva("oc");
+    const statements:string[]=[];let receiver:string|null=null,plain="false",callableTable=false;
+    if(first.k==="call"&&inner.k==="member"){
+      receiver=this.nueva("or");plain=this.nueva("op");statements.push(`local ${value},${receiver},${plain} = ${this.optionalReference(inner)};`);
+    }else{
+      const ns=this.namespace(prefix);let base=ns?`J.${ns}`:this.expr(prefix);
+      if(inner.k==="super")throw new TraductorError("cadena opcional super no incluida",e.line??0);
+      if(inner.k==="name"&&this.globales.has(inner)&&first.k==="call"){
+        const direct:Record<string,string>={Number:"J.Number",String:"J.String",Boolean:"J.t",parseInt:"J.parseInt",parseFloat:"J.parseFloat",isNaN:"J.isNaN",isFinite:"J.isFinite"};
+        if(direct[inner.name]){base=direct[inner.name];callableTable=inner.name==="Number"||inner.name==="String";}
+        else if(["Array","Map","Set","WeakMap","WeakSet","RegExp","Function","Date"].includes(inner.name))throw new TraductorError("llamada opcional a constructor global no incluida",inner.line);
+      }
+      if(inner.k==="name"&&this.globales.has(inner)&&["Map","Set","WeakMap","WeakSet","RegExp","Function"].includes(inner.name)&&first.k==="member")throw new TraductorError("cadena opcional de constructor global no incluida",inner.line);
+      statements.push(`local ${value} = ${base};`);
+    }
+    for(let i=start;i<chain.length;i++){
+      const n=chain[i];if(n.optional)statements.push(`if ${this.vacio(value)} then return nil; end;`);
+      if(n.k==="member"){
+        const r=this.nueva("or"),k=this.nueva("ok");statements.push(`local ${r} = ${value}; local ${k} = ${this.expr(n.prop)};`);
+        if(chain[i+1]?.k==="call"||wantReference&&i===chain.length-1){statements.push(`${value} = J.chainMethod(${r},${k});`);receiver=r;plain=i===start&&this.namespace(prefix)?"true":"false";}
+        else {statements.push(`${value} = ${n.computed?"J.at":"J.prop"}(${r},${k});`);receiver=null;plain="false";}
+        callableTable=false;continue;
+      }
+      // Evaluate arguments only after the nullish guard, in source order, and
+      // before checking callability (JS still evaluates arguments for a bad
+      // non-null callee). Snapshot spread iterables before later argument effects.
+      const args:string[]=[];const firstSpread=n.args.findIndex(a=>a.spread),route=firstSpread===n.args.length-1?'"final"':'"resto"';
+      for(const a of n.args){const t=this.nueva("oa");if(a.spread){const desc=this.cadenaLua(textoDeLlamada(a.e));statements.push(`local ${t} = J.arr(J.argsMulti(J.despl(${this.expr(a.e)},${desc},${route})));`);args.push(`J.despl(${t},${desc},${route})`);}else{statements.push(`local ${t} = ${this.expr(a.e)};`);args.push(t);}}
+      const invoke=firstSpread<0?args.join(","): `J.argsMulti(${args.join(",")})`,fn=this.nueva("of");
+      statements.push(`local ${fn} = ${callableTable?value:`J.llamable(${value},${this.cadenaLua(textoDeLlamada(n.callee))})`};`);
+      if(receiver){const direct=`${fn}(${invoke})`,method=`J.aplica(${fn},${receiver}${invoke?","+invoke:""})`;statements.push(plain==="true"?`${value} = ${direct};`:plain==="false"?`${value} = ${method};`:`if ${plain} then ${value} = ${direct}; else ${value} = ${method}; end;`);}
+      else statements.push(`${value} = ${fn}(${invoke});`);
+      receiver=null;plain="false";callableTable=false;
+    }
+    return `(function() ${statements.join(" ")} return ${value}${wantReference?`,${receiver??"nil"},${plain}`:""}; end)()`;
+  }
+
   acceso(e: Extract<JExpr, { k: "member" }>): string {
     const obj = this.expr(e.obj);
     const pista = this.pistaDe(e.obj);
     // Cadena opcional sobre algo que se sabe que es nada: `null?.x` no lee nada,
     // vale `undefined`. Sin este corte el acceso se iba por `J.prop` (que lanza,
     // bien para `null.x`) y la variante opcional reventaba la página.
-    if (e.optional && (pista === "?" || pista === "nil" || pista === "J.NULO")) return "nil";
+    if(e.optional) return this.emitOptionalChain(e);
     if (!e.computed && e.prop.k === "str") {
       const prop = e.prop.v;
       if (prop === "length" && (pista === "str" || pista === "arr")) {
@@ -1735,7 +1789,7 @@ class Traductor {
       return `${directo[callee.name]}(${this.invoc(e.args)})`;
     }
     // `null?.()`, `undefined?.()`: la llamada no ocurre.
-    if (e.optional && this.nadaSabida(callee)) return "nil";
+    if(e.optional) return this.emitOptionalChain(e);
     if (callee.k === "member" && !callee.computed && callee.obj.k === "name" && callee.prop.k === "str") {
       const base = callee.obj.name;
       const m = callee.prop.v;
@@ -1827,7 +1881,7 @@ class Traductor {
         // Se descarga en un local de un solo uso.
         return `(function() local _ = ${x}; return nil end)()`;
       case "delete": {
-        const t = e.e;
+        const t = e.e;if(this.hasOptionalChain(t))throw new TraductorError("delete de cadena opcional no incluido",e.line);
         if (t.k !== "member") throw new TraductorError("`delete` sólo se traduce sobre propiedades (`delete o.k`)", e.line);
         const obj = this.expr(t.obj);
         const clave = t.computed ? this.expr(t.prop) : t.prop.k === "str" ? this.cadenaLua(t.prop.v) : "nil";
@@ -1902,6 +1956,7 @@ class Traductor {
   }
 
   probablementeNumero(e: JExpr): boolean {
+    if((e.k==="member"||e.k==="call")&&this.hasOptionalChain(e))return false;
     switch (e.k) {
       case "num":
         return true;
@@ -1958,7 +2013,7 @@ class Traductor {
   }
 
   asignacionExpresion(e: Extract<JExpr, { k: "assign" }>): string {
-    const t = e.target;
+    const t = e.target;if(this.hasOptionalChain(t))throw new TraductorError("asignación a cadena opcional no incluida",e.line);
     const binding=this.namedReferences.get(t);if(binding&&t.k==="name"){
       const old=this.lecturaNombre(t),value=this.nueva("fnwrite"),fail=binding.strict?'J._lanzaTypeError("Assignment to constant variable."); ':"";
       if(this.opLogica(e.op)){const test=e.op==="||="?`not J.t(${old})`:e.op==="&&="?`J.t(${old})`:`(${old} == nil or ${old} == J.NULO)`;return `(function() if ${test} then local ${value} = ${this.expr(e.value)}; ${fail}return ${value}; end return ${old}; end)()`;}
@@ -2022,7 +2077,7 @@ class Traductor {
   }
 
   actualiza(e: Extract<JExpr, { k: "upd" }>): string {
-    const x = e.e;
+    const x = e.e;if(this.hasOptionalChain(x))throw new TraductorError("actualización de cadena opcional no incluida",e.line);
     const binding=this.namedReferences.get(x);if(binding&&x.k==="name"){const old=this.nueva("fnold"),value=this.nueva("fnnew"),fail=binding.strict?'J._lanzaTypeError("Assignment to constant variable."); ':"";return `(function() local ${old} = J.num(${this.lecturaNombre(x)}); local ${value} = ${old} ${e.op==="++"?"+":"-"} 1; ${fail}return ${e.pre?value:old}; end)()`;}
     if (x.k !== "name" && x.k !== "member") {
       throw new TraductorError("`++`/`--` sobre una expresión que no es variable ni propiedad", e.line);
@@ -2132,6 +2187,7 @@ class Traductor {
   }
 
   pistaDe(e: JExpr): Pista {
+    if((e.k==="member"||e.k==="call")&&this.hasOptionalChain(e))return "?";
     switch (e.k) {
       case "str":
       case "tmpl":
