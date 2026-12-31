@@ -1,0 +1,12 @@
+[
+"var outer=99;function make(n){var outer=n;function bump(){var delta=1;outer+=delta;return outer;}return bump;}var a=make(10),b=make(40);console.log(a(),b(),a(),b(),outer);",
+"function start(a){console.log(x,a);var x=6;var x;var a;console.log(x,a);return twice(4);function twice(n){return n*2;}}console.log(start(7));",
+"function nest(v){var result=call();function call(){return other()+v;}function other(){return 2;}return result;}console.log(nest(3));",
+"function collect(){var items=[];for(var i=0;i<3;i++){(function(id){var state=id*10;function step(){state+=1;return state;}items.push(step);})(i);}return items;}var c=collect();console.log(c[0](),c[1](),c[2](),c[0](),c[1](),c[2]());",
+"function capture(){var funcs=[];for(var key in {a:1,b:2}){funcs.push(()=>key);}return funcs;}var q=capture();console.log(q[0](),q[1]());",
+"function capture(){var funcs=[];for(var n of [1,2,3]){funcs.push(()=>n);}return funcs;}var q=capture();console.log(q[0](),q[1](),q[2]());",
+"var x=13;function call(){if(true){var x=5;}return x;}console.log(call(),x);",
+"function f(v){var v;return v;}console.log(f(14));",
+"var z=3;function f(){var z;return z;}console.log(f(),z);",
+"function mk(n){var state=n;return function next(){var delta=2;state+=delta;return state;};}var a=mk(1),b=mk(8);console.log(a(),b(),a(),b());"
+]

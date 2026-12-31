@@ -1,0 +1,8 @@
+import assert from 'node:assert/strict';import {execFileSync} from 'node:child_process';import {readFileSync} from 'node:fs';import {parseJs} from '../src/jsParser.ts';import {traducir} from '../src/jsToLua.ts';
+const lua=process.env.LUA_BIN||'/usr/bin/lua5.4',rt=readFileSync(new URL('../lua/jsrt.lua',import.meta.url),'utf8');
+const cases=JSON.parse(readFileSync(new URL('./fixtures/nebula-function-scope-cases.json',import.meta.url),'utf8'));
+for(const [index,source] of cases.entries()){const expected=execFileSync(process.execPath,['-e',source],{encoding:'utf8'});const parsed=parseJs(source),result=traducir(parsed,{hostFunctionScope:true});assert.equal(traducir(parsed).lua,traducir(parsed,{hostFunctionScope:false}).lua,'opt-in default unchanged');const actual=execFileSync(lua,['-'],{input:rt+'\n'+result.lua,encoding:'utf8'});assert.equal(actual,expected,'function scope case '+index+'\n'+result.lua);}
+assert.throws(()=>traducir(parseJs('function outer(){if(true){function nested(){}}}'),{hostFunctionScope:true}),/declaración de función dentro de bloque/);
+assert.throws(()=>traducir(parseJs('function outer(){var [x]=[1]}'),{hostFunctionScope:true}),/var desestructurado/);
+const combined=traducir(parseJs(`function make(n){var state={value:n};function step(){state.value++;return state?.value}return step;}var a=make(1),b=make(9);console.log(a(),b(),a(),b());`),{hostFunctionScope:true});assert.equal(execFileSync(lua,['-'],{input:rt+'\n'+combined.lua,encoding:'utf8'}),'2 10 3 11\n');
+console.log('HOST_FUNCTION_SCOPE_NODE_LUA_DIFFERENTIAL_OK',JSON.stringify({cases:cases.length,independentCallbacks:true,hoisting:true,forVarCapture:true,nonleakage:true,defaultUnchanged:true,optionalScope:true}));
