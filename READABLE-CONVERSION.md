@@ -126,3 +126,26 @@ BigInt arithmetic is not approximated as Lua numbers. Reverse conversion recogni
 the exact normalization and modulo shape. Ordinary safe integer code remains
 unadorned. Array index shifts are cancelled only when the emitter's arithmetic
 proof certifies the literal offset and the original expression is evaluated once.
+
+### Localized semantic helpers for larger Aurora games
+
+The explicit option `{profile:"aurora", localizedHelpers:true}` first tries
+the direct proof. For unsupported dynamic game constructs it can instead emit
+ordinary editable JavaScript statements and functions at the beginning of the
+source, with clearly marked local named semantic helpers at the end (no opaque
+H/J interpreter or whole-program wrapper). The helpers implement Lua's nil and
+truthiness, normalized Map table keys/length/iteration, simultaneous indexed
+assignment, explicit multiple-result expansion, protected calls, signed64 and
+finite-float arithmetic/text formatting, bounded loops and selected Aurora
+native DOM/event/storage/timer methods. The returned `helpers` metadata is
+nonempty only for this tier, so the consuming UI can disclose the dependency.
+
+The reverse translator authenticates the exact helper suffix, parses the actual
+edited JavaScript body (not embedded original Lua), and reconstructs native
+Lua statements. Modifying the helper definitions, arbitrary unsupported JS or
+outside-profile capabilities refuses the entire conversion. The bounded helper
+profile permits only selected patterns/formatting/host methods; random draw
+ranges/distributions are preserved but the exact unseeded RNG sequence is not
+a portable observable. Native host error text can differ between languages.
+The actual four game projects need separate real Aurora guest/browser acceptance;
+the source differential suite is not a substitute for that evidence.

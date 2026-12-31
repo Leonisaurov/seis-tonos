@@ -80,7 +80,9 @@ jobs:
       - name: conversión legible optativa, diferencial real
         env:
           LUA_BIN: /usr/bin/lua5.4
-        run: node scripts/test-readable.mjs
+        run: |
+          node scripts/test-readable.mjs
+          node scripts/test-readable-games.mjs
 
       - name: smoke fuzz JS → Lua
         env:
