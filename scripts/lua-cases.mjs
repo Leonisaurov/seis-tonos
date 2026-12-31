@@ -26,6 +26,9 @@ línea 2]], [==[con ]] dentro]==])`),
   t("escape z", `print("a\\z
       b")`),
 
+  t("mutable parameters and captured cells", `local function f(a) a=a+1; local function inc() a=a+1; return a end; return inc(),inc(),a end; print(f(4)); print(f(10))`),
+  t("mutable numeric and generic loop locals", `local captures = {}; for i=1,3 do i=i+10; captures[#captures+1]=function() i=i+1;return i end end; for k,v in ipairs({1,2}) do k=k+10;v=v+20;print(k,v) end; print(captures[1](),captures[2](),captures[3](),captures[1]())`),
+
   // ------------------------------------------------------------ control
   t("if/elseif", `local x=5 if x>10 then print("alto") elseif x>3 then print("medio") else print("bajo") end`),
   t("while con break", `local i=0 while true do i=i+1 if i>4 then break end end print(i)`),
