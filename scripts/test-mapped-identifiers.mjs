@@ -7,6 +7,7 @@ const cases=[
  ['local block and parameter shadow',`let $=1;function $all($){return $+1}{let $=4;console.log($,$all(7))}console.log($,$all($));`],
  ['mapped var function-local hoisting and no global leakage',`function f(){console.log(typeof $v);if(true){var $v=3}var $v;console.log($v)}f();console.log(typeof $v);try{console.log($v)}catch(e){console.log(e.name)}`],
  ['object shorthand and keys unchanged',`let $=5, $all=8;const obj={$,$all};console.log(Object.keys(obj).join(','),obj.$,obj['$all']);`],
+ ['astral Unicode identifier',`const 𐐀=42;const jsid1=5;console.log(𐐀,jsid1);`],
  ['Unicode identifiers and names',`let café=3,π=4;function 加(x){return x+café}console.log(加(π),加.name);`],
  ['mapped function declarations recurse and hoist',`console.log($(5));function $(n){return n===0?1:n*$(n-1)}`],
  ['mapped named function expression private identity',`let $=9;const cb=function $(){return $};console.log(cb()===cb,$,cb.name);`],

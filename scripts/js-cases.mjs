@@ -63,9 +63,8 @@ console.log(objeto.ñ);
     rechazo: /carácter inesperado/,
   },
   {
-    nombre: "rechazo de identificador astral no representable en Lua",
+    nombre: "identificador astral mapeado sin colisiones en Lua",
     js: `const 𐐀 = 42; console.log(𐐀);`,
-    rechazo: /identificador.*Lua/,
   },
   { nombre: "arreglos: métodos básicos", js: `
 const a = [3, 1, 2];
