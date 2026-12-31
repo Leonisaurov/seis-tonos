@@ -26,12 +26,15 @@ import { fileURLToPath } from "node:url";
 const raiz = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const LUA_BIN = process.env.LUA_BIN || `${process.env.HOME}/.cache/lua/lua-5.4.7/src/lua`;
 const JSRT = process.env.JSRT || path.join(raiz, "lua", "jsrt.lua");
+const JSRT_ASYNC = process.env.JSRT_ASYNC || path.join(raiz, "lua", "jsrt-async.lua");
 const mostrar = process.argv.includes("--mostrar");
 const filtro = process.argv.slice(2).find((a) => !a.startsWith("--"));
 
 const { casos } = await import(path.join(raiz, "scripts", "js-cases.mjs"));
 const { parseJs } = await import(path.join(raiz, "src", "jsParser.ts"));
 const { traducir } = await import(path.join(raiz, "src", "jsToLua.ts"));
+const { Interpreter } = await import(path.join(raiz, "src", "interpServer.ts"));
+const { fromBytes } = await import(path.join(raiz, "src", "lexer.ts"));
 
 let prelude = "";
 if (fs.existsSync(JSRT)) prelude = fs.readFileSync(JSRT, "utf8");
@@ -39,6 +42,8 @@ else console.log(`(aviso: no hay ${JSRT}; se usa el prelude de trabajo)`);
 
 const temporal = fs.mkdtempSync(path.join(os.tmpdir(), "j2l-"));
 fs.writeFileSync(path.join(temporal, "jsrt.lua"), prelude);
+const preludeAsync = fs.readFileSync(JSRT_ASYNC, "utf8");
+fs.writeFileSync(path.join(temporal, "jsrt-async.lua"), preludeAsync);
 
 function salidaNormalizada(stdout, status) {
   const salida = stdout ?? "";
@@ -81,6 +86,7 @@ if (ulps(-0, 0) !== null || ulps(-0, -0) !== 0n || ulps(1, 1 + 2 ** -52) !== 1n 
 let pasan = 0;
 let fallan = [];
 let rechazosOk = 0;
+let asyncInterpOk = 0;
 let toleradas = 0;
 const seleccionados = casos.filter((caso) => !filtro || caso.nombre.toLowerCase().includes(filtro.toLowerCase()));
 const toleranciasDeclaradas = casos.filter((caso) => caso.toleranciaULP !== undefined);
@@ -140,9 +146,30 @@ for (const caso of seleccionados) {
   fs.writeFileSync(archivoJs, caso.js);
   // El prelude se carga con dofile: si se pegase delante, su `return J` final
   // dejaría el programa traducido después del último statement del chunk.
-  fs.writeFileSync(archivoLua, `dofile(${JSON.stringify(path.join(temporal, "jsrt.lua"))})\n` + traducido.lua);
+  const extensionAsync = traducido.requiereAsync ? `dofile(${JSON.stringify(path.join(temporal, "jsrt-async.lua"))})\n` : "";
+  fs.writeFileSync(archivoLua, `dofile(${JSON.stringify(path.join(temporal, "jsrt.lua"))})\n` + extensionAsync + traducido.lua);
   const esperado = correr("node", [archivoJs]);
   const obtenido = correr(LUA_BIN, [archivoLua]);
+  // La extensión async es un chunk separado también en el intérprete AST;
+  // así su coroutine.yield no contamina el análisis de metamétodos síncronos.
+  if (traducido.requiereAsync) {
+    const I = new Interpreter();
+    I.maxSteps = 40_000_000;
+    I.maxMillis = 30_000;
+    let estado = 0, detalle = "";
+    try {
+      I.loadChunk(prelude, "jsrt.lua");
+      I.loadChunk(preludeAsync, "jsrt-async.lua");
+      I.loadChunk(traducido.lua, "case.lua");
+    } catch (error) { estado = 1; detalle = String(error?.message ?? error); }
+    const observado = salidaNormalizada(fromBytes(I.out.join("")), estado);
+    if (observado !== esperado.limpio) {
+      fallan.push([caso.nombre, `intérprete AST async: esperado ${JSON.stringify(esperado.limpio)}, obtenido ${JSON.stringify(observado)} (${detalle})`]);
+      console.log(`  ✗ ${caso.nombre}: difiere el intérprete AST async`);
+      continue;
+    }
+    asyncInterpOk++;
+  }
   if (esperado.limpio === obtenido.limpio) {
     pasan++;
     console.log(`  ✓ ${caso.nombre}`);
@@ -177,7 +204,7 @@ for (const caso of seleccionados) {
 }
 
 const textoTolerancias = toleradas === 1 ? "1 tolerancia ULP declarada" : `${toleradas} tolerancias ULP declaradas`;
-console.log(`\n${pasan}/${seleccionados.length} casos (${rechazosOk} rechazos comprobados, ${textoTolerancias})`);
+console.log(`\n${pasan}/${seleccionados.length} casos (${rechazosOk} rechazos comprobados, ${textoTolerancias}); ${asyncInterpOk} casos async también comprobados en intérprete AST`);
 if (fallan.length) {
   console.log("fallan:");
   for (const [n, motivo] of fallan) console.log(`  - ${n}: ${motivo}`);

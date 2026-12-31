@@ -87,24 +87,29 @@ interface MarcoBucle {
 export interface OpcionesTraduccion {
   /** Incluir el prelude al principio del Lua generado. */
   prelude?: string | null;
+  /** Extensión lua/jsrt-async.lua, necesaria sólo cuando el resultado usa promesas. */
+  preludeAsync?: string | null;
 }
 
 export interface Resultado {
   lua: string;
   renombrados: Array<{ de: string; a: string }>;
   lineas: number;
+  requiereAsync: boolean;
 }
 
 export function traducir(programa: JProgram, opciones: OpcionesTraduccion = {}): Resultado {
   const t = new Traductor();
-  t.registrarMarcas(marcarAmbitos(programa.body));
+  t.registrarMarcas(marcarAmbitos(programa.body, t.globales));
   t.prohibidoPrimeraPasada(programa.body);
   t.registrarNombres(programa.body);
+  if (t.usaMicrotareas) t.linea('if type(J) ~= "table" or type(J.asincrona) ~= "function" then error("este programa requiere lua/jsrt.lua y lua/jsrt-async.lua", 0) end;');
   t.sentencias(programa.body);
   if (t.usaMicrotareas) t.linea("J.drainMicrotasks();");
   const cuerpo = t.lineas.join("\n").replace(/\n{3,}/g, "\n\n") + "\n";
-  const lua = opciones.prelude ? opciones.prelude + "\n\n" + cuerpo : cuerpo;
-  return { lua, renombrados: t.renombrados, lineas: lua.split("\n").length };
+  const prefijos = [opciones.prelude, t.usaMicrotareas ? opciones.preludeAsync : null].filter((p): p is string => !!p);
+  const lua = [...prefijos, cuerpo].join("\n\n");
+  return { lua, renombrados: t.renombrados, lineas: lua.split("\n").length, requiereAsync: t.usaMicrotareas };
 }
 
 class Traductor {
@@ -112,6 +117,7 @@ class Traductor {
   nivel = 0;
   renombrados: Array<{ de: string; a: string }> = [];
   usaMicrotareas = false;
+  globales = new Set<object>();
   private renombre = new Map<string, string>();
   /**
    * Nombres que se resuelven a otra variable de Lua mientras dura un tramo de
@@ -250,7 +256,7 @@ class Traductor {
       }
       if (o.k === "member") {
         const obj = o.obj as JExpr, prop = o.prop as JExpr;
-        if (obj.k === "name" && obj.name === "Promise" && prop.k === "str" &&
+        if (obj.k === "name" && obj.name === "Promise" && this.globales.has(obj) && prop.k === "str" &&
             ["all", "allSettled", "race", "any", "withResolvers", "try"].includes(prop.v)) {
           throw new TraductorError(`Promise.${prop.v}: todavía no soportado`, linea);
         }
@@ -262,7 +268,7 @@ class Traductor {
         }
       }
       if (o.k === "forof" && o.await) throw new TraductorError("`for await`: iteradores asíncronos todavía no soportados", linea);
-      if (o.k === "name" && (o.name === "Promise" || o.name === "queueMicrotask")) this.usaMicrotareas = true;
+      if (o.k === "name" && this.globales.has(o) && (o.name === "Promise" || o.name === "queueMicrotask")) this.usaMicrotareas = true;
       if (o.k === "obj") {
         for (const pr of o.props as Array<{ kind: string; modo?: string }>) {
           if (pr.kind === "fn" && pr.modo !== "method") {

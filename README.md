@@ -153,7 +153,7 @@ a estáticos no soportados emiten un diagnóstico y los alias de estos métodos
 fallan explícitamente en el runtime. Las operaciones de host necesitan una
 integración de sus callbacks con los checkpoints (por ejemplo el scheduler
 de Aurora); una coroutine por sí sola no sustituye esa integración.
-El Lua emitido conserva la dependencia del prelude `J`.
+El Lua emitido conserva la dependencia del prelude `J`: carga `lua/jsrt.lua` y, sólo cuando `Resultado.requiereAsync` es true, `lua/jsrt-async.lua` antes de ejecutarlo. También puedes proporcionar ambos textos a `traducir` vía `prelude` y `preludeAsync`. La extensión se separa para conservar sin cambios el prelude síncrono y su cualificación en el intérprete AST. La extensión se carga en su propio chunk también en el intérprete AST. Los casos async de `test:j2l` comparan sus salidas con las de Node y Lua oficial, además del contrato síncrono preexistente. No concatene ambos preludios al pasarlos juntos al análisis estático de `interpServer`: su coroutine.yield puede activar un rechazo conservador en metamétodos del prelude síncrono.
 
 ### Asincronía web
 

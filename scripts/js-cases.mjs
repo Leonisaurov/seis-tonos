@@ -325,6 +325,7 @@ console.log(tonos.map((t) => new Contorno(t)).filter((c) => c.sube()).map((c) =>
   {"nombre":"Promise: metadatos de funciones async","js":"async function f(a,b=5,...rest){return a+b+rest.length;} console.log(f.length,f.name,String(f).startsWith(\"async function\")); f(1).then(v=>console.log(v));"},
   {"nombre":"Promise: rechazo no manejado produce fallo de proceso","js":"async function f(){throw \"error\";}f();console.log(\"sync\");"},
   {"nombre":"Promise: referencias a estáticos conservan el receptor","js":"const resolve=Promise.resolve;const reject=Promise.reject;try{resolve(4);}catch(e){console.log(e instanceof TypeError);}try{reject(\"x\");}catch(e){console.log(e instanceof TypeError);}Promise.resolve(4).then(console.log);"},
+{"nombre":"Promise: objeto local sombreado conserva semántica síncrona","js":"const Promise={all(){return 8;}};console.log(Promise.all());"},
   { nombre: "rechazo: async generator", js: `async function* f() { yield 1; }`, rechazo: /async/ },
   { nombre: "rechazo: await en función síncrona anidada", js: `async function f() { function g(){ await 1; } }`, rechazo: /await/ },
   { nombre: "rechazo: for await", js: `async function f() { for await (const v of x) {} }`, rechazo: /for await/ },
