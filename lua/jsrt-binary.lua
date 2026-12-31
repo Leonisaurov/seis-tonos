@@ -72,6 +72,14 @@ do
       if s.kind == "buffer" then return bytes(s,0,s.n) end
       return bytes(states[s.buffer],s.offset,s.size)
     end
+    -- Native readback into existing array/buffer: relative byte offset; never
+    -- writes outside a view, preserving aliasing of underlying memory.
+    function J.bufferWriteBytes(v,raw,offset)
+      if type(raw)~="string" then typeerr("binary string required") end
+      local s=state(v); local p=index(offset); local size=s.size or s.n
+      if p>size or #raw>size-p then range("binary write exceeds view") end
+      if s.kind=="buffer" then put(s,p,raw) else put(states[s.buffer],s.offset+p,raw) end
+    end
     local specs={
       Uint8Array={"I1",1,256}, Uint8ClampedArray={"I1",1,256,true},
       Int8Array={"i1",1,256}, Uint16Array={"I2",2,65536}, Int16Array={"i2",2,65536},
@@ -236,7 +244,7 @@ do
     local AB=ctor("ArrayBuffer",function(n,opts)
       if opts~=nil and opts~=J.NULO and J.prop(opts,"maxByteLength")~=nil then typeerr("resizable ArrayBuffer not supported by binary profile") end
       return buffer(index(n))
-    end
+    end)
     local DV=ctor("DataView",function(b,off,len)
       local s=state(b,"buffer"); local p=index(off)
       if p>s.n then range("DataView offset out of bounds") end
