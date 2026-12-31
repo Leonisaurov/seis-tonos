@@ -177,11 +177,29 @@ for(const [language,source,pattern] of typedFunctions){
 for(const [language,source] of [
  ["lua",'local function el(id) return document:getElementById(id) end\nel(1)'],
  ["javascript",'function el(id){return document.getElementById(id)} el(1);'],
- ["lua",'local a={1,2,3};local scene=1;local function advance()scene=scene%#a+1 end;scene=99;advance()'],
+ ["lua",'local a={1,2,3};local scene=1;local function advance()scene=scene%#a+1 end;scene="bad";advance()'],
  ["lua",'local a={1,2,3};local scene=1;local function advance()scene=scene%#a+1 end;a={1};advance()'],
  ["javascript",'const a=[1,2,3];let scene=1;const advance=()=>{scene=scene%a.length+1;};scene++;advance();'],
- ["lua",'local n=0;local function advance()n=n+1 end;advance()']
+ ["lua",'local n=0;local function advance()n="not integer" end;advance()']
 ]){
  const r=translateReadable(source,language,aurora);assert.equal(r.ok,false,JSON.stringify(r));assert.equal(r.code,null);
 }
 console.log("READABLE_FIXED_SIGNATURE_AND_CYCLIC_CAPTURE_OK",typedFunctions.length,"round trips; six invalid signature/invariant cases refused");
+
+const wideCases=[
+ 'local a={1,2,3};local scene=1;local function advance()scene=scene%#a+1 end;scene=99;advance();print(tostring(scene))',
+ 'local n=9223372036854775807\nn=n+1\nprint(tostring(n))\nprint(n%3)\nn=n-1\nprint(tostring(n))',
+ 'local n=9007199254740991\nlocal function shift(delta)n=n+delta end\nshift(1);shift(1);print(tostring(n));shift(-1);print(tostring(n))',
+ 'local n=0\nlocal function advance()n=n+1 end\nadvance();advance();print("Valor:",n)',
+ 'local values={"a","b","c"};local n=9223372036854775807;local function advance()n=n+1 end;advance();print(values[(n-1)%#values+1]);print("Count: "..n)'
+];
+for(const source of wideCases){
+ const r=translateReadable(source,"lua",aurora);assert.equal(r.ok,true,JSON.stringify(r));
+ assert.match(r.code,/BigInt(?:\.asIntN\(64|\()/);assert.equal(execute("javascript",r.code),execute("lua",source));
+ const reverse=translateReadable(r.code,"javascript",aurora);assert.equal(reverse.ok,true,JSON.stringify(reverse));
+ assert.equal(execute("lua",reverse.code),execute("lua",source));
+}
+for(const source of ['let n=0n;n=n+1n','console.log(1n)','const n=9223372036854775808n','let n=1n;n=1','const n=Number(1n)']){
+ const r=translateReadable(source,"javascript",aurora);assert.equal(r.ok,false,JSON.stringify(r));
+}
+console.log("READABLE_SIGNED_64_BIT_WRAP_DIFFERENTIAL_OK",wideCases.length,"real Node/Lua round trips; five unsafe BigInt conversions refused");

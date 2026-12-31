@@ -115,3 +115,14 @@ Canvas dimensions refine only after a top-level successful native getContext
 call, and finite constant floating expressions are supported in the Canvas
 profile. Mutating cached nodes, arbitrary captures, unknown function
 parameters and non-finite or unproved numeric expressions still refuse.
+
+For Aurora readable Lua → JS, integer captures that cannot be bounded by a
+proved invariant may be represented explicitly as signed 64-bit BigInt:
+`BigInt.asIntN(64, n + BigInt(delta))`, not lossy Number arithmetic. This
+preserves Lua integer wrap and exact values past 2^53. The direct emitter only
+accepts signed64 normalized arithmetic and positive exact modulo, explicit
+scalar text conversion and safe proven array indexing; unknown/unbounded JS
+BigInt arithmetic is not approximated as Lua numbers. Reverse conversion recognizes
+the exact normalization and modulo shape. Ordinary safe integer code remains
+unadorned. Array index shifts are cancelled only when the emitter's arithmetic
+proof certifies the literal offset and the original expression is evaluated once.
