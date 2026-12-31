@@ -77,6 +77,11 @@ jobs:
           LUA_BIN: /usr/bin/lua5.4
         run: node scripts/test-j2l.mjs
 
+      - name: conversión legible optativa, diferencial real
+        env:
+          LUA_BIN: /usr/bin/lua5.4
+        run: node scripts/test-readable.mjs
+
       - name: smoke fuzz JS → Lua
         env:
           LUA_BIN: /usr/bin/lua5.4

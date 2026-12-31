@@ -1,0 +1,117 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { translateReadable } from "../src/readable.ts";
+const lua = process.env.LUA_BIN || "lua5.4";
+const version = spawnSync(lua, ["-v"], { encoding: "utf8" });
+assert.equal(version.status, 0, "Official Lua 5.4 executable is required");
+assert.match(version.stdout+version.stderr,/Lua 5\.4\./);
+function execute(language, source) {
+  const r=language==="lua" ? spawnSync(lua,["-"],{input:source,encoding:"utf8",timeout:5000}) :
+    spawnSync(process.execPath,["--input-type=module","--eval",source],{encoding:"utf8",timeout:5000});
+  assert.equal(r.status,0,`${language} execution failed:\n${source}\n${r.stderr}${r.error??""}`);
+  return r.stdout;
+}
+const example="-- Buscaminas clásico: primera casilla segura, expansión y banderas.\nlocal rows,cols,mines = 8,8,10";
+assert.deepEqual(translateReadable(example,"lua"),{
+  ok:true,strategy:"readable",diagnostics:[],
+  code:"// Buscaminas clásico: primera casilla segura, expansión y banderas.\nlet [rows, cols, mines] = [8, 8, 10];\n"
+});
+const luaCases=[
+  example+"\nprint(rows,cols,mines)",
+  'local a,b = 10,20\na,b=b,a\nprint(a,b)',
+  'local n = 7\nlocal m = n*2-1\nprint(m, m%5)',
+  'local a = true\nlocal b = false\nif a and not b then print("sí") else print("no") end',
+  'local a = 2\nif a==2 then a=5 elseif a==3 then a=6 else a=7 end\nprint(a+1)',
+  'local a={10,20,30}\nprint(a[1],a[3],#a)',
+  'local a={rows=8, cols=8, title="Tablero"}\nprint(a.rows,a.cols,a["title"])',
+  'local a <const> = 2\nlocal function f() local n=3 return a+n end\nprint(f(),f())',
+  'for i=1,4 do\n  print(i)\nend\nfor i=4,1,-1 do print(i) end',
+  'local t={10,20,30}\nfor i=1,3 do print(t[i]) end',
+  'do\n local tmp = "hola"\n print(tmp .. "!")\nend',
+  '-- first\nlocal a = 1 -- inline\n--[[second\npart]]\nprint("literal -- not comment",a)',
+  'print("Unicode: áéí🌟", true, false)',
+  'if false then print("not printed") else print("ok") end',
+  'local a=1\nlocal b=2\nprint(a~=b, a==b, "a"<"z")',
+  'local a={1,2,3}\nlocal b={label="mine",values=a}\nprint(b.values[2])'
+];
+const jsCases=[
+  '// simple\nlet [rows, cols, mines] = [8, 8, 10]; console.log(rows,cols,mines);',
+  'let a=2, b=a+3; a+=b; console.log(a,b);',
+  'let a=2; if(a===2){a=3;} else {a=4;} console.log(a);',
+  'const yes=true, no=false; if(yes && !no){console.log("sí");}',
+  'const a=[1,2,3]; console.log(a[0],a[2],a.length);',
+  'const a={rows:8,cols:8,title:"Tablero"}; console.log(a.rows,a.cols,a["title"]);',
+  'const n=2; const f=()=>n+1; console.log(f());',
+  'const f=function(){ let n=2; n+=2; return n; }; console.log(f());',
+  'for(let i=0;i<4;i++){console.log(i);}',
+  'for(let i=4;i>0;i--){console.log(i);}',
+  'const a=[10,20,30]; for(let i=0;i<3;i++){console.log(a[i]);}',
+  '{ let t="hola"; console.log(t+"!"); }',
+  '/* first\nsecond */\nconst a=1; // inline\nconsole.log("literal // not comment"); console.log(a);',
+  'console.log("Unicode: áéí🌟"); console.log(true); console.log(false);',
+  'console.log(2!==3);console.log("a"<"z");',
+  'const a=[1,2,3];const b={label:"mine",values:a};console.log(b.values[1]);',
+  'let a=2; ++a; a--; console.log(a%2);'
+];
+let count=0;
+for (const [language,cases] of [["lua",luaCases],["javascript",jsCases]]) for(const source of cases) {
+  const r=translateReadable(source,language);
+  assert.equal(r.ok,true,`${language}: ${source}\n${JSON.stringify(r)}`);
+  assert.doesNotMatch(r.code,/(?:\bH\.(?:tick|at|list)\b|\bJ\.(?:add|aplica|at)\b|__AuroraConvertedLuaRun)/);
+  const a=execute(language,source), b=execute(language==="lua"?"javascript":"lua",r.code);
+  assert.equal(b,a,`${language}: ${source}\nconverted:\n${r.code}`);count++;
+}
+const refusalCases=[
+  ["lua","local n=9007199254740992","integer-precision"],
+  ["lua","local n=9007199254740991; n=n+1","integer-precision"],
+  ["lua","local x=1.5","integer-precision"],
+  ["lua","local a=0; if a then print(a) end","truthiness"],
+  ["lua","local x = nil","lua-expression"],
+  ["lua","local a,b=1","multi-return"],
+  ["lua","local a,b=f()","unknown-global"],
+  ["lua","local a = {1,[4]=2}","table-shape"],
+  ["lua","local a={1}; print(a[2])","index-bounds"],
+  ["lua","local a={x=1}; a.x=2","mutation"],
+  ["lua","local a={}; setmetatable(a,{})","unknown-global"],
+  ["lua","local a=1; local function f() return a end; a=2; print(f())","mutable-closure"],
+  ["lua","local function f(a) return a end","function-parameters"],
+  ["lua","local a=0; local b=-1; print(a*b)","negative-zero"],
+  ["lua","local x=2; print(x/2)","operator"],
+  ["lua","local x=-1; print(x%2)","remainder"],
+  ["lua","local x <close> = foo","to-be-closed"],
+  ["lua","local x=2; for i=1,x do print(i) end","loop-range"],
+  ["lua","local x=0; for i=1,2 do x=x+i end","loop-state"],
+  ["lua","local el=document:getElementById('x')","lua-expression"],
+  ["javascript","const x=null","js-expression"],
+  ["javascript","const x=undefined","js-expression"],
+  ["javascript","let x=0; if(x) console.log(x)","truthiness"],
+  ["javascript","const a=[1,,3]","array-holes"],
+  ["javascript","const a={__proto__:2}","prototype-metatable"],
+  ["javascript","const a=[1]; console.log(a[2])","index-bounds"],
+  ["javascript","let a=1; {let a=2;}","shadowing"],
+  ["javascript","var a=1","hoisting"],
+  ["javascript","let a=1; const f=()=>a; a=2; console.log(f())","mutable-closure"],
+  ["javascript","const f=async()=>1;","function-shape"],
+  ["javascript","const x=1n","js-expression"],
+  ["javascript","const x=9007199254740991+1","integer-precision"],
+  ["javascript","const x=-0","negative-zero"],
+  ["javascript","console.log('%s',1)","console-format"],
+  ["javascript","console.log(1 == '1')","loose-equality"],
+  ["javascript","const x=document.querySelector('#x')","unknown-call"],
+  ["javascript","const x=1; x=2","constant-write"],
+  ["javascript","let a=1; console.log(a); fetch('/api')","unknown-global"]
+];
+for (const [language,source,code] of refusalCases) {
+  const r=translateReadable(source,language);
+  assert.equal(r.ok,false,`${language}: ${source}\n${JSON.stringify(r)}`);
+  assert.equal(r.code,null);
+  assert.equal(r.diagnostics[0].code,code,`${language}: ${source}: ${JSON.stringify(r)}`);
+  assert.ok(r.diagnostics[0].line>=1);
+}
+const c=translateReadable(luaCases[11],"lua");
+assert.match(c.code,/\/\/ first/);assert.match(c.code,/\/\/ inline/);assert.match(c.code,/\/\/ second\n\/\/ part/);
+assert.equal((c.code.match(/not comment/g)||[]).length,1);
+const j=translateReadable(jsCases[12],"javascript");
+assert.match(j.code,/-- first\n-- second/);assert.match(j.code,/-- inline/);
+assert.equal((j.code.match(/not comment/g)||[]).length,1);
+console.log(`READABLE_DIFFERENTIAL_OK=${count}; REFUSALS_OK=${refusalCases.length}; exact user fixture and comment preservation OK`);
