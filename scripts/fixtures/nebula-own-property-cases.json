@@ -1,0 +1,6 @@
+[
+"const o={x:false,z:0,u:undefined,5:1}; console.log(o.hasOwnProperty('x'),o.hasOwnProperty('z'),o.hasOwnProperty('u'),o.hasOwnProperty(5),o.hasOwnProperty('absent'),o.hasOwnProperty('hasOwnProperty'));",
+"let o={a:1};o.hasOwnProperty=undefined;console.log(o.hasOwnProperty===undefined);o.hasOwnProperty=false;console.log(o.hasOwnProperty===false);o.hasOwnProperty=function(){return 17};console.log(o.hasOwnProperty('a'));",
+"let navAnchors={};navAnchors.features={id:'features'};navAnchors.contact={id:'contact'};for(var key in navAnchors){if(navAnchors.hasOwnProperty(key))console.log(key,navAnchors[key].id);}",
+"let o={};o.a=undefined;console.log(o.hasOwnProperty('a'));delete o.a;console.log(o.hasOwnProperty('a'));"
+]

@@ -107,6 +107,11 @@ jobs:
           LUA_BIN: /usr/bin/lua5.4
         run: node scripts/test-optional-chain.mjs
 
+      - name: objeto plano hasOwnProperty contra Node y Lua
+        env:
+          LUA_BIN: /usr/bin/lua5.4
+        run: node scripts/test-plain-own-property.mjs
+
       - name: smoke fuzz JS → Lua
         env:
           LUA_BIN: /usr/bin/lua5.4
