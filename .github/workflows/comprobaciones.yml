@@ -87,6 +87,11 @@ jobs:
           LUA_BIN: /usr/bin/lua5.4
         run: node scripts/test-host-regex-profile.mjs
 
+      - name: identidad léxica expresión de función con nombre
+        env:
+          LUA_BIN: /usr/bin/lua5.4
+        run: node scripts/test-named-function-expression.mjs
+
       - name: smoke fuzz JS → Lua
         env:
           LUA_BIN: /usr/bin/lua5.4

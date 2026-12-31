@@ -44,7 +44,7 @@
 
 import {resolveHostRegexLiteral,type HostRegexProfile} from './hostRegexProfile.ts';
 import type { JClass, JExpr, JFn, JPat, JProgram, JStat } from "./jsParser.ts";
-import { marcarAmbitos, type Marca } from "./jsScopes.ts";
+import { marcarAmbitos, type Marca, type NamedFunctionReference } from "./jsScopes.ts";
 import { textoDeLlamada } from "./jsCallText.ts";
 
 export class TraductorError extends Error {
@@ -109,7 +109,7 @@ export function traducir(programa: JProgram, opciones: OpcionesTraduccion = {}):
   const t = new Traductor();
   t.permiteHostAsync = opciones.hostAsync === true;
   t.hostRegexProfile=opciones.hostRegexProfile;
-  t.registrarMarcas(marcarAmbitos(programa.body, t.globales));
+  t.registrarMarcas(marcarAmbitos(programa.body, t.globales,t.namedReferences));
   t.prohibidoPrimeraPasada(programa.body);
   t.registrarNombres(programa.body);
   if (t.usaMicrotareas) t.linea('if type(J) ~= "table" or type(J.asincrona) ~= "function" then error("este programa requiere lua/jsrt.lua y lua/jsrt-async.lua", 0) end;');
@@ -133,6 +133,8 @@ class Traductor {
   hostRegexProfile?:HostRegexProfile;
   usaHostRegex=false;
   globales = new Set<object>();
+  namedReferences=new Map<object,NamedFunctionReference>();
+  private selfNames=new Map<JFn,string>();
   private renombre = new Map<string, string>();
   /**
    * Nombres que se resuelven a otra variable de Lua mientras dura un tramo de
@@ -439,6 +441,7 @@ class Traductor {
         return e.items.map((x) => this.sentenciaExpr(x)).join(" ");
       case "upd": {
         const x = e.e;
+        if(this.namedReferences.has(x))return `${this.actualiza(e)};`;
         // `x++` es `ToNumber(x) + 1`: sobre `undefined` da NaN, no un error. El
         // `+` crudo de Lua revienta con nil, así que lo que no se sabe número
         // pasa por `J.num` (`o4.n++` imprimía `NaN NaN` en Node y cortaba en Lua).
@@ -460,6 +463,7 @@ class Traductor {
       }
       case "assign": {
         const t = e.target;
+        if(this.namedReferences.has(t))return `${this.asignacionExpresion(e)};`;
         if (this.opLogica(e.op)) return this.asignacionLogica(t, e.op, this.expr(e.value), false, e.value);
         if (t.k === "name") {
           // La pista de una ASIGNACIÓN COMPUESTA no es la del valor: `o3 *= {}`
@@ -554,6 +558,7 @@ class Traductor {
    * generado leía el `nil` del `local` y seguía.
    */
   private lecturaNombre(e: Extract<JExpr, { k: "name" }>): string {
+    const privateName=this.namedReferences.get(e);if(privateName){const slot=this.selfNames.get(privateName.fn);if(!slot)throw new TraductorError("binding privada de función sin ámbito",e.line);return slot;}
     const marca = this.marcasAmbito.get(e);
     if (marca !== undefined) {
       const msg = marca === "tdz"
@@ -671,6 +676,7 @@ class Traductor {
   }
 
   private bucleForDe(s: Extract<JStat, { k: "forof" } | { k: "forin" }>, modo: "of" | "in"): void {
+    if(s.left.k==="expr"&&this.namedReferences.has(s.left.e))throw new TraductorError("asignación de bucle a nombre privado de función no incluida",s.line);
     const coleccion = this.nueva("co");
     const i = this.nueva("k");
     this.linea("do");
@@ -1120,6 +1126,8 @@ class Traductor {
    * `static ver() { return this.name }` se rechazaba con «`this` en una función
    * normal: Lua no tiene receptor implícito» aunque su `this` era la clase.
    */
+  private namedFnComoExpr(fn:JFn,esMetodo:boolean):string{const name=this.nueva("fnself");this.selfNames.set(fn,name);const value=this.fnComoExpr(fn,esMetodo);return `(function() local ${name}; ${name} = ${value}; return ${name} end)()`;}
+
   private fnComoExpr(fn: JFn, esMetodo: boolean, esEstatico = false): string {
     const antes = this.lineas;
     const nivelAntes = this.nivel;
@@ -1368,6 +1376,7 @@ class Traductor {
       case "undef":
         return "nil";
       case "name": {
+        if(this.namedReferences.has(e))return this.lecturaNombre(e);
         const marca = this.marcasAmbito.get(e);
         if (marca !== undefined) {
           // En JavaScript leer un nombre que no existe (o uno en zona muerta)
@@ -1415,7 +1424,7 @@ class Traductor {
       case "obj":
         return this.objetoLiteral(e);
       case "fn":
-        return this.fnComoExpr(e, e.method);
+        return e.name!==null&&!e.arrow&&!e.method?this.namedFnComoExpr(e,false):this.fnComoExpr(e,e.method);
       case "class":
         // El nombre de la CLASE EXPRESADA (`const b = class Named {}`) es el
         // suyo, no el de la variable: `b.name === "Named"`. Antes se pasaba
@@ -1523,7 +1532,7 @@ class Traductor {
         let n: JExpr = pr.value;
         while (n.k === "paren") n = n.e;
         if (n.k === "fn" && n.usaThis && !n.arrow) {
-          const fun = this.lineaDentro(this.fnComoExpr({ ...n, method: true }, true));
+          const fun = this.lineaDentro(n.name!==null?this.namedFnComoExpr(n,true):this.fnComoExpr({ ...n, method: true }, true));
           return nombreProp !== null && n.name === null
             ? `J.nombraFn(${fun}, ${this.cadenaLua(nombreProp)})`
             : fun;
@@ -1925,6 +1934,11 @@ class Traductor {
 
   asignacionExpresion(e: Extract<JExpr, { k: "assign" }>): string {
     const t = e.target;
+    const binding=this.namedReferences.get(t);if(binding&&t.k==="name"){
+      const old=this.lecturaNombre(t),value=this.nueva("fnwrite"),fail=binding.strict?'J._lanzaTypeError("Assignment to constant variable."); ':"";
+      if(this.opLogica(e.op)){const test=e.op==="||="?`not J.t(${old})`:e.op==="&&="?`J.t(${old})`:`(${old} == nil or ${old} == J.NULO)`;return `(function() if ${test} then local ${value} = ${this.expr(e.value)}; ${fail}return ${value}; end return ${old}; end)()`;}
+      const result=e.op==="="?this.conNombre(e.value,t.name):this.compuestoCon(t,e.op,old,this.expr(e.value));return `(function() local ${value} = ${result}; ${fail}return ${value}; end)()`;
+    }
     if (this.opLogica(e.op)) return this.asignacionLogica(t, e.op, this.expr(e.value), true, e.value);
     const der = this.expr(e.value);
     if (t.k === "name") {
@@ -1984,6 +1998,7 @@ class Traductor {
 
   actualiza(e: Extract<JExpr, { k: "upd" }>): string {
     const x = e.e;
+    const binding=this.namedReferences.get(x);if(binding&&x.k==="name"){const old=this.nueva("fnold"),value=this.nueva("fnnew"),fail=binding.strict?'J._lanzaTypeError("Assignment to constant variable."); ':"";return `(function() local ${old} = J.num(${this.lecturaNombre(x)}); local ${value} = ${old} ${e.op==="++"?"+":"-"} 1; ${fail}return ${e.pre?value:old}; end)()`;}
     if (x.k !== "name" && x.k !== "member") {
       throw new TraductorError("`++`/`--` sobre una expresión que no es variable ni propiedad", e.line);
     }
@@ -2116,7 +2131,7 @@ class Traductor {
       case "class":
         return "fn";
       case "name":
-        return this.pistaVars.get(e.name) ?? "?";
+        return this.namedReferences.has(e)?"fn":this.pistaVars.get(e.name) ?? "?";
       case "this":
         return "obj";
       case "paren":
