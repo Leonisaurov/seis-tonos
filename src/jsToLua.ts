@@ -253,6 +253,11 @@ class Traductor {
     return `[${this.cadenaLua(nombre)}]`;
   }
 
+  private manifestAttributeName(e: Extract<JExpr,{k:"new"}>):JExpr|null{
+    const c=e.callee;if(this.hostRegexProfile!=='aurora-adaptive-v1'||c.k!=='name'||c.name!=='RegExp'||!this.globales.has(c)||e.args.length!==1||e.args[0].spread)return null;
+    const p=e.args[0].e;
+    return p.k==='bin'&&p.op==='+'&&p.r.k==='str'&&p.r.v==='="([^"]+)"'&&p.l.k==='bin'&&p.l.op==='+'&&p.l.l.k==='str'&&p.l.l.v==='(?:^|\\s)'&&p.l.r.k==='name'?p.l.r:null;
+  }
   prohibidoPrimeraPasada(body: JStat[]): void {
     const ver = (n: unknown, raiz: boolean, asinc = false): void => {
       if (!n || typeof n !== "object") return;
@@ -271,6 +276,10 @@ class Traductor {
         const q = nombres[o.tag as string];
         if (q) throw new TraductorError(`no se puede traducir ${q}`, linea);
       }
+      if(o.k==="new"){const e=o as unknown as Extract<JExpr,{k:"new"}>;const c=e.callee;if(this.hostRegexProfile==='aurora-adaptive-v1'&&c.k==='name'&&c.name==='RegExp'&&this.globales.has(c)){
+        const name=this.manifestAttributeName(e);if(!name)throw new TraductorError("RegExp dinámico fuera del perfil explícito",linea);this.usaHostRegex=true;ver(name,false,asinc);return;
+      }}
+      if(o.k==='name'&&o.name==='RegExp'&&(this.globales.has(o)||this.unboundWrites.has(o))&&this.hostRegexProfile==='aurora-adaptive-v1')throw new TraductorError("RegExp dinámico fuera del perfil explícito",linea);
       if(o.k==="regex"){if(!resolveHostRegexLiteral(this.hostRegexProfile,o.src,o.flags))throw new TraductorError("una expresión regular: los patrones de Lua no son los de JavaScript",linea);this.usaHostRegex=true;}
       if (o.k === "fn") {
         if (o.generator) throw new TraductorError(o.async ? "generadores async y `yield`: todavía no soportados" : "`function*`: usa coroutine en Lua", linea);
@@ -1478,6 +1487,7 @@ class Traductor {
       case "call":
         return this.llamada(e);
       case "new": {
+        const attrName=this.manifestAttributeName(e);if(attrName)return `J.manifestAttributeRegex(${this.expr(attrName)})`;
         const c = e.callee;if(this.hasOptionalChain(c))throw new TraductorError("new con cadena opcional no incluido",e.line);
         if (c.k === "name" && (c.name === "Map" || c.name === "Set" || c.name === "WeakMap")) {
           return `J.${c.name === "WeakMap" ? "map" : c.name.toLowerCase()}(${this.invoc(e.args)})`;

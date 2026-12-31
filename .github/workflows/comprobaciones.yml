@@ -87,6 +87,9 @@ jobs:
           LUA_BIN: /usr/bin/lua5.4
         run: node scripts/test-host-regex-profile.mjs
 
+      - name: perfil finito HLS DASH, capturas y límites ECMAScript
+        run: node scripts/test-adaptive-regex-profile.mjs
+
       - name: identidad léxica expresión de función con nombre
         env:
           LUA_BIN: /usr/bin/lua5.4
