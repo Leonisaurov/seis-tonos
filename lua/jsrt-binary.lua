@@ -7,7 +7,7 @@ do
     local LIMIT, PAGE = 8 * 1024 * 1024, 256
     local ZERO = string.rep("\0", PAGE)
     local states = setmetatable({}, { __mode = "k" })
-    local constructors = {}
+    local constructors, factories = {}, {}
     local mtBuffer, mtView, mtData = {}, {}, {}
     local bm, tm, dm = {}, {}, {}
     local function range(m) error(J.nuevo(J.RangeError, m), 0) end
@@ -236,8 +236,8 @@ do
       end
     end
     local function ctor(name,makeValue)
-      local f=function(_,...) return makeValue(...) end
-      constructors[name]=f; J.escribe(f,"name",name)
+      local f=function(...) return typeerr("Constructor "..name.." requires new") end
+      constructors[name]=f; factories[f]=makeValue; J.escribe(f,"name",name)
       J[name]=f; _G[name]=f
       return f
     end
@@ -271,6 +271,11 @@ do
         return v
       end))
     end
+    -- Only the actual new operation constructs a typed object. Direct calls
+    -- (including aliases) fail even when the first argument is an object.
+    local oldNew=J.nuevo
+    J.nuevo=function(C,...) local f=factories[C]; if f then return f(...) end; return oldNew(C,...) end
+    J.new=J.nuevo
     local function property(o,k)
       local s=states[o]
       if s.kind=="typed" then
@@ -337,6 +342,7 @@ do
     end
     -- The converter uses this separate live-iteration hook only for for-of;
     -- spread, Array.from and argument expansion still need a snapshot.
+    J.put=J.escribe; J.delete=J.borra; J.inOp=J.pertenece; J.keys=J.claves; J.instanceof=J.instanceOf
     local oldLength=J.largo
     J.largo=function(o) local s=states[o]; if s and s.kind=="typed" then return s.n end; return oldLength(o) end
     J.iteradorForOf=function(o,...) local s=states[o]; if s and s.kind=="typed" then return o end; return oldIter(o,...) end

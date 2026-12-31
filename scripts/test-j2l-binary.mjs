@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { parseJs } from "../src/jsParser.ts";
 import { traducir } from "../src/jsToLua.ts";
 const root = path.resolve(import.meta.dirname, "..");
+const asyncRuntime=fs.readFileSync(path.join(root,"lua/jsrt-async.lua"),"utf8");
 const runtime=fs.readFileSync(path.join(root,"lua/jsrt.lua"),"utf8");
 const binary=fs.readFileSync(path.join(root,"lua/jsrt-binary.lua"),"utf8");
 const lua=process.env.LUA_BIN || "lua5.4";
@@ -31,6 +32,7 @@ const allCases=[
  ["live iteration, keys, own, delete", 'const a=new Uint8Array([1,2,3]);for(const x of a){console.log(x);a[1]=9;}console.log(Object.keys(a).join(","),Object.hasOwn(a,"0"),"1" in a,"length" in a,delete a[1],delete a[3]);'],
  ["invalid indexes and canonical numeric keys", 'const a=new Uint8Array([1,2]);a[2]=8;a[-1]=7;a[1.5]=6;a["-0"]=4;a["01"]=3;console.log(a[2],a[-1],a[1.5],a["-0"],a["01"],a.join(","));'],
  ["errors by name", 'try{new Uint16Array(new ArrayBuffer(3))}catch(e){console.log(e.name)}try{new Uint16Array(new ArrayBuffer(6),1)}catch(e){console.log(e.name)}try{new Uint8Array(-1)}catch(e){console.log(e.name)}try{new Uint8Array(2).set([1,2],1)}catch(e){console.log(e.name)}try{new DataView(new ArrayBuffer(2)).getUint32(0)}catch(e){console.log(e.name)}'],
+ ["typed constructors require new incl aliases", 'try{Uint8Array(2)}catch(e){console.log(e.name)}const Alias=Uint16Array;try{Alias([1,2])}catch(e){console.log(e.name)}console.log(new Alias(1).length);try{ArrayBuffer(2)}catch(e){console.log(e.name)}try{DataView(new ArrayBuffer(1))}catch(e){console.log(e.name)}'],
  ["type identities", 'const a=new Uint8Array(4);const d=new DataView(a.buffer);console.log(a instanceof Uint8Array,a instanceof Uint16Array,a.buffer instanceof ArrayBuffer,d instanceof DataView,ArrayBuffer.isView(a),ArrayBuffer.isView(d),ArrayBuffer.isView(a.buffer),a.BYTES_PER_ELEMENT,Uint8Array.BYTES_PER_ELEMENT,typeof Uint8Array);'],
  ["static from and fixed buffer profile", 'console.log(Uint8Array.from("12").join(","),Uint8Array.from([1,2],x=>x*2).join(","));const set=new Set([3,4]);console.log(new Uint8Array(set).join(","));'],
  ["page-crossing data and offset", 'let a=new Uint8Array(520);let d=new DataView(a.buffer);d.setUint32(254,4278190335,true);console.log(a.subarray(252,260).join(","),d.getUint32(254,true));a.fill(7,255,258);console.log(a.slice(252,260).join(","));'],
@@ -60,9 +62,10 @@ try {
  for(const src of ['Error("x",{cause:1})','Error(...["x"])']){assert.throws(()=>traducir(parseJs(src)), /Error todavía no soportados/);}
  const native=String.raw`
  local b=J.bufferFromBytes(string.char(0,255,128,195,40,0))
- local p=J.nuevo(Uint8Array,b,1,4)
+ local p=J.new(Uint8Array,b,1,4)
+ assert(J.instanceof(p,Uint8Array))
  assert(J.bufferBytes(p)==string.char(255,128,195,40))
- J.escribe(p,2,66)
+ J.put(p,2,66)
  assert(J.bufferBytes(b)==string.char(0,255,128,66,40,0))
  J.bufferWriteBytes(p,string.char(1,2),1)
  assert(J.bufferBytes(b)==string.char(0,255,1,2,40,0))
@@ -79,6 +82,12 @@ try {
  `;
  const file=path.join(dir,"native.lua");fs.writeFileSync(file,runtime+"\n"+binary+"\n"+native);
  try { console.log(execute(lua,[file]).trim()); } catch(e) { failures.push("native boundary"); console.error(e); }
+ // Runtime modules wrap common J dispatch; both explicit load orders must
+ // retain binary construction and Promise constructor/identity.
+ for(const [name,mods] of [["async-first",asyncRuntime+"\n"+binary],["binary-first",binary+"\n"+asyncRuntime]]){
+   const body="local a=J.new(Uint8Array,2);assert(J.instanceof(a,Uint8Array));local p=J.new(J.Promise,J.sinReceptor(function(resolve) resolve(7) end));assert(J.instanceof(p,J.Promise));print('PASS "+name+" optional modules compose')";
+   try{fs.writeFileSync(file,runtime+"\n"+mods+"\n"+body);console.log(execute(lua,[file]).trim())}catch(e){failures.push(name);console.error(e)}
+ }
  assert.deepEqual(failures,[]);
 }finally{fs.rmSync(dir,{recursive:true,force:true});}
 console.log(cases.length+" translated differential cases + native boundary passed");
