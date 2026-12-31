@@ -131,3 +131,35 @@ const j=translateReadable(jsCases[12],"javascript");
 assert.match(j.code,/-- first\n-- second/);assert.match(j.code,/-- inline/);
 assert.equal((j.code.match(/not comment/g)||[]).length,1);
 console.log(`READABLE_DIFFERENTIAL_OK=${count}; REFUSALS_OK=${refusalCases.length}; exact user fixture and comment preservation OK`);
+
+const aurora={profile:"aurora"};
+const hostFixtures=[
+ ["lua",'local node=document:getElementById("rune")\nif node~=nil then node.textContent="Grimorio";node:setAttribute("data-ready","yes");node.classList:add("selected") end',/document\.getElementById\("rune"\)/],
+ ["javascript",'const node=document.getElementById("rune"); if(node!==null){node.textContent="Grimorio";node.setAttribute("data-ready","yes");node.classList.add("selected");}',/document:getElementById\("rune"\)/],
+ ["lua",'local function get() print("once") return document:getElementById("run") end\nget():setAttribute("data-ready","yes")',/get\(\)\.setAttribute/],
+ ["javascript",'const get=()=>{console.log("once");return document.getElementById("run")};get().setAttribute("data-ready","yes");',/get\(\):setAttribute/],
+ ["lua",'local ctx=document:getElementById("canvas"):getContext("2d")\nctx.fillStyle="#123456";ctx:fillRect(0,0,16,16)',/ctx\.fillRect\(0, 0, 16, 16\)/],
+ ["javascript",'const ctx=document.getElementById("canvas").getContext("2d");ctx.fillStyle="#123456";ctx.fillRect(0,0,16,16);',/ctx:fillRect\(0, 0, 16, 16\)/],
+ ["lua",'local names={a="Estrella",b="Luna"}\nfor id,name in pairs(names) do document:getElementById(id):addEventListener("click",function() document:getElementById("message").textContent=name; print(name) end) end',/for \(const \[id, name\] of Object\.entries\(names\)\)/]
+];
+for(const [language,source,pattern] of hostFixtures){
+ const r=translateReadable(source,language,aurora);
+ assert.equal(r.ok,true,JSON.stringify(r));assert.match(r.code,pattern);assert.doesNotMatch(r.code,/\b[HJ]\.|__AuroraConverted/);
+ const reverse=translateReadable(r.code,language==="lua"?"javascript":"lua",aurora);
+ assert.equal(reverse.ok,true,JSON.stringify(reverse));
+}
+for(const [language,source] of [
+ ["lua",'local obj={}; obj:run()'],["javascript",'const obj={};obj.run();'],
+ ["lua",'local node=document:getElementById("x");node:setAttribute("onclick","bad")'],
+ ["javascript",'const node=document.getElementById("x");node.setAttribute("onclick","bad");'],
+ ["lua",'local node=document:getElementById("x");node:addEventListener("click",function(e) print(e) end)'],
+ ["javascript",'const node=document.getElementById("x");node.addEventListener("click",async()=>{});'],
+ ["lua",'local node=document:getElementById("x");local a={node}'],
+ ["lua",'local node=document:getElementById("x");node=document:getElementById("y")'],
+ ["lua",'local names={a="a",b="b"};for id,name in pairs(names) do print(id) end'],
+ ["javascript",'const ctx=document.getElementById("x").getContext("webgl");'],
+ ["javascript",'const ctx=document.getElementById("x").getContext("2d");ctx.fillRect("1",0,5,5);']
+]){
+ const r=translateReadable(source,language,aurora);assert.equal(r.ok,false,JSON.stringify(r));assert.equal(r.code,null);
+}
+console.log("READABLE_AURORA_TYPED_RECEIVERS_OK",hostFixtures.length,"source shape and reverse conversions; 11 explicit refusals");

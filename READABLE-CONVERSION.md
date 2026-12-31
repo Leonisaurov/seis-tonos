@@ -84,3 +84,21 @@ and emitted scripts under real Node and official Lua 5.4 and compares stdout
 byte-for-byte. It separately asserts the exact example, comments, no H/J
 runtime wrapper and precise refusals. This suite runs alongside the existing
 fidelity suites in `.github/workflows/comprobaciones.yml`.
+
+### Aurora-specific readable profile (experimental)
+
+`translateReadable(source, from, {profile:"aurora"})` additionally accepts typed
+Aurora DOM and Canvas receivers. This is not a new runtime or an untyped
+colon-to-dot rewrite. Native host methods preserve receiver binding and evaluate
+the receiver once; property reads/writes are type-gated. The explicit host
+profile allows known document queries (nullable), selected DOM property/attribute,
+classList/style operations, selected Canvas 2D scalar methods, and synchronous
+zero-argument click callbacks with compatible captures. Explicit null/nil
+comparisons and object conditions are portable. DOM operations still require the
+target document to contain the relevant elements. Lua pairs over a known plain
+record only converts the distinct-ID listener-registration pattern, not arbitrary
+order-sensitive effects; reverse Object.entries preserves the known key order.
+Unknown object methods, callbacks with event arguments, numeric coercions,
+mutation of receiver bindings, mutable captures and unsupported Web APIs refuse
+the entire conversion. Actual Aurora guest acceptance is maintained separately
+in the consuming repository. Portable readable and fidelity behavior are unchanged.
