@@ -64,7 +64,7 @@ for (const [name, src] of Object.entries(files)) {
     interp.loader = (file) => files[file] ?? null;
     // The optional Promise extension augments the J runtime in a separate chunk.
     // Execute both chunks in dependency order, without omitting either check.
-    if (name === "jsrt-async.lua" || name === "jsrt-aurora-host.lua") interp.loadChunk(files["jsrt.lua"], "jsrt.lua");
+    if (name === "jsrt-async.lua" || name === "jsrt-aurora-host.lua" || name === "jsrt-binary.lua") interp.loadChunk(files["jsrt.lua"], "jsrt.lua");
     if (name === "jsrt-aurora-host.lua") interp.loadChunk(files["jsrt-async.lua"], "jsrt-async.lua");
     interp.loadChunk(src, name);
     console.log(`  ✓ ${name} parses`);

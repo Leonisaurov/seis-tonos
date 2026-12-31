@@ -1,0 +1,19 @@
+name: JS to Lua binary views
+on:
+  push:
+    branches: [feat/js-to-lua-binary-views, consolidation/aurora-binary-runtime]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  binary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: sudo apt-get update && sudo apt-get install -y lua5.4
+      - run: node --version && lua5.4 -v
+      - run: node scripts/test-j2l-binary.mjs
