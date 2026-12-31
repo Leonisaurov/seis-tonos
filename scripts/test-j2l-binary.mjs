@@ -23,6 +23,7 @@ const cases=[
  ["invalid indexes and canonical numeric keys", 'const a=new Uint8Array([1,2]);a[2]=8;a[-1]=7;a[1.5]=6;a["-0"]=4;a["01"]=3;console.log(a[2],a[-1],a[1.5],a["-0"],a["01"],a.join(","));'],
  ["errors by name", 'try{new Uint16Array(new ArrayBuffer(3))}catch(e){console.log(e.name)}try{new Uint16Array(new ArrayBuffer(6),1)}catch(e){console.log(e.name)}try{new Uint8Array(-1)}catch(e){console.log(e.name)}try{new Uint8Array(2).set([1,2],1)}catch(e){console.log(e.name)}try{new DataView(new ArrayBuffer(2)).getUint32(0)}catch(e){console.log(e.name)}'],
  ["type identities", 'const a=new Uint8Array(4);const d=new DataView(a.buffer);console.log(a instanceof Uint8Array,a instanceof Uint16Array,a.buffer instanceof ArrayBuffer,d instanceof DataView,ArrayBuffer.isView(a),ArrayBuffer.isView(d),ArrayBuffer.isView(a.buffer),a.BYTES_PER_ELEMENT,Uint8Array.BYTES_PER_ELEMENT,typeof Uint8Array);'],
+ ["static from and fixed buffer profile", 'console.log(Uint8Array.from("12").join(","),Uint8Array.from([1,2],x=>x*2).join(","));const set=new Set([3,4]);console.log(new Uint8Array(set).join(","));'],
  ["page-crossing data and offset", 'let a=new Uint8Array(520);let d=new DataView(a.buffer);d.setUint32(254,4278190335,true);console.log(a.subarray(252,260).join(","),d.getUint32(254,true));a.fill(7,255,258);console.log(a.slice(252,260).join(","));'],
 ];
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),"jsrt-binary-"));
@@ -32,12 +33,15 @@ function execute(bin,args) {
  return p.stdout;
 }
 try {
+ const failures=[];
  for(const [name,js] of cases){
+   try {
    const result=traducir(parseJs(js));
    const file=path.join(dir,"case.lua");fs.writeFileSync(file,runtime+"\n"+binary+"\n"+result.lua);
    const n=execute(process.execPath,["-e",js]);const l=execute(lua,[file]);
    assert.equal(l,n,name+"\nGenerated:\n"+result.lua);
    console.log("PASS "+name);
+   } catch(e) { failures.push(name); console.error("FAIL "+name+"\n"+String(e.stack??e)); }
  }
  // Host-only raw byte boundary; compare exact bytes including invalid UTF-8,
  // nulls and offsets. Profile limit intentionally narrower than Node.
@@ -50,9 +54,13 @@ try {
  assert(J.bufferBytes(J.nuevo(Uint8Array,b,6,0))=='')
  local ok,err=pcall(function() J.nuevo(ArrayBuffer,8*1024*1024+1) end)
  assert(not ok and J.prop(err,'name')=='RangeError')
+ local large=string.rep(string.char(0,255,128,195),256*1024)
+ local begin=os.clock(); local copy=J.bufferFromBytes(large); local out=J.bufferBytes(copy)
+ assert(out==large); print(string.format('PASS 1 MiB raw round-trip in %.6f s (native Lua runner only)',os.clock()-begin))
  print('PASS exact binary boundary and allocation cap')
  `;
  const file=path.join(dir,"native.lua");fs.writeFileSync(file,runtime+"\n"+binary+"\n"+native);
- console.log(execute(lua,[file]).trim());
+ try { console.log(execute(lua,[file]).trim()); } catch(e) { failures.push("native boundary"); console.error(e); }
+ assert.deepEqual(failures,[]);
 }finally{fs.rmSync(dir,{recursive:true,force:true});}
 console.log(cases.length+" translated differential cases + native boundary passed");

@@ -744,7 +744,7 @@ class Traductor {
     // iterable» y `for (const x of o.M())` «o.M is not a function or its return
     // value is not iterable», como el `CallPrinter` de V8.
     const textoSujeto = modo === "of" ? `, ${this.cadenaLua(textoDeLlamada(s.right))}, "protocolo"` : "";
-    this.linea(`local ${coleccion} = ${modo === "of" ? `J.iterador(${fuente}${textoSujeto})` : `J.claves(${fuente})`};`);
+    this.linea(`local ${coleccion} = ${modo === "of" ? `(J.iteradorForOf or J.iterador)(${fuente}${textoSujeto})` : `J.claves(${fuente})`};`);
     const ctx = this.entraBucle(null);
     this.linea(`for ${i} = 0, J.largo(${coleccion}) - 1 do`);
     this.nivel++;

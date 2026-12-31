@@ -128,6 +128,11 @@ do
       local n=J.prop(src,"length")
       return math.max(0,integer(n))
     end
+    local function materialSource(src)
+      local mt=getmetatable(src)
+      if mt==J.MAPA or mt==J.SETA then return J.iterador(src) end
+      return src
+    end
     local function make(name,arg,off,len)
       local spec,w=specs[name],specs[name][2]
       local source=states[arg]
@@ -143,6 +148,7 @@ do
         return view(name,arg,p,n)
       end
       if type(arg)=="table" and arg~=J.NULO then
+        arg=materialSource(arg)
         local n=arrayLength(arg)
         local v=fresh(name,n)
         if source and source.kind=="typed" and source.name==name then
@@ -227,7 +233,10 @@ do
       J[name]=f; _G[name]=f
       return f
     end
-    local AB=ctor("ArrayBuffer",function(n) return buffer(index(n)) end)
+    local AB=ctor("ArrayBuffer",function(n,opts)
+      if opts~=nil and opts~=J.NULO and J.prop(opts,"maxByteLength")~=nil then typeerr("resizable ArrayBuffer not supported by binary profile") end
+      return buffer(index(n))
+    end
     local DV=ctor("DataView",function(b,off,len)
       local s=state(b,"buffer"); local p=index(off)
       if p>s.n then range("DataView offset out of bounds") end
@@ -242,9 +251,15 @@ do
       J.escribe(f,"BYTES_PER_ELEMENT",spec[2])
       J.escribe(f,"of",J.sinReceptor(function(...) return make(name,J.arr(...)) end))
       J.escribe(f,"from",J.sinReceptor(function(src,fn,thisArg)
-        if fn==nil then return make(name,src) end
-        J._callback(fn); local n=arrayLength(src); local v=fresh(name,n)
-        for i=0,n-1 do write(v,i,J.aplica(fn,thisArg,J.prop(src,i),i)) end
+        if src==nil or src==J.NULO then typeerr("TypedArray.from requires source") end
+        if fn~=nil then J._callback(fn) end
+        src=materialSource(src)
+        local n=arrayLength(src); local v=fresh(name,n)
+        for i=0,n-1 do
+          local x=J.prop(src,i)
+          if fn~=nil then x=J.aplica(fn,thisArg,x,i) end
+          write(v,i,x)
+        end
         return v
       end))
     end
@@ -312,6 +327,11 @@ do
       if s and s.kind=="typed" then local r=J.arr(); for i=0,s.n-1 do r[i]=read(o,i) end; return r end
       return oldIter(o,...)
     end
+    -- The converter uses this separate live-iteration hook only for for-of;
+    -- spread, Array.from and argument expansion still need a snapshot.
+    local oldLength=J.largo
+    J.largo=function(o) local s=states[o]; if s and s.kind=="typed" then return s.n end; return oldLength(o) end
+    J.iteradorForOf=function(o,...) local s=states[o]; if s and s.kind=="typed" then return o end; return oldIter(o,...) end
     J.it=function(o)
       local s=states[o]
       if s and s.kind=="typed" then return function(_,i) local j=i==nil and 0 or i+1; if j<s.n then return j,read(o,j) end end end
