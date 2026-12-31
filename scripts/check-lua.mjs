@@ -62,7 +62,10 @@ for (const [name, src] of Object.entries(files)) {
   try {
     const interp = new Interpreter();
     interp.loader = (file) => files[file] ?? null;
-    interp.loadChunk(src);
+    // The optional Promise extension augments the J runtime in a separate chunk.
+    // Execute both chunks in dependency order, without omitting either check.
+    if (name === "jsrt-async.lua") interp.loadChunk(files["jsrt.lua"], "jsrt.lua");
+    interp.loadChunk(src, name);
     console.log(`  ✓ ${name} parses`);
   } catch (err) {
     fail(`${name}: ${err.message}`);
