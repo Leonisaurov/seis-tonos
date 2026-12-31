@@ -31,6 +31,8 @@ línea 2]], [==[con ]] dentro]==])`),
 
   t("math.abs float and integer channels", `for _,n in ipairs({-2,-2.5,-0.0,math.mininteger,"-3","-2.5"}) do local a=math.abs(n); print(math.type(a),a) end`),
 
+  t("mixed integer fractional comparisons", `for _,p in ipairs({{1,1.25},{-2,-1.25},{1,1.0},{-2,-2.0},{9007199254740993,9007199254740992.0},{math.maxinteger,2^63},{math.mininteger,-2^63}}) do local i,f=p[1],p[2]; print(i<f,i<=f,i>f,i>=f,i==f,f<i,f<=i,f>i,f>=i,math.type(math.max(i,f)),math.type(math.min(i,f))) end; local function clamp(v,lo,hi) if v<lo then return lo end; if v>hi then return hi end;return v end;print(string.format("%.4f",clamp((820-34)/764,0.2,1)))`),
+
   // ------------------------------------------------------------ control
   t("if/elseif", `local x=5 if x>10 then print("alto") elseif x>3 then print("medio") else print("bajo") end`),
   t("while con break", `local i=0 while true do i=i+1 if i>4 then break end end print(i)`),
