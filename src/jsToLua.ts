@@ -275,7 +275,7 @@ class Traductor {
         }
       }
       if (o.k === "forof" && o.await) throw new TraductorError("`for await`: iteradores asíncronos todavía no soportados", linea);
-      if (o.k === "name" && this.globales.has(o) && ["setTimeout", "setInterval", "clearTimeout", "clearInterval", "fetch"].includes(o.name)) {
+      if (o.k === "name" && this.globales.has(o) && typeof o.name === "string" && ["setTimeout", "setInterval", "clearTimeout", "clearInterval", "fetch"].includes(o.name)) {
         if (!this.permiteHostAsync) throw new TraductorError(`${o.name}: las operaciones asíncronas de host necesitan un event loop externo`, linea);
         this.usaHostAsync = true;
         this.usaMicrotareas = true;
@@ -976,7 +976,7 @@ class Traductor {
             if (node.k === "name" && node.name === (d.id as { name: string }).name) return true;
             return Object.values(node).some(contiene);
           };
-          if (contiene(d.init)) throw new TraductorError("captura de const en su inicializador: declare el handle con let", d.init.line);
+          if (contiene(d.init)) throw new TraductorError("captura de const en su inicializador: declare el handle con let", d.init.line ?? 0);
         }
         // Lua does not put a local in scope until its initializer ends. Host callbacks can
         // capture their own timer handle; a JS let binding already exists at that point.
