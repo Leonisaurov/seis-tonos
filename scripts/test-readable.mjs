@@ -32,7 +32,15 @@ const luaCases=[
   'print("Unicode: áéí🌟", true, false)',
   'if false then print("not printed") else print("ok") end',
   'local a=1\nlocal b=2\nprint(a~=b, a==b, "a"<"z")',
-  'local a={1,2,3}\nlocal b={label="mine",values=a}\nprint(b.values[2])'
+  'local a={1,2,3}\nlocal b={label="mine",values=a}\nprint(b.values[2])',
+  'local function idx() print("index evaluated") return 1 end\nlocal a = {9,10}\nprint(a[idx()])',
+  'local function first() print("first") return 1 end\nlocal function second() print("second") return 2 end\nprint(first(),second())',
+  'local function obj() print("object evaluated") return {7,8} end\nlocal function idx() print("index evaluated") return 1 end\nprint(obj()[idx()])',
+  'local function flag() print("flag evaluated") return true end\nprint(false and flag(), true or flag(), true and flag())',
+  'local function first() print("first") return 1 end\nlocal function second() print("second") return 2 end\nlocal a,b=first(),second()\na,b=second(),first()\nprint(a,b)',
+  'local function start() print("start evaluated") return 1 end\nfor i=start(),3 do print(i) end',
+  'local function arr() print("array evaluated") return {1,2} end\nprint(#arr())',
+  'local function rec() print("record evaluated") return {n=1} end\nprint(rec().n)'
 ];
 const jsCases=[
   '// simple\nlet [rows, cols, mines] = [8, 8, 10]; console.log(rows,cols,mines);',
@@ -51,7 +59,15 @@ const jsCases=[
   'console.log("Unicode: áéí🌟"); console.log(true); console.log(false);',
   'console.log(2!==3);console.log("a"<"z");',
   'const a=[1,2,3];const b={label:"mine",values:a};console.log(b.values[1]);',
-  'let a=2; ++a; a--; console.log(a%2);'
+  'let a=2; ++a; a--; console.log(a%2);',
+  'const idx=()=>{ console.log("index evaluated"); return 0; }; const a=[9,10]; console.log(a[idx()]);',
+  'const first=()=>{console.log("first");return 1};const second=()=>{console.log("second");return 2};console.log(first(),second());',
+  'const obj=()=>{console.log("object evaluated"); return [7,8]}; const idx=()=>{console.log("index evaluated");return 0}; console.log(obj()[idx()]);',
+  'const flag=()=>{console.log("flag evaluated");return true}; console.log(false && flag(), true || flag(), true && flag());',
+  'const first=()=>{console.log("first");return 1}; const second=()=>{console.log("second");return 2}; let [a,b]=[first(),second()]; console.log(a,b);',
+  'const start=()=>{console.log("start evaluated");return 1}; for(let i=start();i<=3;i++){ console.log(i); }',
+  'const arr=()=>{console.log("array evaluated");return [1,2]};console.log(arr().length);',
+  'const rec=()=>{console.log("record evaluated");return {n:1}};console.log(rec().n);'
 ];
 let count=0;
 for (const [language,cases] of [["lua",luaCases],["javascript",jsCases]]) for(const source of cases) {
