@@ -97,6 +97,11 @@ jobs:
           LUA_BIN: /usr/bin/lua5.4
         run: node scripts/test-mapped-identifiers.mjs
 
+      - name: startsWith prefijo acotado y paridad de bytes
+        env:
+          LUA_BIN: /usr/bin/lua5.4
+        run: node scripts/test-starts-with-prefix.mjs
+
       - name: smoke fuzz JS → Lua
         env:
           LUA_BIN: /usr/bin/lua5.4
