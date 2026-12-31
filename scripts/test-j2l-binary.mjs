@@ -10,7 +10,15 @@ const root = path.resolve(import.meta.dirname, "..");
 const runtime=fs.readFileSync(path.join(root,"lua/jsrt.lua"),"utf8");
 const binary=fs.readFileSync(path.join(root,"lua/jsrt-binary.lua"),"utf8");
 const lua=process.env.LUA_BIN || "lua5.4";
+// Authentic comparison decoder function bodies as provided by the consumer
+// from public/target/media-test/mse.html and audio.html. Synthetic data only;
+// this is native language equivalence, not a claim of media decoding or host guard.
+const mseDecoder="function fromBase64(s){var chars='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/',a=new Uint8Array(Math.floor(s.length*3/4)),n=0,v=0,bits=0;for(var i=0;i<s.length;i++){if(s[i]==='=')break;var k=chars.indexOf(s[i]);if(k<0)throw Error('bad base64');v=(v<<6)|k;bits+=6;if(bits>=8){bits-=8;a[n++]=(v>>bits)&255}}return a.subarray(0,n)}";
+const audioDecoder="function fromB64(s){var chars='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/',a=new Uint8Array(Math.floor(s.length*3/4)),n=0,v=0,bits=0;for(var i=0;i<s.length;i++){if(s[i]==='=')break;v=(v<<6)|chars.indexOf(s[i]);bits+=6;if(bits>=8){bits-=8;a[n++]=(v>>bits)&255}}return a.slice(0,n).buffer}";
 const cases=[
+ ["authentic MSE decoder valid/padded/trailing/error",mseDecoder+';for(const s of ["","AA==","/4A=","QQBC","AAH/gMNo","A=","AA==!","A!AA"]){try{const b=fromBase64(s);console.log(b.join(","),b.length,b.byteOffset,b.buffer.byteLength)}catch(e){console.log(e.name,e.message)}}'],
+ ["authentic audio decoder copied buffer incl invalid input",audioDecoder+';for(const s of ["","AA==","/4A=","QQBC","AAH/gMNo","A=","AA==!","A!AA"]){const b=fromB64(s);console.log(new Uint8Array(b).join(","),b.byteLength)}'],
+ ["authentic MSE decoder 40K input exact synthetic bytes",mseDecoder+';const s="AAH/gMNo".repeat(5120);const b=fromBase64(s);console.log(b.length,b.join(","));'],
  ["MSE indexed bytes, subarray view", 'const a=new Uint8Array(10);a[0]=255;a[1]=256;a[2]=-1;a[3]=2.9;const p=a.subarray(1,4);console.log(p.join(","),p.byteOffset,p.byteLength,p.buffer===a.buffer);p[0]=71;console.log(a.join(","));'],
  ["adaptive offset and shared buffer", 'const ab=new ArrayBuffer(16);const u=new Uint8Array(ab,2,7);const n=new Uint16Array(ab,2,3);n[0]=4660;n[1]=65539;console.log(u.join(","),n[0],n[1],ab.byteLength,u.length,u.byteLength,u.byteOffset);'],
  ["DataView endianness and unaligned access", 'const b=new ArrayBuffer(12);const d=new DataView(b,1,10);d.setUint32(1,305419896,true);d.setInt16(5,-300,false);d.setFloat32(6,0.5,true);console.log(new Uint8Array(b).join(","));console.log(d.getUint32(1,true),d.getUint32(1,false),d.getFloat32(6,true),d.byteOffset,d.byteLength,d.buffer===b);'],
