@@ -205,3 +205,31 @@ for(const source of ['let n=0n;n=n+1n','console.log(1n)','const n=92233720368547
 }
 const cancelledIndex=translateReadable('local function idx() print("once") return 1 end; local a={1,2,3};print(a[(idx()%2)+1])',"lua",aurora);assert.equal(cancelledIndex.ok,true);assert.match(cancelledIndex.code,/a\[\(+idx\(\) % 2\)+\]/);assert.equal(execute("javascript",cancelledIndex.code),"once\n2\n");
 console.log("READABLE_SIGNED_64_BIT_WRAP_DIFFERENTIAL_OK",wideCases.length,"real Node/Lua round trips; five unsafe BigInt conversions refused");
+
+// The original emitted reverse Lua wrapped array length in nested grouping.
+// Keep evaluating exactly once, prove the captured cyclic range structurally,
+// and make direct round trips stable instead of exponentially adding parens.
+const repeatedSource=`local palettes={"A","B","C"}
+local scene=1
+local function advance() scene=((((scene % #((palettes)))) + 1)) end
+print(palettes[scene]);advance();print(palettes[scene]);advance();print(palettes[scene]);advance();print(palettes[scene])
+`;
+const repeatOpts={profile:"aurora",localizedHelpers:false};
+let repeatSource=repeatedSource,repeatLanguage="lua";const originalOutput=execute("lua",repeatedSource),stable=new Map();
+for(let i=0;i<12;i++){
+ const r=translateReadable(repeatSource,repeatLanguage,repeatOpts);assert.equal(r.ok,true,JSON.stringify(r));
+ repeatLanguage=repeatLanguage==="lua"?"javascript":"lua";
+ assert.equal(execute(repeatLanguage,r.code),originalOutput);
+ if(stable.has(repeatLanguage))assert.equal(r.code,stable.get(repeatLanguage),"generated source must not grow across repeated rounds");
+ else stable.set(repeatLanguage,r.code);
+ repeatSource=r.code;
+}
+for(const source of [
+ 'local n=3;print(((n+2)*4));print(-(n-1))',
+ 'local function idx() print("once");return 1 end;local a={4,9};print(a[((idx()))])',
+ 'local function arr() print("arr");return {2,4} end;print(#((arr())))'
+]){
+ const t=translateReadable(source,"lua",repeatOpts);assert.equal(t.ok,true,JSON.stringify(t));assert.equal(execute("javascript",t.code),execute("lua",source));
+}
+console.log("READABLE_REPEATED_GROUPING_NATIVE_DIFFERENTIAL_OK",12);
+
