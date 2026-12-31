@@ -163,3 +163,25 @@ for(const [language,source] of [
  const r=translateReadable(source,language,aurora);assert.equal(r.ok,false,JSON.stringify(r));assert.equal(r.code,null);
 }
 console.log("READABLE_AURORA_TYPED_RECEIVERS_OK",hostFixtures.length,"source shape and reverse conversions; 11 explicit refusals");
+
+const typedFunctions=[
+ ["lua",'local function el(id) return document:getElementById(id) end\nel("rune"):setAttribute("data-ready","yes")',/function\(id\)/],
+ ["javascript",'function el(id){return document.getElementById(id)} el("rune").setAttribute("data-ready","yes");',/function\(id\)/],
+ ["lua",'local ctx=document:getElementById("art"):getContext("2d")\nlocal function mountain(color,x,y,peak,right) ctx.fillStyle=color;ctx:moveTo(x,y);ctx:lineTo(peak,right);ctx:fill() end\nmountain("#000",1,2,3,4)',/function\(color, x, y, peak, right\)/],
+ ["lua",'local palettes={{"a",2},{"b",3},{"c",4}}\nlocal scene=1\nlocal art=document:getElementById("art")\nlocal ctx=art:getContext("2d")\nlocal function draw() local p=palettes[scene];ctx:clearRect(0,0,art.width,art.height);ctx:arc(10,10,p[2],0,math.pi*2);ctx:fillText(p[1],1,2) end\nlocal function advance()scene=scene%#palettes+1;draw() end\nart:addEventListener("click",function()advance()end)\ndraw()',/Math\.PI \* 2/]
+];
+for(const [language,source,pattern] of typedFunctions){
+ const r=translateReadable(source,language,aurora);assert.equal(r.ok,true,JSON.stringify(r));assert.match(r.code,pattern);assert.doesNotMatch(r.code,/\b[HJ]\./);
+ const back=translateReadable(r.code,language==="lua"?"javascript":"lua",aurora);assert.equal(back.ok,true,JSON.stringify(back));
+}
+for(const [language,source] of [
+ ["lua",'local function el(id) return document:getElementById(id) end\nel(1)'],
+ ["javascript",'function el(id){return document.getElementById(id)} el(1);'],
+ ["lua",'local a={1,2,3};local scene=1;local function advance()scene=scene%#a+1 end;scene=99;advance()'],
+ ["lua",'local a={1,2,3};local scene=1;local function advance()scene=scene%#a+1 end;a={1};advance()'],
+ ["javascript",'const a=[1,2,3];let scene=1;const advance=()=>{scene=scene%a.length+1;};scene++;advance();'],
+ ["lua",'local n=0;local function advance()n=n+1 end;advance()']
+]){
+ const r=translateReadable(source,language,aurora);assert.equal(r.ok,false,JSON.stringify(r));assert.equal(r.code,null);
+}
+console.log("READABLE_FIXED_SIGNATURE_AND_CYCLIC_CAPTURE_OK",typedFunctions.length,"round trips; six invalid signature/invariant cases refused");

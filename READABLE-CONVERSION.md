@@ -102,3 +102,16 @@ Unknown object methods, callbacks with event arguments, numeric coercions,
 mutation of receiver bindings, mutable captures and unsupported Web APIs refuse
 the entire conversion. Actual Aurora guest acceptance is maintained separately
 in the consuming repository. Portable readable and fidelity behavior are unchanged.
+
+The additional Aurora-only function analysis permits nonrecursive local
+functions with up to five simple parameters and a fixed inferred primitive
+signature or no parameters; procedures need not synthesize a return. Signature
+trials are bounded (1,200 per compilation), do not execute source, and every
+callsite must satisfy the selected signature. A capture can be used when a
+whole-source write scan establishes no reassignment or when all writes match
+the same positive, closed cyclic integer invariant over an immutable dense
+array. This handles palettes/scene cycling without guessing unbounded counters.
+Canvas dimensions refine only after a top-level successful native getContext
+call, and finite constant floating expressions are supported in the Canvas
+profile. Mutating cached nodes, arbitrary captures, unknown function
+parameters and non-finite or unproved numeric expressions still refuse.
