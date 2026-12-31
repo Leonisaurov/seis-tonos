@@ -187,6 +187,7 @@ for(const [language,source] of [
 console.log("READABLE_FIXED_SIGNATURE_AND_CYCLIC_CAPTURE_OK",typedFunctions.length,"round trips; six invalid signature/invariant cases refused");
 
 const wideCases=[
+ 'local n=9223372036854775807;n=-n;print(tostring(n));n=-n;print(tostring(n))',
  'local a={1,2,3};local scene=1;local function advance()scene=scene%#a+1 end;scene=99;advance();print(tostring(scene))',
  'local n=9223372036854775807\nn=n+1\nprint(tostring(n))\nprint(n%3)\nn=n-1\nprint(tostring(n))',
  'local n=9007199254740991\nlocal function shift(delta)n=n+delta end\nshift(1);shift(1);print(tostring(n));shift(-1);print(tostring(n))',
@@ -202,4 +203,5 @@ for(const source of wideCases){
 for(const source of ['let n=0n;n=n+1n','console.log(1n)','const n=9223372036854775808n','let n=1n;n=1','const n=Number(1n)']){
  const r=translateReadable(source,"javascript",aurora);assert.equal(r.ok,false,JSON.stringify(r));
 }
+const cancelledIndex=translateReadable('local function idx() print("once") return 1 end; local a={1,2,3};print(a[(idx()%2)+1])',"lua",aurora);assert.equal(cancelledIndex.ok,true);assert.match(cancelledIndex.code,/a\[\(+idx\(\) % 2\)+\]/);assert.equal(execute("javascript",cancelledIndex.code),"once\n2\n");
 console.log("READABLE_SIGNED_64_BIT_WRAP_DIFFERENTIAL_OK",wideCases.length,"real Node/Lua round trips; five unsafe BigInt conversions refused");

@@ -238,7 +238,14 @@ class Emitter {
     if ((op === ".." || op === "+") && a.fact.k === "str" && b.fact.k === "str") {
       return this.val(`(${a.code} ${this.js ? "+" : ".."} ${b.code})`,{ k:"str", ascii:a.fact.ascii && b.fact.ascii });
     }
-    if (["+", "-", "*", "%"].includes(op)) return this.val(`(${a.code} ${op} ${b.code})`,arithmetic(op,a.fact,b.fact));
+    if (["+", "-", "*", "%"].includes(op)) {
+      const v=this.val(`(${a.code} ${op} ${b.code})`,arithmetic(op,a.fact,b.fact));
+      if(this.aurora&&(op==="+"||op==="-")&&b.fact.k==="int"&&b.fact.lo===b.fact.hi&&/^-?\d+$/.test(b.code)){
+        const delta=(a.shift?.delta??0)+(op==="+"?b.fact.lo:-b.fact.lo);
+        if(Number.isSafeInteger(delta))v.shift={base:a.shift?.base??a.code,delta};
+      }
+      return v;
+    }
     if (["==", "~=", "===", "!==", "<", "<=", ">", ">="].includes(op)) {
       if (!this.js && (op === "==" || op === "~=")) this.error("loose-equality","JavaScript loose equality needs fidelity.");
       const mapped = this.js ? op === "==" ? "===" : op === "~=" ? "!==" : op : op === "===" ? "==" : op === "!==" ? "~=" : op;
