@@ -28,7 +28,7 @@ export type Marca = "noDeclerada" | "tdz";
 export const GLOBALES_JS = new Set([
   "console", "Math", "JSON", "Object", "Array", "Number", "String", "Boolean",
   "Map", "Set", "WeakMap", "WeakSet", "Date", "RegExp", "Function", "Symbol",
-  "Promise", "BigInt", "Intl", "Error", "TypeError", "RangeError",
+  "Promise", "queueMicrotask", "BigInt", "Intl", "Error", "TypeError", "RangeError",
   "SyntaxError", "ReferenceError", "EvalError", "URIError", "AggregateError",
   "parseInt", "parseFloat", "isNaN", "isFinite", "encodeURI", "decodeURI",
   "encodeURIComponent", "decodeURIComponent", "structuredClone", "globalThis",

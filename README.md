@@ -94,8 +94,7 @@ no acceden al disco del navegador ni hacen `fetch`. `require("a.b")` sigue los t
 una ruta y sus errores; conserva `package.preload`/`package.loaded`. No carga módulos C, módulos
 de `node_modules` ni módulos integrados de Node. La carga dinámica no es un sandbox: comparte
 globales y capacidades del host, y el código se ejecuta en el hilo principal. No ejecutes fuentes
-no confiables. El inverso rechaza `async`, `function*`,
-`import`, regex o `this` fuera de método, siempre con la línea y una salida sugerida.
+no confiables. El inverso soporta una primera capa de `async`/`await` para programas con una cola de microtareas finita (véase abajo). Rechaza `await` de nivel superior, `for await`, generadores asíncronos, `function*`, `import`, regex o `this` fuera de método, con la línea correspondiente.
 La prueba Chromium carga chunks con `load` y ejecuta los mismos fixtures de cierres, `goto`
 con locales reentrados y cesión de `<close>` cuyas salidas valida `test:lua` frente a Lua 5.4;
 también cancela un callback cargado que espera un Future y comprueba que una resolución tardía
@@ -126,6 +125,35 @@ nativo»: ejecutar Lua con capacidades explícitas del host, no exponer Node com
 expone el entorno real ni hay soporte para módulos C en este intérprete TS. `math.random`/`randomseed` reproducen el generador de Lua 5.4
 para semillas explícitas; `collectgarbage` conserva el estado y modo lógico, pero no controla el
 recolector del motor JavaScript.
+
+
+### Async/await de JavaScript → Lua: programas de ejecución finita
+
+El traductor inverso puede emitir declaraciones, expresiones y funciones flecha
+`async`, y `await` se traduce a una suspensión real del cuerpo. El prelude
+`J` entrega una promesa, no el valor de la función. Su ejecutor empieza de
+forma síncrona y las reacciones de `then`/`catch` y continuaciones de await
+entran en la misma cola FIFO de microtareas. Incluso `await 0` cede.
+`new Promise`, `Promise.resolve`, `Promise.reject`, adopción de resultados,
+thenables con métodos traducidos, `queueMicrotask`, errores y encadenamiento
+están cubiertos por pruebas diferenciales contra Node y Lua oficial.
+
+El cuerpo compilado encola y drena las microtareas al final del programa;
+la coroutine sólo conserva su continuación. Una promesa nunca resuelta no
+impide terminar el script. Las reacciones sin manejador de rechazo pueden
+provocar un fallo al cerrar el checkpoint; el texto de diagnóstico de Node
+no es parte de la equivalencia. El drenaje tiene un tope explícito de 100.000
+trabajos para no convertir un ciclo infinito de thenables en un bloqueo.
+
+Este es un **subconjunto experimental**, no un event loop de Node o navegador.
+No incluye `async` generators, `for await`, top-level await, temporizadores,
+red, `Promise.all/allSettled/race/any/withResolvers/try`, `Promise.prototype.finally`,
+subclases/especies y metaprogramación completa de Promise. Los accesos directos
+a estáticos no soportados emiten un diagnóstico y los alias de estos métodos
+fallan explícitamente en el runtime. Las operaciones de host necesitan una
+integración de sus callbacks con los checkpoints (por ejemplo el scheduler
+de Aurora); una coroutine por sí sola no sustituye esa integración.
+El Lua emitido conserva la dependencia del prelude `J`.
 
 ### Asincronía web
 
